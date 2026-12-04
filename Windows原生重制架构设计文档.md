@@ -21,6 +21,7 @@
    - [4.7 回合制战斗引擎（`Qb*` 替代架构）](#47-回合制战斗引擎qb-替代架构)
    - [4.8 其他高频原生子场景替代方案](#48-其他高频原生子场景替代方案)
    - [4.9 内容拓展包体系（活服式活动与角色持续更新）](#49-内容拓展包体系活服式活动与角色持续更新)
+   - [4.10 资源下载、验签与更新子系统（面向用户分发）](#410-资源下载验签与更新子系统面向用户分发)
 5. [分期里程碑路线图（M0–M5）与验收标准](#5-分期里程碑路线图m0m5与验收标准)
 6. [逆向参考策略、风险矩阵与首周开工清单](#6-逆向参考策略风险矩阵与首周开工清单)
 
@@ -50,9 +51,11 @@
 
 以下来自 `MAGIA_android_1.7.4` 的模块**完全不移植**，避免背负历史技术债：
 - `magia-native/`（ShadowHook、`libMagiaLegacy.so`、`libarchive.so` JNI）与 `offline/native/`（`libMagiaOffline.so`）；
-- `patch/` 中约 80% 的 Android 基础设施类：分块下载器、`aria2c` 独立工作进程、RSA APK/热更新下载链、`CN166`~`CN174Origin` 代际溯源账本、Camera2 故障守护、`CNRestart` 跳板与免 Root 悬浮调试窗；
+- `patch/` 中的 Android 专属底层设施：`aria2c` 独立工作进程与双 TLS 原生库 JNI（`libaria2c_{ossl,gnutls}.so`）、Android 1.6.3–1.7.4 历史跨代预像溯源账本（`CN166`~`CN174Origin`、`prior-installed/`、`return-*`）、Camera2 故障守护、`CNRestart` 跳板与免 Root 悬浮调试窗；
 - `tools/java/`（dexlib2 / D8 字节码手术与 Rhino AOT 编译器）；
 - `offline/save-editor/runtime/` 中的 Pyodide WASM 运行时（Windows 直接用 `uv` 托管的原生 Python 运行 `save-editor-src`）。
+
+> **明确保留并面向 Windows 重构的分发能力**：由于项目后续将分发给普通玩家（不可能在主程序安装包内直接打入十余 GB 的游戏大包），原 Android 端**多源镜像竞速、分块断点续传、SHA-256 与签名验真、本地资源导入及更新检查**的业务能力将**完整保留**，并借助 Node.js 原生 HTTP/2 + `node:crypto` + ZIP 虚拟挂载重构为极简的 `packages/resource-downloader/`（详见 [4.10 节](#410-资源下载验签与更新子系统面向用户分发)）。
 
 ---
 
@@ -104,6 +107,7 @@ flowchart TD
         Bus["game: 原生指令总线 (command-bus)<br/>路由 110+ 指令码 & 回调 #commandDiv"]
         Core["MagiaOfflineService (offline/src 83 模块)<br/>+ MCATBIN1 主数据 DAG"]
         Slots["多槽位存档库 (slot-store)<br/>MagiaLocalSlots/v1 & SlotArchive/v1 ZIP"]
+        Downloader["资源下载与更新器 (resource-downloader)<br/>多源分块续传 / 验签 / 免解压 ZIP 入库"]
         Launcher["独立窗口：历史日历启动器 (launcher-ui)<br/>+ 原生 Python 存档编辑器 (magiasave)"]
     end
 
@@ -115,6 +119,8 @@ flowchart TD
     BattleLayer <-->|"quest/native/get & result/send"| Core
     Core <--> Slots
     Launcher <--> Slots
+    Launcher <--> Downloader
+    Downloader -->|"原子入库至 external-packs/ & expansions/"| Proto
 ```
 
 **双层叠加的关键交互细节**：
@@ -177,6 +183,9 @@ E:\Users\moonfire\OtherProjects\MAGIA-1.7.4\
 │   ├── expansion-loader/               # 内容拓展包（活服式活动/角色更新 Mod）加载与合并器
 │   │   └── src/                        # expansion.json 校验、CatalogMerger、ID 冲突检査与槽位绑定
 │   │
+│   ├── resource-downloader/            # 面向用户分发的资源下载、验签、本地导入与更新子系统
+│   │   └── src/                        # 多源镜像竞速、16MiB 分块续传、签名验真、ZIP 校验入库
+│   │
 │   └── save-editor/                    # 存档编辑器桥接（直接托管原 save-editor-src Python 核心）
 │       ├── pyproject.toml              # uv 管理的 Python 环境声明
 │       └── magiasave/                  # 迁移自原 offline/save-editor-src/magiasave/
@@ -191,9 +200,10 @@ E:\Users\moonfire\OtherProjects\MAGIA-1.7.4\
 │   ├── supplements/                    # frontend-supplement/、data/、localization/、recovered-resources/
 │   └── external-packs/                 # 用户挂载的 13 基础大包 / Pack17 / Pack18（支持免解压 ZIP 挂载）
 │
-└── user-data/                          # [不入 Git] 玩家槽位存档、拓展包、转码缓存与运行日志
+└── user-data/                          # [不入 Git] 玩家槽位存档、拓展包、下载暂存、转码缓存与运行日志
     ├── slots/                          # 与 Android 同构的多槽位目录
     ├── expansions/                     # 玩家导入的独立内容拓展包（目录或 .zip）
+    ├── downloads/                      # 断点续传 .part 与分块状态元数据暂存区
     ├── media-cache/                    # 按需解码后的音频/视频缓存
     └── logs/                           # 脱敏游玩日志与指令追踪日志
 ```
@@ -476,16 +486,45 @@ flowchart LR
 
 ---
 
+### 4.10 资源下载、验签与更新子系统（面向用户分发）
+
+为了支持将本项目作为轻量化 Windows 安装包/便携包分发给普通玩家（主程序包仅包含代码，不含十余 GB 闭源媒体包），`packages/resource-downloader/` 继承原 Android `patch/` 中久经考验的下载可靠性设计，同时彻底去除 Android JNI、独立进程与历史代际包袱，以纯 Node.js（零 C++ 原生依赖）统一承接**首次基础资源获取、本地已有包导入、客户端版本检查、以及内容拓展包一键下载/更新**四大场景。
+
+#### 4.10.1 保留与精简边界对比（Android 51 类 → Windows 轻量纯 TS 模块）
+
+| 能力维度 | 原 Android 实现 | Windows `resource-downloader` 重构方案 |
+| :--- | :--- | :--- |
+| **多源镜像选路与反限速** | `CNMirrors`、`CNUpdateSources`、`CNR2Resources`（256KB 竞速 + 失败冷却） | **完整保留**：支持多镜像配置（R2 / GitHub Release / 自建静态源），启动前做 256KB 并发测速选线、失败自动冷却切换与“单线程可靠模式”开关 |
+| **分块校验与断点续传** | `CNChunkedDownload` + `ChunkManifest`（16 MiB 分块 MD5 + `.part` 持久化） | **完整保留**：基于 Node.js `undici`/HTTP Range 并发分块，16 MiB 块校验通过才写入主 `.part` 并记录状态，断网/关闭重启零字节浪费；默认无需再维护双 TLS `aria2c` 独立工作进程（预留可选外接 `aria2c.exe` 扩展点） |
+| **密码学验签与防篡改** | `CNSignedClientUpdate` / `CNSignedResourceUpdate`（3072-bit RSA-SHA256） | **完整保留且大幅简化**：直接用 Node.js 内置 `node:crypto` 校验客户端更新清单、资源包清单与官方拓展包索引的 RSA-SHA256 / Ed25519 签名 |
+| **大包落盘与安装事务** | `CNArchiveInstallTx` + `libarchive.so` JNI 解压数十万文件 + `CNHotUpdateTx` 四阶段事务 | **降维优化（免解压入库）**：由于 Windows `web-middleware` 支持 **ZIP 中央目录只读虚拟挂载**，13 个基础大包、`Pack17`、`Pack18` 与拓展包 `.zip` 下载完后仅需做**整包 SHA-256 + ZIP 结构预检 + 原子 `rename` 移入 `runtime-assets/external-packs/` 或 `user-data/expansions/`**，瞬间可用、零几十万小文件解压卡顿 |
+| **历史溯源账本** | `CN166`~`CN174Origin`、`prior-installed/`、`return-*` | **彻底移除**：Windows 客户端从全新清晰的版本清单起步，无需兼容 Android 历史升级包袱 |
+
+#### 4.10.2 四大核心用户工作流
+
+1. **首次启动资源向导（First-Run Onboarding）**：
+   - 检测 `runtime-assets/` 与 `external-packs/` 资源完整度（区分“基础可玩层：主数据 + 前端 + 图标”与“完整媒体层：13 大包 + Pack17/18 语音/立绘/Live2D/视频”）；
+   - 允许玩家按需勾选（例如先下基础层秒进游戏，语音包与电影包后台按需补下或随时手动续下），展示实时速度、剩余空间预检、单包进度、当前线路与切换按钮。
+2. **本地已有包一键导入（防重复下载）**：
+   - 支持玩家直接拖入本地已下载的 APK / `cn_base_*.zip` / `Pack17` / `Pack18` 或已有 Android 备份目录；
+   - 自动按 SHA-256 识别槽位与完整性，合法包直接原子入库或建立只读索引，跳过对应网络下载。
+3. **客户端应用更新检查（只提示、用户同意后下载）**：
+   - 严格沿用 Android 端“发现与用户同意分离”原则（`CNOptionalUpdates` 理念）：启动时异步检查签名 `client-win.json`，仅在展示确切版本号与更新日志并经玩家确认后才下载校验新版本便携包/安装包，绝不静默后台强更。
+4. **内容拓展包（Expansion Pack）拉取与校验**：
+   - 对接 [4.9 节](#49-内容拓展包体系活服式活动与角色持续更新) 的拓展包索引，支持通过同一套分块续传 + 哈希/签名校验引擎一键下载、更新、校验与启用新的活动/角色拓展包。
+
+---
+
 ## 5. 分期里程碑路线图（M0–M5）与验收标准
 
 | 里程碑 | 周期参考 | 核心交付内容 | 明确验收标准（Definition of Done） |
 | :--- | :--- | :--- | :--- |
 | **M0：工程脚手架与资产导入** | 第 1 周 | 初始化 Monorepo 目录结构与 `.gitignore`；迁移 `offline/src/` 与可移植单测；编写 `tools/import-android-assets.mjs` 从 `MAGIA_android_1.7.4` 自动提取并校验资产；搭起最小 Electron 壳（`shell.html` 双层骨架 + `preload` 同步 `CNOfflineHost`） | ① `npm test` 跑通全部 43 套原离线单测；<br>② 一条命令完成资产初始化且 `git status` 零污染；<br>③ `npm run dev` 弹出 Electron 窗口并在 2 秒内进入 `#/MyPage` |
-| **M1：全非战斗界面 + 中间件 + 存档/日历闭环** | 第 2–4 周 | 完整迁移 `patch/` 15 项 Web 内存补丁（`web-middleware`）；实现 `slot-store`（含 `MagiaOfflineSlotArchive/v1` 导入导出及 `enabledExpansions` 槽位字段预留）；预留 `expansion-loader` 的 VFS 顶层挂载与 `CatalogMerger` 接口；适配 `launcher-ui`（原 `overlay` 历史日历与四轴活动覆写）；打通 `uv` 拉起原生 Python `save-editor` | ① 标题页、主页、抽卡、魔法少女列表、强化/觉醒/魔力解放、记忆结晶、编队、商店、礼物箱、任务、巡逻、图鉴、公告全部零 Console 报错可交互；<br>② 导出纯净存档 ZIP 可通过 `magiasave` 严格校验并无损导入 Android 版；<br>③ 历史日期推进（`+1`）与多槽位冷切换持久化无异常 |
-| **M2：音视频 + Live2D 看板 + 精神强化盘** | 第 5–7 周 | 接入 `media-runtime`（`.acb/.awb/.hca` 四轨无缝音频 + `.usm` 视频，同时兼容拓展包通用 `.ogg`/`.mp4`）；实现 `stage-live2d`（`changeBg` + Cubism 2/4 看板/换装/触控/口型同步 + `ArchiveCaption` 中文避头尾排版）；实现精神强化盘 Canvas 交互视图 | ① 挂载外部基础资源包后，主页/商店/图鉴背景、BGM 无缝循环、语音、Live2D 看板及中文字幕排版正常；<br>② 可在精神强化盘界面正常缩放选点并提交解锁 |
+| **M1：全非战斗界面 + 中间件 + 存档/日历闭环** | 第 2–4 周 | 完整迁移 `patch/` 15 项 Web 内存补丁（`web-middleware`，含 ZIP 虚拟挂载）；实现 `slot-store`（含 `MagiaOfflineSlotArchive/v1` 导入导出及 `enabledExpansions` 槽位字段预留）；预留 `expansion-loader` 与 `resource-downloader` 的本地包扫描/校验/导入底座；适配 `launcher-ui`（原 `overlay` 历史日历与四轴活动覆写）；打通 `uv` 拉起原生 Python `save-editor` | ① 标题页、主页、抽卡、魔法少女列表、强化/觉醒/魔力解放、记忆结晶、编队、商店、礼物箱、任务、巡逻、图鉴、公告全部零 Console 报错可交互；<br>② 导出纯净存档 ZIP 可通过 `magiasave` 严格校验并无损导入 Android 版；<br>③ 支持拖入本地 APK/ZIP 资源包自动识别校验并免解压挂载；历史日期推进（`+1`）与多槽位冷切换无异常 |
+| **M2：音视频 + Live2D 看板 + 精神强化盘 + 在线下载器** | 第 5–7 周 | 接入 `media-runtime`（`.acb/.awb/.hca` 四轨无缝音频 + `.usm` 视频，兼容 `.ogg`/`.mp4`）；实现 `stage-live2d`（`changeBg` + Cubism 2/4 看板/换装/触控/口型同步 + `ArchiveCaption` 中文避头尾排版）；实现精神强化盘 Canvas 交互视图；完成 `resource-downloader` 多源竞速、16 MiB 分块续传、签名验真与首次启动下载向导 UI | ① 首次启动新用户可通过内置下载器断点续传并校验补齐基础资源包（支持换线、暂停、单包重下）；<br>② 资源就绪后主页/商店/图鉴背景、BGM 无缝循环、语音、Live2D 看板及中文字幕排版正常；<br>③ 可在精神强化盘界面正常缩放选点并提交解锁 |
 | **M3：完整 ADV 剧情播放器** | 第 8–9 周 | 实现 `story-engine`，支持 `scenario_{1..6}`、`oneShot`、分支选项、全语音同步、自动/快进/跳过及 StoryLog 对话回看 | ① 随机抽测主线一/二部、角色个人剧情、活动剧情与 Scene0 剧情全部完整播放并正确写入 `userQuestAdventureList`；<br>② 中文姓名框/正文框无截断重叠 |
 | **M4：战斗引擎内核 + 战术舞台** | 第 10–15 周 | 对照 `libmadomagi_native.so` `Qb*` 符号实现确定性 `battle-core`（含 `registerArtEffect` 与回合生命周期钩子注册表）；搭建九宫格战术 `battle-stage`；补齐高频活动节点地图（分支/讨伐/Puella/Scene0） | ① `tools/verify-battle-contract.mjs` 通过主线/高难/镜层/百祸/歼灭战/团体战/魔女之夜全模式入场→结算回归；<br>② 玩家可手打/自动完成真实关卡并正常弹出 `QuestResult` 拿到奖励与三星；<br>③ 中途关闭窗口重启可断点续战 |
-| **M5：演出升级、拓展包生态与桌面打磨** | 持续迭代 | `.ExportJson` 角色/魔女 SD 骨骼动画、Magia/Doppel 影片与 Cut-in、扭蛋/觉醒演出；交付启动器**内容拓展包管理器**与官方模板示例包（含新角色+新卡池+新活动+新剧情）；ZIP 免解压大包管理器、键鼠快捷键、4K 清晰度与 Windows 便携包发布 | ① 战斗内呈现真实 SD 小人动作与必杀演出；<br>② 放入示例拓展包 ZIP 勾选启用即可体验完整新活动与新角色抽卡/战斗闭环，卸载后缺失拦截正常；<br>③ 无需解压 13 个基础大包即可直接挂载读取并打包为独立 Windows 便携版 |
+| **M5：演出升级、拓展包生态与面向分发打磨** | 持续迭代 | `.ExportJson` 角色/魔女 SD 骨骼动画、Magia/Doppel 影片与 Cut-in、扭蛋/觉醒演出；交付启动器**内容拓展包管理器**与官方模板示例包（含新角色+新卡池+新活动+新剧情）；接入签名客户端版本检查与拓展包在线拉取、键鼠快捷键、4K 清晰度与 Windows 便携包发布 | ① 战斗内呈现真实 SD 小人动作与必杀演出；<br>② 可通过内置下载器一键拉取/启用示例拓展包体验新活动与新角色完整闭环，卸载后缺失拦截正常；<br>③ 客户端签名更新检查与独立 Windows 便携分发包验收通过 |
 
 ---
 
