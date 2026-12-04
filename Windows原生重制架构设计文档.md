@@ -1,0 +1,522 @@
+# MAGIA-Windows（路线一：纯原生桌面重制版）架构设计文档
+
+> **项目定位**：基于原 Android 离线客户端工程（已移至 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.4`）的跨平台离线服务端、主数据、Web 前端与存档编辑器，在当前目录（`E:\Users\moonfire\OtherProjects\MAGIA-1.7.4`）从零构建**彻底脱离 Android 模拟器**的 **Windows 原生桌面版《魔法纪录》离线客户端**。  
+> **参考基线**：ProgettoMagius-1 / MAGIA 1.7.4（`b1713001065`），完整分析见原目录中的 `项目架构与模块分析.md`。  
+> **文档性质**：工程级总体架构、模块接口契约、资产与合规边界、核心替代引擎设计及分期里程碑蓝图。
+
+---
+
+## 目录
+
+1. [设计目标、核心原则与边界约束](#1-设计目标核心原则与边界约束)
+2. [技术栈选型与总体分层架构](#2-技术栈选型与总体分层架构)
+3. [新仓库目录结构规划](#3-新仓库目录结构规划)
+4. [核心子系统详细设计](#4-核心子系统详细设计)
+   - [4.1 虚拟资产文件系统（VFS）与 Java 内存补丁迁移](#41-虚拟资产文件系统vfs与-java-内存补丁迁移)
+   - [4.2 离线服务引擎与多槽位存档库](#42-离线服务引擎与多槽位存档库)
+   - [4.3 `game:` 原生指令总线与双向回调协议](#43-game-原生指令总线与双向回调协议)
+   - [4.4 CRIWARE 媒体子系统（音频与视频）](#44-criware-媒体子系统音频与视频)
+   - [4.5 舞台渲染层、Live2D 与中文排版引擎](#45-舞台渲染层live2d-与中文排版引擎)
+   - [4.6 ADV 剧情播放器](#46-adv-剧情播放器)
+   - [4.7 回合制战斗引擎（`Qb*` 替代架构）](#47-回合制战斗引擎qb-替代架构)
+   - [4.8 其他高频原生子场景替代方案](#48-其他高频原生子场景替代方案)
+   - [4.9 内容拓展包体系（活服式活动与角色持续更新）](#49-内容拓展包体系活服式活动与角色持续更新)
+5. [分期里程碑路线图（M0–M5）与验收标准](#5-分期里程碑路线图m0m5与验收标准)
+6. [逆向参考策略、风险矩阵与首周开工清单](#6-逆向参考策略风险矩阵与首周开工清单)
+
+---
+
+## 1. 设计目标、核心原则与边界约束
+
+### 1.1 核心目标
+
+1. **零模拟器原生运行**：直接在 Windows 10/11 上运行桌面应用，彻底摆脱 Android 模拟器 / ARM 转译层、Mozilla Rhino 1.7.15 的 ES5/内存瓶颈及 Pyodide WASM 的数百 MB 内存开销。
+2. **100% 复用既有离线业务资产**：原样复用 `offline/src/`（83 个核心业务模块，跑在 Node.js V8 上）、`MCATBIN1` 主数据、`offline/data/`、`offline/overlay/` 历史日历、`offline/save-editor-src/` 原生 Python 存档编辑器与原版 Backbone/RequireJS 游戏前端。
+3. **100% 存档双向互通**：Windows 端多槽位存档库完整兼容 Android 版的 `MagiaOfflineSlotArchive/v1` ZIP 容器与 `off3_*` 分片协议，Android 玩家导出的存档可直接导入 Windows 游玩，反之亦然。
+4. **渐进式可玩（每阶段皆可交付）**：不试图一步到位复刻 `SPFXCore`（6,093 符号）全部粒子特效，而是严格以 `game:` 指令协议与 `battle.js ↔ settlement.js` 契约为界，按 **非战斗全闭环 → 音视频与 Live2D → ADV 剧情 → 战斗核心与战术舞台 → SD 动画与演出升级** 逐期交付。
+5. **活态内容拓展（DLC / Mod 热插拔）**：面向社区持续创作“新活动 + 新角色 + 新卡池 + 新剧情”的定期更新形态，在架构层原生预留**内容拓展包（Expansion Pack）**管线，实现零重编译导入，并与原版纯净槽位彻底隔离。
+
+### 1.2 版权与仓库边界铁律
+
+依据原项目 `LICENSE`（GPL-3.0）、`LICENSE.additional-terms` 与 `THIRD-PARTY-NOTICES.md`，本开发仓从第一天起执行**代码与闭源游戏资产严格物理隔离**：
+
+| 区域 | 是否入 Git | 存放内容与许可属性 |
+| :--- | :---: | :--- |
+| **本仓库源码目录** (`apps/`, `packages/`, `tools/`) | 是 | Windows 桌面壳、VFS 与中间件、指令总线、媒体/Live2D/ADV/战斗替代引擎、迁移的 `offline/src/` 与 `save-editor-src/`（均遵循 GPL-3.0 及上游开源协议） |
+| **外部运行资产目录** (`runtime-assets/`) | **否（`.gitignore`）** | 从 `MAGIA_android_1.7.4` APK 与外部 13 基础大包 / Pack17 / Pack18 导入的原版闭源游戏前端基准文件、`catalog.json`、立绘、Live2D 模型、CRIWARE 音视频、剧情 JSON、字体与原版引擎 `.so`（供逆向分析） |
+| **用户运行数据目录** (`user-data/`) | **否（`.gitignore`）** | 玩家多槽位存档、配置偏好、按需音频/视频解码缓存、运行日志 |
+
+### 1.3 明确抛弃的 Android 专有层
+
+以下来自 `MAGIA_android_1.7.4` 的模块**完全不移植**，避免背负历史技术债：
+- `magia-native/`（ShadowHook、`libMagiaLegacy.so`、`libarchive.so` JNI）与 `offline/native/`（`libMagiaOffline.so`）；
+- `patch/` 中约 80% 的 Android 基础设施类：分块下载器、`aria2c` 独立工作进程、RSA APK/热更新下载链、`CN166`~`CN174Origin` 代际溯源账本、Camera2 故障守护、`CNRestart` 跳板与免 Root 悬浮调试窗；
+- `tools/java/`（dexlib2 / D8 字节码手术与 Rhino AOT 编译器）；
+- `offline/save-editor/runtime/` 中的 Pyodide WASM 运行时（Windows 直接用 `uv` 托管的原生 Python 运行 `save-editor-src`）。
+
+---
+
+## 2. 技术栈选型与总体分层架构
+
+### 2.1 桌面宿主选型：为什么首选 Electron 而非 Tauri
+
+| 评估维度 | Electron（**推荐首选**） | Tauri（WebView2 + Rust） |
+| :--- | :--- | :--- |
+| **直接运行 `offline/src/`（83 个 Node/ES5 模块）** | **原生零胶水**：主进程自带同构 Node.js V8，直接 `require` 83 模块与 `read-compact-catalog.js` | 需外挂 Node.js sidecar 进程或内嵌 JS 引擎，多一层进程管理与序列化开销 |
+| **原版 2017 前端 WebKit CSS/JS 兼容性** | **版本完全锁死**：自带固定 Chromium，`-webkit-` 渐变/动画/滚动行为跨机 100% 一致 | 依赖用户系统安装的 Edge WebView2 版本，存在环境差异 |
+| **`CNOfflineHost.dispatch` 同步桥语义** | `preload.js` 可通过 `ipcRenderer.sendSync` 直接提供**真同步调用**，与 Android `@JavascriptInterface` 语义完全一致 | 异步 IPC 为主，模拟同步接口必须退回同步 XHR |
+| **自定义协议与透明双层合成** | `protocol.handle` 原生拦截自定义域/本地回环，双层 Canvas + 透明 Game Frame 成熟可控 | Windows WebView2 自定义协议和透明叠加坑较多 |
+| **开发效率与生态** | TypeScript 统一全栈（主进程 + 舞台引擎 + 战斗内核 + 渲染层），可与 `offline/tests/` 共享测试运行器 | Rust + TS 双语言割裂，战斗逻辑联调成本高 |
+
+**核心技术栈锁定**：
+- **桌面框架**：Electron（TypeScript + Node.js LTS）
+- **2D / Live2D / 舞台渲染**：PixiJS v8（WebGL2 后端）+ Live2D Cubism Web SDK（兼容 Cubism 2 与 Cubism 4）
+- **战斗与剧情内核**：纯 TypeScript（零 DOM/浏览器依赖，可在 Node.js 中脱离 UI 独立跑全量确定性单测）
+- **媒体解码**：`vgmstream` / `hca-decoder`（WASM 或轻量原生子进程处理 `.acb`/`.awb`/`.hca`）+ `FFmpeg` / 自定义解封装器处理 `.usm`，前端由 Web Audio API + `<video>` 播放
+- **存档编辑器**：直接调用原生 Python 3.10+（由 `uv` 管理虚拟环境）启动 `magiasave/server.py` 并在独立 Electron 窗口中打开
+
+### 2.2 与原版 Android 100% 同构的“双层舞台”渲染架构
+
+原版 Android 客户端的核心视觉机制是：**底层为 `Cocos2dxGLSurfaceView`（渲染背景、Live2D、ADV 剧情、战斗、动画），顶层为透明背景的 `Cocos2dxWebView`（渲染全部 Backbone/HTML/CSS 菜单、按钮、弹窗），并通过 `DISPLAY_SET_WEBVIEW_VISIBLE (400)` 控制顶层显隐**。
+
+Windows 版在 Electron 窗口内严格复刻这一**双层同构架构**，实现原版 Web UI 与新自研舞台引擎的无缝融合：
+
+```mermaid
+flowchart TD
+    subgraph ElectronWindow["Electron 主窗口 (1024×576 基准等比缩放 / 居中黑边)"]
+        subgraph TopLayer["顶层：透明 Game WebView Layer (原版前端 iframe / WebContents)"]
+            GameUI["原版 Backbone + RequireJS + jQuery 前端<br/>(MyPage / Gacha / Shop / Chara / Memoria / Formation / Patrol)"]
+            OfflineRuntime["offline/runtime.js + start.js + preload CNOfflineHost"]
+            GameUI <--> OfflineRuntime
+        end
+
+        subgraph BottomLayer["底层：Windows Native Replacement Stage (始终位于下方，WebView 隐藏时独占交互)"]
+            BgLayer["背景与 Cocos 动画层 (changeBg / .ExportJson)"]
+            L2DLayer["Live2D 渲染层 (Cubism 2/4 看板 + 口型 + 触控)"]
+            AdvLayer["ADV 剧情与字幕层 (scenario JSON + ArchiveCaption 中文避头尾排版)"]
+            BattleLayer["回合制战斗舞台层 (battle-core 状态机 + 九宫格/SD 渲染)"]
+            MediaLayer["音视频层 (WebAudio 四轨无缝循环 + USM Video)"]
+        end
+    end
+
+    subgraph MainProcess["Electron 主进程 (Node.js V8)"]
+        Proto["本地 HTTP / Protocol 资产服务<br/>(Asset VFS + web-middleware 15 项补丁)"]
+        Bus["game: 原生指令总线 (command-bus)<br/>路由 110+ 指令码 & 回调 #commandDiv"]
+        Core["MagiaOfflineService (offline/src 83 模块)<br/>+ MCATBIN1 主数据 DAG"]
+        Slots["多槽位存档库 (slot-store)<br/>MagiaLocalSlots/v1 & SlotArchive/v1 ZIP"]
+        Launcher["独立窗口：历史日历启动器 (launcher-ui)<br/>+ 原生 Python 存档编辑器 (magiasave)"]
+    end
+
+    OfflineRuntime <-->|"ipcRenderer.sendSync / HTTP"| Core
+    GameUI <-->|"静态资源 / 合并公告 / 补丁 JS"| Proto
+    GameUI -->|"command.sendCommand(code, payload)"| Bus
+    Bus -->|"驱动舞台/媒体/剧情/战斗"| BottomLayer
+    BottomLayer -->|"nativeCallback / saveDataCallback / getBaseData"| GameUI
+    BattleLayer <-->|"quest/native/get & result/send"| Core
+    Core <--> Slots
+    Launcher <--> Slots
+```
+
+**双层叠加的关键交互细节**：
+1. 宿主外壳页 `shell.html` 将底层 `NativeStage` 与顶层透明 `<iframe id="gameFrame">` 严格对齐在同一个 `1024×576` 逻辑坐标系内（通过统一 CSS `scale` 适配任意 1080p/2K/4K/超宽屏窗口，鼠标坐标映射零误差）。
+2. 当游戏前端发送 `DISPLAY_SET_WEBVIEW_VISIBLE (400, false)`（进入剧情、战斗、全屏视频或扭蛋演出）时，顶层 `gameFrame` 切换为 `opacity: 0; pointer-events: none`，鼠标事件自动落入底层 `NativeStage`（如点击推进剧情、拖拽行动盘、点击 Live2D 看板）。
+3. 当 `gameFrame` 可见时，对于需要转发给底层 Live2D 看板的空白区域触摸事件，通过原前端已内置的 `DATA_CALL_TOUCHES_BEGIN/MOVE/END (5–8)` 直接转发给底层 `L2DLayer`，行为与原版 Android 完全一致。
+
+---
+
+## 3. 新仓库目录结构规划
+
+在当前干净目录 `E:\Users\moonfire\OtherProjects\MAGIA-1.7.4\` 下，规划为清晰的 npm Workspaces TypeScript Monorepo：
+
+```text
+E:\Users\moonfire\OtherProjects\MAGIA-1.7.4\
+├── package.json                        # Workspaces 根配置、统一构建/测试/启动脚本
+├── tsconfig.base.json                  # 共享 TypeScript 编译配置
+├── .gitignore                          # 严格忽略 runtime-assets/、user-data/、dist/、*.apk
+├── Windows原生重制架构设计文档.md         # 本设计文档
+│
+├── apps/
+│   └── desktop/                        # Electron 主桌面应用
+│       ├── src/
+│       │   ├── main/                   # 主进程入口、窗口管理、协议/本地服务器、菜单快捷键
+│       │   ├── preload/                # contextBridge：暴露同步 CNOfflineHost 与 CommandBus
+│       │   └── renderer/               # shell.html 双层舞台宿主、窗口缩放与 HUD 调试栏
+│       └── electron-builder.json       # Windows 便携包/安装包打包配置
+│
+├── packages/
+│   ├── offline-core/                   # 离线业务核心（迁移自原 offline/src 83 模块）
+│   │   ├── vendor-src/                 # 保持原样同步的 83 个 ES5 模块与 read-compact-catalog.js
+│   │   ├── src/                        # TypeScript 强类型包装、单写者调度队列、事件钩子
+│   │   └── tests/                      # 迁移原 offline/tests 可移植单测，确保上游零回归
+│   │
+│   ├── slot-store/                     # Windows 多槽位持久化与导入导出引擎
+│   │   └── src/                        # MagiaLocalSlots/v1、双 Bank CAS、SlotArchive/v1 ZIP 互通
+│   │
+│   ├── web-middleware/                 # 静态 VFS + 迁移自 Android patch/ 的 15 项内存补丁
+│   │   └── src/                        # 8 层 VFS 解析、ZIP 虚拟挂载、公告/横幅合并、模板转换与缓存
+│   │
+│   ├── command-bus/                    # game: 原生指令协议定义、解析器与回调派发器
+│   │   └── src/                        # 110+ 指令码枚举、Schema 校验、Stub/Real 路由切换
+│   │
+│   ├── media-runtime/                  # CRIWARE 音视频解码与四轨播放器
+│   │   └── src/                        # ACB/AWB/HCA 解码与缓存、WebAudio 无缝循环、USM 视频流
+│   │
+│   ├── stage-live2d/                   # 舞台背景、Live2D Cubism 2/4 渲染与中文排版引擎
+│   │   └── src/                        # changeBg、Live2D 模型/动作/口型、ArchiveCaption TS 移植
+│   │
+│   ├── story-engine/                   # ADV 剧情与单句语音演出播放器
+│   │   └── src/                        # scenario JSON 解析器、演出时间轴、分支选项、StoryLog 回看
+│   │
+│   ├── battle-engine/                  # 回合制战斗替代引擎（逻辑与表现彻底解耦）
+│   │   ├── core/                       # 纯 TS 确定性战斗内核（盘面/连携/Magia/状态机/AI）
+│   │   └── stage/                      # 九宫格战术 UI + 后续 .ExportJson SD 骨骼动画渲染器
+│   │
+│   ├── launcher-ui/                    # 桌面历史日历、多槽位管理与四轴活动覆写前端
+│   │   └── src/                        # 基于原 offline/overlay 改造适配桌面宽屏与热切换
+│   │
+│   ├── expansion-loader/               # 内容拓展包（活服式活动/角色更新 Mod）加载与合并器
+│   │   └── src/                        # expansion.json 校验、CatalogMerger、ID 冲突检査与槽位绑定
+│   │
+│   └── save-editor/                    # 存档编辑器桥接（直接托管原 save-editor-src Python 核心）
+│       ├── pyproject.toml              # uv 管理的 Python 环境声明
+│       └── magiasave/                  # 迁移自原 offline/save-editor-src/magiasave/
+│
+├── tools/
+│   ├── import-android-assets.mjs       # 一键从 MAGIA_android_1.7.4 提取并校验 runtime-assets/
+│   ├── audit-native-symbols.mjs        # 从 libmadomagi_native.so 提取 web::/Qb*/Story* 符号文档
+│   └── verify-battle-contract.mjs      # 端到端校验 battle.js -> battle-core -> settlement.js
+│
+├── runtime-assets/                     # [不入 Git] 外部游戏资产（APK 提取 + 13 大包 + Pack17/18）
+│   ├── apk-extracted/                  # catalog.json、calendar.json、frontend/、shared-localization/
+│   ├── supplements/                    # frontend-supplement/、data/、localization/、recovered-resources/
+│   └── external-packs/                 # 用户挂载的 13 基础大包 / Pack17 / Pack18（支持免解压 ZIP 挂载）
+│
+└── user-data/                          # [不入 Git] 玩家槽位存档、拓展包、转码缓存与运行日志
+    ├── slots/                          # 与 Android 同构的多槽位目录
+    ├── expansions/                     # 玩家导入的独立内容拓展包（目录或 .zip）
+    ├── media-cache/                    # 按需解码后的音频/视频缓存
+    └── logs/                           # 脱敏游玩日志与指令追踪日志
+```
+
+---
+
+## 4. 核心子系统详细设计
+
+### 4.1 虚拟资产文件系统（VFS）与 Java 内存补丁迁移
+
+#### 4.1.1 八层资产覆盖优先级（Asset VFS）
+
+为了避免将 13 个基础大包解压成数十万个零散小文件撑爆 Windows NTFS，`packages/web-middleware/` 设计为**统一虚拟文件系统（支持目录与只读 ZIP 索引混合挂载）**，查询按从高到低优先级命中即止：
+
+1. **玩家自定义覆写与内容拓展包层**：`user-data/overrides/{magica,madomagi}/` → 当前槽位已启用的拓展包 `user-data/expansions/<pack>/assets/`（按启用顺序叠加，支持目录或 `.zip` 只读挂载，且媒体层兼容 `.ogg`/`.wav`/`.mp4` 等通用 PC 格式）
+2. **APK 共享本地化终审层**：`runtime-assets/apk-extracted/assets/magia/shared-localization/files/`
+3. **前端仅追加增补层**：`runtime-assets/supplements/frontend-supplement/files/`（3,287 文件）
+4. **APK 离线前端基准层**：`runtime-assets/apk-extracted/assets/magia/offline/frontend/`（871 文件）
+5. **离线增量与基础包层（ZIP 虚拟挂载）**：`Pack18 (cn_offline_delta.zip)` → `Pack17 (cn_offline_update.zip)` → `cn_js_delta_v2.zip` → `13 个基础大包 (cn_base_00..movie2.zip)`（启动时扫描各 ZIP 中央目录建内存索引表，按需解压单文件，零磁盘膨胀）
+6. **缺件补全与专项修复层**：`recovered-resources/`、`native-resource-supplement/`、`atlas-repair/`、`prologue-repair/`、`nanoha-native/`、`matsuri-motion0/`、`spfx-repair/`、`card10052/`
+7. **APK 原生资源与字体层**：`runtime-assets/apk-extracted/assets/{fonts,package,resource}/`（自动将 `/magica/fonts/*.ttf` 映射至内置中文字体 `mbm_20160902.ttf`）
+8. **图标兜底层**：`save-editor/assets/`（3,550 张卡面/头像/记忆/道具/素材/魂石 PNG，保证未挂载外部大包时 UI 依然完整可视）
+
+#### 4.1.2 必须从 Android `patch/` 迁移的 15 项 Web 内存补丁清单
+
+原 Android 端在 [CNOfflineFiles.java](file:///e:/Users/moonfire/OtherProjects/MAGIA_android_1.7.4/patch/src/main/java/io/kamihama/magianative/CNOfflineFiles.java) 中对 WebView 静态响应执行了大量内存级转换。Windows 端必须在 `packages/web-middleware/` 中按路径精准迁移这些变换（且借助 **SHA-256 键内存缓存**，每个文件首次请求转换一次即可常驻内存）：
+
+| 优先级 | 原 Java 来源类 | 拦截路径 | Windows 端迁移实现要点 |
+| :---: | :--- | :--- | :--- |
+| **P0** | `CNOfflineFiles` (index 注入) | `index.html` | `<head>` 注入 `__MAGIA_OFFLINE_DOCUMENT__=true`、Windows 预加载桥、`_offline/runtime.js`、`_offline/start.js` |
+| **P0** | `CNOfflineFiles` (PurchasePopup) | `js/view/purchase/PurchasePopup.js` | 返回 `MagiaOfflineStonePopup.create(B,C,N)` 本地免费领石弹窗模块 |
+| **P0** | `CNInGameDataGuard` | 7 个数据管理核心文件（`ConfigTopView.js`、`TopPage.js`、`DeleteUserData.js`、`ajaxControl.js`、`nativeCommand.js` 及 2 个 HTML） | 保留游戏内禁用“清缓存/引继/删号”保护，防止玩家在原前端误触导致状态不一致 |
+| **P0** | `CNOfflineAnnouncementHistory` + `CNOfflineAnnouncements` | `json/announcements/announcements.json`、`light_top50.json` | 合并 `announcements-history.bundle.json`（3,591 条）+ `announcements-localized.json`（74 条）+ `text-localization.json` 并按 `sortKey` 排序缓存 |
+| **P0** | `CNOfflineEventBanners` | `json/event_banner/event_banner.json`、`BannerView.js`、`AnnounceView.js` | 合并 `event-banner-history.json` + 横幅译文，并对 Banner/Announce 脚本做容错修补 |
+| **P1** | `CNOfflineTemplateCompat` | 20+ 核心前端文件（`backboneCommon.js`、`MyPage.js`、`TopPage.js`、`DeckFormation*.js`、`FormationQuest.js`、`SupportSelect.js`、`Gacha*.js`、`MissionTop*.js`、`QuestResult*.js`、`EventTowerTop.js`、`EventTrainingTop.js`、`scene0/*`、`sumo/*`、`CardUtil.js` 等） | **最关键的一批业务兼容补丁**（含编队属性战力、强化防抖、空助战槽、镜层/任务/抽卡/Scene0 适配），按精确源哈希门控逐项迁为 TS 转换函数 |
+| **P1** | `CNOfflineActivitySimulationTemplates` | `CollectionDetailView.js` 及活动模拟模板 | 移植按字节偏移/哈希校验的图鉴与活动模拟守卫补丁（`cnOfflineArenaMission`/`cnOfflineRanking`） |
+| **P1** | `CNOfflineGachaSimulationTemplates` | 抽卡页 HTML 模板 | 迁移模拟抽卡展示分支适配 |
+| **P1** | `CNOfflineAmbientClock` | `js/user/MyPage.js`、`js/patrol/PatrolTop.js` | 主页/巡逻昼夜背景读取 Windows 物理时钟，与历史运营日期解耦 |
+| **P1** | `CNOfflineLocalFriendUi` & `CNOfflineSoloPartyView` | 好友/助战/单人编队页面脚本 | 适配本地自动助战同伴 UI 与单人编队视图 |
+| **P1** | `CNOfflineCharaResultCompat` & `CNRaid1129Opening` | 角色结算页、`EventSingleRaidTop.js`、`ajaxControl.js` | 还原官中结算字面量与 1129 等特定单人讨伐首关安全拦截 |
+| **P2** | `CNOfflineRemainingDisplay` | 缺失原图占位、箭头图重定向、`bootstrap()` | 在无外部大包或局部缺图时提供降级文字占位与箭头图修复 |
+| **P2** | `CNOfflineFiles` (`diary-banners` & `rerunEventItemArt`) | `banner_0008/0137_m.png`、复刻活动 1117/1127 缺图 | 读时按日服哈希透传国服日记横幅，缺失 1117/1127 图标自动回落 1080/1107 |
+| **P2** | `CNOfflineTextLocalization` & `CNGalleryCaptionMarkup` | `TutorialPopupView.js`、图鉴说明文本 | 替换 `"お知らせ" -> "公告"` 及图鉴说明标记流式转换 |
+| **P2** | `CNOfflineMemoriaImages` | 记忆结晶列表页（嵌入 `memoria-image-window.js`） | PC 内存宽裕但仍建议保留视口虚拟化，避免一次性渲染上千张记忆缩略图卡顿 |
+
+---
+
+### 4.2 离线服务引擎与多槽位存档库
+
+#### 4.2.1 `packages/offline-core/`（离线业务后端）
+- **零侵入复刻**：将原 `offline/src/` 83 个 ES5 模块与 `read-compact-catalog.js` 放在 `vendor-src/`，同步迁移 `offline/tests/` 43 套可移植单测，保证与上游 ProgettoMagius 后续迭代可以低成本合并。
+- **主进程单写者队列**：封装 `OfflineRuntimeManager` 类：
+  - 启动时解码 `MCATBIN1` 主数据 DAG（实测约 0.85 秒，常驻只读冻结对象，零 GC 压力）；
+  - 维护单一活跃槽位会话 `MagiaOfflineService.start(slotBridge, catalog, options)`；
+  - 所有来自 `gameFrame`（WebView）和 `battle-engine`（本地战斗结算）的请求统一进入串行 FIFO 调度队列，彻底杜绝并发写覆盖。
+- **免分片加速**：`PatrolTop` 等大响应不再需要 Android 端 `CNPatrolPageParts` 16×8KiB 切片，Electron IPC 直接整包返回。
+
+#### 4.2.2 `packages/slot-store/`（多槽位与 Android 存档互通）
+严格复刻 `CNOfflineSlotLibrary` 与 `CNOfflineSlotArchive` 的磁盘契约：
+- **目录布局**（位于 `user-data/slots/`）：
+  ```text
+  user-data/slots/
+  ├── index.json                      # 槽位索引、当前选中槽位与最近启动配置
+  └── <slotId>/                       # full / progress / new / s<11位hex>
+      ├── slot.json                   # 槽位名称、创建时间、活跃代际号
+      └── <generation>/               # g<16位hex> 代际目录（原子切换防损坏）
+          ├── preferences.json        # 历史内容时钟、活动四轴覆写、本地助战选项
+          ├── state/                  # off3_<id>_head + off3_<id>_{a,b}_<n> 分片文件（原子写）
+          └── native/                 # 隔离的原生战斗临时态（start.json / send.json / replay.bin）
+  ```
+- **导入导出互通**：完整实现 `MagiaOfflineSlotArchive/v1` 窄子集 ZIP 打包与验签解包（校验 `manifest.json` 逐文件 SHA-256），确保与 Android 客户端和 `magiasave` 100% 互通。
+- **原生 Python 存档编辑器集成（`packages/save-editor/`）**：
+  - 玩家在启动器点击“编辑此存档”时，主进程先确保目标槽位处于**冷态（未运行游戏会话）**并导出临时 `selected.zip`；
+  - 通过 `uv run python` 拉起 `magiasave/server.py` 监听本机随机空闲端口，在独立的 Electron 子窗口中打开；
+  - 用户保存退出后，主进程对写回的 ZIP 执行 `SlotArchive` SHA-256 与结构复验，通过后原子切入新代际目录。
+
+---
+
+### 4.3 `game:` 原生指令总线与双向回调协议
+
+根据对 APK 中 `nativeCommand.js` 的完整解析，原版前端共通过 `command.sendCommand(code, payload)` 发出 **110+ 个原生指令码**，并监听 8 个回传通道（`#commandDiv` 的 `nativeCallback`/`saveDataCallback`/`purchaseCallback`、`#baseReceive` 的 `getBaseData`、`#configCallback`、`#androidBackKey`、`#questRetire`、`#suspendAwake`）。
+
+`packages/command-bus/` 采用**统一注册表 + 分阶段适配器模式**（支持随时将某个指令从 Stub 切换为 Real 实现，并记录全量脱敏指令日志便于调试）：
+
+| 指令域 | 指令码范围 | 核心指令示例 | 阶段处理策略 |
+| :--- | :--- | :--- | :--- |
+| **1. 系统与数据查询** | `1–97` | `DATA_GET_BASE64 (60)`、`DATA_GET_APP_VERSION (21)`、`DATA_GET_DEVICE_INFO (23)`、`DATA_GET_STORY_STORED_DATA (27)`、`DATA_OPEN_EDIT_BOX (90)`、`DATA_SET/GET_CLIPBOARD (62/63)`、`DATA_CALL_TOUCHES_* (5–8)` | **M0/M1 全量实装**：`60` 直出 VFS URL、`62/63` 接 Electron Clipboard、`90` 接桌面输入弹窗、`5–8` 转发至底层 Live2D 舞台 |
+| **2. 音频控制** | `100–131` | `SOUND_BGM_PLAY/STOP/PAUSE/RESUME/SET_VOL (100–105)`、`SOUND_SE_* (110–115)`、`SOUND_VO_* (120–125)`、`SOUND_SUR_* (130–131)` | **M1 静默桩 → M2 全量实装**：接入 `media-runtime` 四独立增益轨，音量持久化至 `user-data/` |
+| **3. WebView 与背景/Live2D 舞台** | `201–211`、`400–491`、`600–631` | `DISPLAY_SET_WEBVIEW_VISIBLE (400)`、`DISPLAY_CHANGE_BG (410/411)`、`DISPLAY_ADD/REMOVE/PLAY_L2D (420–422)`、`SCENE_PUSH/POP_GENERAL_STORY (311/312)`、`DISPLAY_PLAY_GENERAL/ONE_SHOT_STORY (481/482)`、`DISPLAY_PLAY_FORMATION (600)` | **M1 基础显隐与背景 → M2 完整 Live2D 与中文避头尾字幕 → M4/M5 编队 SD 预览** |
+| **4. 剧情与视频演出** | `261–264`、`331`、`351–361` | `SCENE_PUSH_STORY (261)`、`SCENE_PUSH_QUEST_STORY (262)`、`SCENE_PUSH_BRANCH_STORY (263)`、`SCENE_PUSH_PROLOGUE (331)`、`SCENE_PUSH_MOVIE (351/353/361)` | **M1 自动回调跳过 → M2 实装视频播放 → M3 完整 ADV 剧情引擎与分支交互** |
+| **5. 战斗与镜层入口** | `271–276`、`321`、`1005` | `SCENE_PUSH_QUEST (271)`（主线/活动/镜层均走此码）、`SCENE_POP_QUEST (272)`、`SCENE_PUSH_QUEST_REPLAY (275)`、`SCENE_PUSH_QUEST_STORED_DATA (321)`、`SCENE_PUSH_CHAPTER2_MIRROR_BATTLE (1005)` | **M1 拦截并展示战斗报文调试面板（附开发用“模拟胜利结算”开关方便测主线解锁） → M4 接入真实 `battle-engine`** |
+| **6. 扭蛋/养成演出与特殊活动地图** | `231–251`、`341–345`、`363–398`、`1000–1026` | `SCENE_PUSH_GACHA (231)`、`SCENE_PUSH_EVOLUTION (241)`、`SCENE_PUSH_EMOTION_BOARD (1000–1004)`、`SCENE_PUSH_EVENT_BRANCH/SINGLE_RAID/DUNGEON (371/381/391)`、`SCENE_PUSH_PUELLA_HISTORIA (1006)`、`SCENE_PUSH_SCENARIO_PAGE (1020)` | **M2 优先实装精神强化盘 (1000–1004) → M3/M4 逐步提供 HTML5 轻量交互地图与动画演出** |
+| **7. 移动端专属（通知/相机/课金/统计）** | `10–12`、`80–82`、`280–284`、`500–524` | `NOTI_* (500–524)`、`SCENE_PUSH_CAMERA (280–284)`、`DATA_SET_FOX/ADJUST (80–81)` | **永久无害空实现**：`NOTI_GET_*` 返回关闭状态，禁用第三方追踪统计；相机可选后续改做“透明背景看板截屏工具” |
+
+---
+
+### 4.4 CRIWARE 媒体子系统（音频与视频）
+
+#### 4.4.1 音频管线（`.acb` / `.awb` / `.hca` → Web Audio API）
+原游戏声音文件分为 BGM（`sound_native/bgm/`）、SE（`sound_native/se/`）、角色语音（`sound_native/voice/`）和环境音，封装在 CRIWARE ACB/AWB 归档与 HCA 编码流中（含循环点元数据）。
+- **解码策略：按需实时解码 + 磁盘 LRU 缓存**
+  - 不强迫玩家首次启动把 8GB 语音一次性全量转码；
+  - 主进程通过内置轻量 HCA/ACB 解码模块（纯 JS/WASM 版 HCA 解码器或随包精简 `vgmstream-cli`）在收到播放指令时按 cue 名称提取对应音频轨道，输出带 `loopStartSample` / `loopEndSample` 元数据的 PCM/OGG 并写入 `user-data/media-cache/audio/`（默认上限 1GB LRU）。
+- **播放与无缝循环**：
+  - 渲染进程 `MediaRuntime` 维护 4 个独立 `GainNode`（`bgm`、`se`、`vo`、`sur`），响应 `100–131` 全部播放、停止、暂停、淡入淡出和音量接口；
+  - BGM 使用 `AudioBufferSourceNode` 设置精确的 `loop = true`、`loopStart = startSample / sampleRate`、`loopEnd = endSample / sampleRate`，复刻 Android 端 `CNBgm.java` 的零缝隙循环效果；
+  - `vo` 语音通道额外接一个 `AnalyserNode`，实时输出 RMS 音量帧驱动 Live2D 看板和 ADV 角色口型同步（LipSync）。
+
+#### 4.4.2 视频管线（`.usm` Sofdec2 → HTML5 `<video>`）
+- 响应 `SCENE_PUSH_MOVIE (351)`、`SCENE_PUSH_CANT_SKIP_MOVIE (353)` 与 `SCENE_PUSH_MOVIE_CHAR (361)`（角色变身/Magia 必杀影片）；
+- 主进程解析 `.usm` 容器（解复用 `@SFV` 视频轨道与 `@SFA` HCA 音频轨道），按需转封装为本地 WebM/MP4 流（缓存至 `user-data/media-cache/video/`）；
+- 底层舞台全屏 `<video>` 硬件解码播放，支持 `351` 点击弹出跳过按钮、`353` 禁跳过，播放完毕/跳过后自动隐藏并触发 `#commandDiv` `nativeCallback`。
+
+---
+
+### 4.5 舞台渲染层、Live2D 与中文排版引擎
+
+#### 4.5.1 背景与 Cocos 动效（`changeBg`）
+- 响应 `DISPLAY_CHANGE_BG (410)` / `DISPLAY_REMOVE_BG (411)`：根据 `filedir + filename` 从 VFS 加载图片，按 `fade.time`（`0.2s`/`0.3s`）做双缓冲交叉淡入淡出；
+- 若命中动态背景 `.ExportJson`（如 `bg/web/web_ev_*.ExportJson`），交由内置的轻量 Cocos Studio 动画解析器（解析 `.plist` 图集与 `.ExportJson` 关键帧/骨骼变换）在 PixiJS 中渲染，暂不支持的高级混合特效平滑降级为首帧/底图。
+
+#### 4.5.2 Live2D 双世代渲染（Cubism 2 + Cubism 4）
+《魔法纪录》早期角色使用 **Live2D Cubism 2**（`live2d/`：`.moc` + `model.json` + `.mtn` + `.exp.json`），后期角色与换装使用 **Live2D Cubism 4**（`live2d_v4/`：`.moc3` + `model.model3.json` + `.motion3.json`）：
+- 渲染引擎采用 **PixiJS + `pixi-live2d-display`**（原生同时加载 Cubism 2 Core 与 Cubism 4 Core）；
+- 统一响应 `startL2d (311)`、`showL2d (420)`、`hideL2d (421)`、`motionL2d (422)`、`storyMotionL2dVoice (481)`、`storyMotionL2d (482)`，支持：
+  - 坐标偏移（`x`/`y`/`isOffset`）、多模型同屏与缩放；
+  - 表情（`face`）与动作（`motion`）无缝淡入切换（自动兼容 `matsuri-motion0` 与 `native-oneshot-faces` 规范名）；
+  - 呼吸、自动眨眼、物理摆动、鼠标视线跟随（桌面 PC 增强体验）及 `vo` 通道实时口型同步。
+
+#### 4.5.3 中文避头尾字幕排版引擎（移植自 `ArchiveCaption.h`）
+完整将原 C++ 端 [ArchiveCaption.h](file:///e:/Users/moonfire/OtherProjects/MAGIA_android_1.7.4/magia-native/src/ArchiveCaption.h) 与 [StoryNameLayout.h](file:///e:/Users/moonfire/OtherProjects/MAGIA_android_1.7.4/magia-native/src/StoryNameLayout.h) / [StoryBodyLayout.h](file:///e:/Users/moonfire/OtherProjects/MAGIA_android_1.7.4/magia-native/src/StoryBodyLayout.h) 的排版算法迁至 TypeScript：
+- 使用 `CanvasRenderingContext2D.measureText()` 替代 Cocos FreeType 宽度测量，完整保留中文避头尾（行首禁闭标点、行尾禁开标点、不拆连续拉丁词与破折号）、动态规划/二分实测换行与超 3 行 `@` 段落合并缩放；
+- 响应 `nativeCommand.js` 中 `cnPanelCaption159` 计算的 `textFieldSizeX`/`textFieldSizeY`/`txtAdjustX`/`txtAdjustY`，保证商店、图鉴与主页长台词绝不被右侧面板遮挡。
+
+---
+
+### 4.6 ADV 剧情播放器
+
+`packages/story-engine/` 负责消费 `resource/scenario/json/adv/scenario_{1..6}/*.json` 与 `oneShot/*.json`，提供与原版引擎一致的阅读体验：
+
+```mermaid
+flowchart LR
+    Cmd["game: 261/262/263/331<br/>{storyId, userName, canSkip}"] --> Loader["VFS 加载 scenario JSON<br/>解析 story.group_1..N 帧队列"]
+    Loader --> Runner["帧执行器 (StoryRunner)<br/>背景 / Live2D 站位 / 表情动作 / BGM / SE / 语音 / 滤镜 / 震动"]
+    Runner --> UI["剧情 HUD (对齐 story_ui.json)<br/>姓名框 20px / 正文框 26px / 旁白黑底 / AUTO / 快进 / LOG / 跳过"]
+    UI -->|"点击推进 / 语音播完(AUTO)"| Runner
+    UI -->|"分支选项 (select)"| Branch["提交 branchAlternativeEnd<br/>或跳转目标 group"]
+    Branch --> Runner
+    Runner -->|"全部帧结束或确认跳过"| Finish["写回本地已读状态<br/>触发 #commandDiv nativeCallback"]
+```
+
+**关键实现要点**：
+- **脚本指令全覆盖**：支持 `bg`（含黑屏/棕褐色/淡入淡出）、`chara[]`（左/中/右/特写 5 槽位 Live2D 进退场、高亮说话人、暗化听者、`motion`/`face`/`mouthOpen`）、`textLeft`/`textRight`/`textCenter`/`narration`（支持 `@` 换行、`[textColor:...]`、`[textBlack:...]`、`userName` 占位替换）、`voice`/`voiceFull`/`voiceFullAuto`、`bgm`/`se`、`flash`/`shake`/`effect`、`movie` 与 `select` 分支。
+- **桌面交互增强**：支持鼠标左键/空格/回车推进、滚轮向上直接呼出 **StoryLog 对话回看**（带单句重听语音）、`Ctrl` 按住快进、`H` 键隐藏对话框纯享立绘。
+
+---
+
+### 4.7 回合制战斗引擎（`Qb*` 替代架构）
+
+战斗引擎是路线一中**工程复杂度最高、最不能与 UI 耦合**的模块。核心架构决策是：**将“确定性战斗逻辑内核”与“舞台视觉表现层”彻底解耦为两个独立子包**。
+
+#### 4.7.1 精确输入/输出契约（对接 `offline/src/battle.js` 与 `settlement.js`）
+
+战斗引擎绝不自行猜测或篡改存档，完全遵守原版原生战斗通信协议：
+1. **入场输入**：WebView 触发 `SCENE_PUSH_QUEST (271, { questId, resultUrl, retireUrl, ... })` 后，`battle-engine` 向主进程 `offline-core` 发起 `POST /magica/api/quest/native/get`（以及镜层对应的 `/magica/api/arena/native/get` 等），获取完整权威战斗快照：
+   - `playerList`（己方出战魔法少女属性、技能、行动盘构成 `commandType1..5`、初始 HP/MP、记忆结晶 `memoriaList`、精神强化被动、阵型站位 `pos`）；
+   - `waveList`（每一波敌人列表、属性、尺寸 `1x1`/`2x2`/`3x3`、AI 行为、敌方技能/Magia、掉落箱分配）；
+   - `artList`（全部技能效果原子定义 `verbCode`/`effectCode`/`effectValue`/`targetId`/`probability`）；
+   - `formationSheet`（3×3 阵型属性加成格子）；
+   - `scenario`（战前/波间/战后插播的 ADV 剧情触发点）。
+2. **中场续关协议**：全灭时若关卡允许续关，调用 `offline/src/native-continue.js` 对应的 `/magica/api/money/process`（带 `recoveryEpoch` 防重复扣石）满血满 MP 续关。
+3. **结算输出**：战斗胜利/撤退/失败后，构造完整符合 `offline/src/settlement.js` 校验规则的 `POST /magica/api/quest/native/result/send` 报文（包含 `result: "SUCCESSFUL" | "FAILED" | "RETIRE"`、`totalTurn`、`continueCount`、`deadNum`、`maxDamage`、`skillCount`、`connectCount`、`magiaCount`、`doppelCount`、`clearTime`、`playerList` 终态 HP/MP、`enemyList` 击杀/残血列表、`waveList` 进度等），提交成功后再切回 `resultUrl`（如 `#/QuestResult`）并显示 WebView。
+
+#### 4.7.2 `packages/battle-engine/core/`：纯 TypeScript 确定性战斗内核
+
+零 DOM 依赖、可固定随机种子回放、可脱离前端自动化回归：
+
+```mermaid
+flowchart TD
+    Init["加载 native/get 快照<br/>初始化 3×3 己方/敌方棋盘 + 被动技能(开场Buff)"] --> WaveStart["Wave 开始<br/>刷新敌方阵型 + 触发战前/波间剧情点"]
+    WaveStart --> TurnStart["回合开始<br/>刷新技能 CD / 回合初 Buff(再生/MP恢复) / 发 5 张行动盘"]
+    TurnStart --> PlayerAct["玩家决策阶段 (支持自动战斗 AI)<br/>1. 释放记忆结晶主动技能 / 精神强化技能<br/>2. 释放 Magia(MP>=100) 或 Doppel(MP>=150)<br/>3. 选定 3 枚行动盘(可拖拽 Connect 连携) + 指定攻击目标"]
+    PlayerAct --> ResolveP["己方行动结算管线<br/>判定 Combo(Puella/Accele/Blast/Charge)<br/>逐次计算伤害、暴击、属性克制、Charge 消耗、MP 获取、追击/反击"]
+    ResolveP --> CheckEnemy{"当前 Wave 敌人全灭?"}
+    CheckEnemy -->|"是，且有下一 Wave"| WaveStart
+    CheckEnemy -->|"是，最终 Wave"| Victory["生成 SUCCESSFUL 结算报文<br/>POST /quest/native/result/send"]
+    CheckEnemy -->|"否"| EnemyAct["敌方行动阶段<br/>敌方 AI 选技/普攻/Magia → 己方回避/护盾/挑衅/反击/受击回 MP"]
+    EnemyAct --> TurnEnd["回合结束<br/>结算毒/灼烧/诅咒 DOT、递减 Buff 持续回合"]
+    TurnEnd --> CheckPlayer{"己方全灭?"}
+    CheckPlayer -->|"是"| ContinueOrFail["续关弹窗 (native-continue) 或 FAILED 结算"]
+    CheckPlayer -->|"否"| TurnStart
+```
+
+**公式与效果原子（`artList`）校准方法**：
+- 优先覆盖占比 95% 的核心 `verbCode`/`effectCode`（攻击/防御/伤害/Blast/Accele/Charge/MP 增减、暴击、无视防御、挑衅、保护、回避、反击、毅力、护盾、吸收、复活、全部主流异常状态与解除）；
+- 精确伤害公式、Charge 倍率、MP 系数与异常状态优先级，直接对照 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.4\magireco-legacy-client-1.7.4-b1713001065\lib\arm64-v8a\libmadomagi_native.so` 中未 strip 的 `QbUnit`、`QbArtUnit`、`QbDef`、`QbModel`、`QbCamp` 符号反汇编逐项核验，并用 `tools/verify-battle-contract.mjs` 跑真实关卡回归。
+- **战斗快照与中断恢复**：每回合结束将状态写入槽位 `native/start.json` & `send.json`，意外关闭窗口重启后可从断点恢复。
+
+#### 4.7.3 `packages/battle-engine/stage/`：两阶段表现层演进
+
+- **Stage 1（M4 交付：清晰高可用战术舞台）**：
+  - 左侧 3×3 敌方格（支持 2×2/3×3 大型魔女合并格）+ 右侧 3×3 己方格，显示高清角色立绘/头像、精确血条、MP 槽（0–150）、Connect 3 格灯、全部 Buff/Debuff 图标与悬浮详细数值 Tooltip（**比手机端更适合 PC 策略游玩**）；
+  - 底部原版风格 5 选 3 行动盘栏（Accele / Blast 横 / Blast 纵 / Charge）、拖拽触发 Connect 连携连线、技能抽屉面板、自动战斗与 2x/3x 倍速切换；
+  - 清晰的攻击轨迹、属性克制标识、Combo 飘字与伤害数字弹跳。
+- **Stage 2（M5 持续增强：原版美术演出还原）**：
+  - 实现 Cocos2d `.ExportJson` + `.plist` 骨骼帧动画渲染器，在棋盘上直接播放 `mini/anime_v2/` 角色与魔女的真实 SD 小人待机、攻击、受击与退场动画；
+  - 释放 Magia/Doppel 时自动调用 `media-runtime` 播放对应必杀 `.usm` 影片并叠加 `SkillCutin` 技能名横幅；
+  - 常见攻击特效、连携箭矢与阵型光环使用 `assets/package/quest/` 现成图集还原，规避逆向 `SPFXCore` 6,093 符号的无底洞。
+
+---
+
+### 4.8 其他高频原生子场景替代方案
+
+除战斗与剧情外，按玩家日常使用频率对剩余原生子场景做分层替代：
+
+1. **精神强化盘（`SCENE_PUSH_EMOTION_BOARD` 1000–1004，M2 高优先）**：
+   - 前端已持有全部节点坐标、连线与解锁状态数据，使用 PixiJS/SVG 绘制可缩放/拖拽的六边形精神树，点击节点直接调用原前端既有强化弹窗与 `/magica/api/userCharaEnhancementCell/open`。
+2. **扭蛋 / 觉醒 / 记忆强化演出（`231`、`241`、`251`、`450–467`，M3/M4 中优先）**：
+   - M1 先用即时回调直达结算页；后续实现轻量 2D 卡片翻牌/星光觉醒演出（复用 APK `assets/package/memoria/`、`evolution/` 图集），可一键跳过。
+3. **地图类原生活动场景（分支 `371`、单人讨伐 `381`、地下城 `391`、魔法少女史 `1006`、Scene0 胶片 `1020`，M4 逐步补全）**：
+   - 统一设计一套数据驱动的 **HTML5 交互节点地图组件**，读取指令下发的 `questList`/点位坐标渲染可点击据点与连线，选中据点后回调原前端弹出关卡确认框，保证所有历史大型活动可完整通关。
+
+---
+
+### 4.9 内容拓展包体系（活服式活动与角色持续更新）
+
+原版 Android 离线客户端按“2017–2024 静态历史封存”设计，每次追加活动或角色都必须重编 `MCATBIN1` 主数据并重签 APK，且新战斗机制受制于闭源 `libmadomagi_native.so`。Windows 路线一在 `packages/expansion-loader/` 中将**“活服时代的定期活动更新与角色更新”**抽象为一等公民——**内容拓展包（Expansion Pack）**，支持玩家直接将独立目录或 `.zip` 放入 `user-data/expansions/` 后在启动器勾选启用，实现零重编译热插拔。
+
+#### 4.9.1 标准内容拓展包目录结构
+
+一个完整的“新活动 + 新角色 + 新卡池 + 新剧情 + 新商店”拓展包结构如下：
+
+```text
+user-data/expansions/ep-2026-summer/
+├── expansion.json              # 清单元数据：id、version、minHostVersion、依赖包、声明占用的 ID 区间
+├── data/                       # 增量主数据（Append-only，仅新增条目，不覆盖原版实体）
+│   ├── calendar.json           # 新增活动排期与卡池排期（支持延续至 2024-08-01 之后，或独立分组激活）
+│   ├── announcements.json      # 活动公告与首页横幅
+│   ├── charas.json             # 新角色 / 卡片 / 记忆结晶 / 精神强化树 / 技能 artList / Live2D 列表
+│   ├── gacha.json              # 新 UP 扭蛋池、概率表、保底与调整屋币配置
+│   ├── shop.json               # 活动兑换商店与新道具
+│   └── event.json              # 复用 DAILYTOWER / TOWER / BRANCH / TRAINING / WITCH 等活动引擎的配置与 waveList
+├── assets/                     # 挂载至 VFS 第 1 层：立绘、横幅、Live2D、SD 动画、ADV 剧情 JSON 及普通 .ogg/.mp4 媒体
+└── scripts/                    # [可选] 仅当包含原版未实现的新战斗机制或新活动路由时提供
+    ├── battle-effects.js       # 向 battle-core 注册自定义 effectCode 或战斗生命周期钩子
+    └── routes.js               # 可选自定义活动 API 路由（限定挂载于 /magica/api/expansion/<id>/*）
+```
+
+> **媒体制作减负**：依托 `packages/media-runtime/` 与 `packages/stage-live2d/`，拓展包作者可直接使用标准 **PNG、`.ogg`/`.wav`/`.mp3`、`.mp4`/`.webm`、Cubism 4 `.model3.json` 与明文 ADV JSON**，无需逆向封包原版 CRIWARE `.acb`/`.awb`/`.hca`/`.usm`。
+
+#### 4.9.2 运行时加载与增量合并管线
+
+```mermaid
+flowchart LR
+    Base["基准 MCATBIN1 主数据<br/>(只读冻结对象)"] --> Merger["CatalogMerger<br/>(Append-only 合并 + ID 区间冲突校验)"]
+    Packs["槽位绑定的拓展包列表<br/>(user-data/expansions/*.zip)"] --> Validator["expansion.json 依赖与版本校验"]
+    Validator --> Merger
+    Validator --> VfsMount["VFS 第 1 层资产挂载<br/>(assets/ + 公告/横幅合并)"]
+    Validator --> EffectReg["battle-core 插件注册<br/>(registerArtEffect / 回合 Hook)"]
+    Merger --> Svc["MagiaOfflineService 派生目录<br/>+ 解除 2024-07-31 上限的内容时钟"]
+```
+
+核心扩展点设计：
+1. **高段位 ID 命名空间防撞车**：强制校验所有拓展包仅可在预留高段位区间声明实体 ID（建议约定：角色 `charaId >= 9000`、卡片 `cardId >= 90001`、记忆结晶 `pieceId >= 90001`、活动 `eventId >= 90000`、卡池 `gachaScheduleId >= 90000`、道具 `itemId` 强制带 `EXP_<PACKID>_` 前缀），启动期发现任意两包 ID 重叠立即拦截报错。
+2. **时间线自然延续与“拓展更新”分组**：
+   - 将原 `content-clock.js` 中写死的 `2024/07/31 14:59:59` 上限改为可配置（未启用拓展包时保持原版上限；启用后上限自动延伸至已装载拓展包的最晚结束日期）；
+   - 同时在 `launcher-ui` 历史日历中单列**“拓展更新（Expansion）”**分组与四轴覆写选项，让玩家既可以按时间线逐期体验，也可以一键直达某期新活动。
+3. **两层新角色战斗逻辑支持**：
+   - **纯数据组合（覆盖 ~90% 新角色）**：直接通过 `data/charas.json` 复用原版全部 `artList` 技能原子（`verbCode`/`effectCode`）即可零代码驱动新角色的行动盘、Connect、Magia、Doppel 与精神强化；
+   - **脚本扩展（跨时代新机制）**：`packages/battle-engine/core/` 暴露受控注册接口 `registerArtEffect(effectCode, handler)` 及战斗生命周期钩子（`onBattleStart`、`onWaveStart`、`onTurnStart`、`onDiskSelected`、`onBeforeDamage`、`onAfterDamage`、`onConnect`、`onMagiaCast`、`onUnitDeath`、`onTurnEnd`），允许拓展包以纯 JS/TS 安全实现全新战斗机制，并复用同一套 `verify-battle-contract.mjs` 做自动化测试。
+
+#### 4.9.3 槽位级绑定、防炸档与 Android 存档互通边界
+
+为彻底避免“玩家抽了拓展包新角色/新道具并存盘，事后卸载拓展包导致读取崩溃”的经典 Mod 隐患，`slot-store` 强制执行以下三条防线：
+1. **槽位级独立绑定**：`user-data/slots/<slotId>/slot.json` 显式持久化 `enabledExpansions: [{ id, version, contentType: "cosmetic" | "gameplay" }]`。原版纯净槽位与启用了内容拓展包的槽位完全隔离，互不影响。
+2. **缺失拓展包启动前拦截**：进入带 `gameplay` 拓展包记录的槽位前，主进程先核对 `user-data/expansions/` 中对应 `id` 与最低兼容版本是否齐全；若缺失，启动器拒绝强行启动并弹出恢复提示（仍允许只读导出备份），绝不让原版逻辑把未识别的实体静默写坏。
+3. **Android 存档互通清晰划界**：
+   - **纯净槽位**与**仅启用 `cosmetic`（立绘/音频/翻译替换）拓展包的槽位**：存档数据结构与原版 100% 一致，可随时导出为 `MagiaOfflineSlotArchive/v1` ZIP 无损导回 Android 客户端；
+   - **启用了 `gameplay`（含新角色/新道具/新活动 ID）拓展包的槽位**：导出清单自动附加 `modded: true` 与 `requiredExpansions` 元数据，明确标识仅限安装相同拓展包的 Windows 环境导入，防止误导回原版 Android 造成损坏。
+
+---
+
+## 5. 分期里程碑路线图（M0–M5）与验收标准
+
+| 里程碑 | 周期参考 | 核心交付内容 | 明确验收标准（Definition of Done） |
+| :--- | :--- | :--- | :--- |
+| **M0：工程脚手架与资产导入** | 第 1 周 | 初始化 Monorepo 目录结构与 `.gitignore`；迁移 `offline/src/` 与可移植单测；编写 `tools/import-android-assets.mjs` 从 `MAGIA_android_1.7.4` 自动提取并校验资产；搭起最小 Electron 壳（`shell.html` 双层骨架 + `preload` 同步 `CNOfflineHost`） | ① `npm test` 跑通全部 43 套原离线单测；<br>② 一条命令完成资产初始化且 `git status` 零污染；<br>③ `npm run dev` 弹出 Electron 窗口并在 2 秒内进入 `#/MyPage` |
+| **M1：全非战斗界面 + 中间件 + 存档/日历闭环** | 第 2–4 周 | 完整迁移 `patch/` 15 项 Web 内存补丁（`web-middleware`）；实现 `slot-store`（含 `MagiaOfflineSlotArchive/v1` 导入导出及 `enabledExpansions` 槽位字段预留）；预留 `expansion-loader` 的 VFS 顶层挂载与 `CatalogMerger` 接口；适配 `launcher-ui`（原 `overlay` 历史日历与四轴活动覆写）；打通 `uv` 拉起原生 Python `save-editor` | ① 标题页、主页、抽卡、魔法少女列表、强化/觉醒/魔力解放、记忆结晶、编队、商店、礼物箱、任务、巡逻、图鉴、公告全部零 Console 报错可交互；<br>② 导出纯净存档 ZIP 可通过 `magiasave` 严格校验并无损导入 Android 版；<br>③ 历史日期推进（`+1`）与多槽位冷切换持久化无异常 |
+| **M2：音视频 + Live2D 看板 + 精神强化盘** | 第 5–7 周 | 接入 `media-runtime`（`.acb/.awb/.hca` 四轨无缝音频 + `.usm` 视频，同时兼容拓展包通用 `.ogg`/`.mp4`）；实现 `stage-live2d`（`changeBg` + Cubism 2/4 看板/换装/触控/口型同步 + `ArchiveCaption` 中文避头尾排版）；实现精神强化盘 Canvas 交互视图 | ① 挂载外部基础资源包后，主页/商店/图鉴背景、BGM 无缝循环、语音、Live2D 看板及中文字幕排版正常；<br>② 可在精神强化盘界面正常缩放选点并提交解锁 |
+| **M3：完整 ADV 剧情播放器** | 第 8–9 周 | 实现 `story-engine`，支持 `scenario_{1..6}`、`oneShot`、分支选项、全语音同步、自动/快进/跳过及 StoryLog 对话回看 | ① 随机抽测主线一/二部、角色个人剧情、活动剧情与 Scene0 剧情全部完整播放并正确写入 `userQuestAdventureList`；<br>② 中文姓名框/正文框无截断重叠 |
+| **M4：战斗引擎内核 + 战术舞台** | 第 10–15 周 | 对照 `libmadomagi_native.so` `Qb*` 符号实现确定性 `battle-core`（含 `registerArtEffect` 与回合生命周期钩子注册表）；搭建九宫格战术 `battle-stage`；补齐高频活动节点地图（分支/讨伐/Puella/Scene0） | ① `tools/verify-battle-contract.mjs` 通过主线/高难/镜层/百祸/歼灭战/团体战/魔女之夜全模式入场→结算回归；<br>② 玩家可手打/自动完成真实关卡并正常弹出 `QuestResult` 拿到奖励与三星；<br>③ 中途关闭窗口重启可断点续战 |
+| **M5：演出升级、拓展包生态与桌面打磨** | 持续迭代 | `.ExportJson` 角色/魔女 SD 骨骼动画、Magia/Doppel 影片与 Cut-in、扭蛋/觉醒演出；交付启动器**内容拓展包管理器**与官方模板示例包（含新角色+新卡池+新活动+新剧情）；ZIP 免解压大包管理器、键鼠快捷键、4K 清晰度与 Windows 便携包发布 | ① 战斗内呈现真实 SD 小人动作与必杀演出；<br>② 放入示例拓展包 ZIP 勾选启用即可体验完整新活动与新角色抽卡/战斗闭环，卸载后缺失拦截正常；<br>③ 无需解压 13 个基础大包即可直接挂载读取并打包为独立 Windows 便携版 |
+
+---
+
+## 6. 逆向参考策略、风险矩阵与首周开工清单
+
+### 6.1 高效利用 `libmadomagi_native.so` 做逆向蓝图
+
+在 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.4\magireco-legacy-client-1.7.4-b1713001065\lib\arm64-v8a\libmadomagi_native.so` 中保留了 **58,685 个未 strip 符号**，我们在 M2–M4 按需定向查阅即可，避免盲目全量逆向：
+1. **指令契约核验**：提取全部 `web::*`（434 符号），核对每条 `game:` 指令期望的 JSON 字段与回调事件名；
+2. **剧情格式核验**：提取 `Story*`（`StoryMessageUnit`、`StoryCharaUnit`、`StoryLogUnit`、`StoryTurnCommand`），核对 ADV JSON 中边缘特效标签；
+3. **战斗公式校准**：重点反汇编 `QbUnit`（237 符号）、`QbArtUnit`、`QbDef`（280 符号）、`QbModel`（130 符号）、`QbCamp`（111 符号），校验伤害公式、连击加成、MP 充能、异常状态堆叠与 AI 优先级；
+4. **原生地图与精神盘**：查阅 `EmotionBoard*`、`EventBranch*`、`SingleRaid*`、`PuellaHistoria*` 的坐标与回调契约。
+
+### 6.2 关键风险与缓解对策
+
+| 风险项 | 影响 | 缓解对策 |
+| :--- | :--- | :--- |
+| **原前端 2017 年代 `-webkit-` CSS 与触摸逻辑** | 按钮无响应、渐变失效或滚动异常 | Electron 锁死 Chromium 版本；延续 `isBrowser` 路径保持 `cgti="click"`；对 `QuestBattleSelect.css` 等已知问题在 `web-middleware` 统一修正 |
+| **Live2D Cubism 2 与 Cubism 4 双版本并存与 SDK 许可** | 早期模型无法用 Cubism 4 渲染；Cubism Core 闭源不可再分发源码 | 渲染层同时集成 Cubism 2/4 适配器；遵循 Live2D 官网协议以独立可替换运行库方式引入，不混入 GPL 源码树 |
+| **外部大包解压后数十万小文件拖垮 Windows 磁盘** | 拷贝/杀软扫描极慢、占用数十 GB 簇空间 | `web-middleware` 支持 **ZIP 中央目录只读虚拟挂载**，玩家直接把 13 个基础大包 + Pack17/18 原样放进 `runtime-assets/external-packs/` 即可秒级索引读取 |
+| **战斗数值/状态机与原版细微偏差导致 `settlement.js` 拒收** | 战后无法结算或报错 | 逻辑内核脱离 UI 编写，`tools/verify-battle-contract.mjs` 用真实 `catalog` 对所有战斗模式执行自动化契约校验，严格对齐 `settlement.js` 校验断言 |
+| **GPL-3.0 与原游戏版权资产混杂** | 仓库体积爆炸及法律合规风险 | `.gitignore` 强拦截 `runtime-assets/`、`user-data/`、`*.apk`、`*.zip`、`*.so`；脚本只做本地单向提取，绝不将闭源资源提交至源码仓 |
+
+### 6.3 首周立即可执行清单（M0 开工步骤）
+
+在当前目录（`E:\Users\moonfire\OtherProjects\MAGIA-1.7.4`）确认本设计后，可立即按以下 5 步启动 M0：
+
+1. **初始化仓库骨架**：创建 `package.json`（npm workspaces）、`tsconfig.base.json`、严格 `.gitignore` 及 `apps/desktop`、`packages/*`、`tools/` 目录框架。
+2. **编写资产提取脚本 `tools/import-android-assets.mjs`**：一键从 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.4` 复制/链接：
+   - 开源业务代码 → `packages/offline-core/vendor-src/`、`packages/launcher-ui/`、`packages/save-editor/magiasave/`；
+   - 运行资产 → `runtime-assets/`（APK 内 `catalog.json`、`calendar.json`、`frontend/`、`shared-localization/`、`fonts/` 及 `offline/data/`、`frontend-supplement/`、`save-editor/assets/`），并校验 SHA-256。
+3. **跑通离线核心基线测试**：在 `packages/offline-core/` 下直接运行迁移过来的 43 套可移植单测，建立回归基线。
+4. **搭建 Electron 双层宿主（`apps/desktop`）**：将先前验证通过的 `win-host` 逻辑升级为 Electron 主进程 + `preload.js`（`ipcRenderer.sendSync` 同步 `CNOfflineHost`）+ `shell.html`（底层占位舞台 + 顶层透明 `gameFrame`）。
+5. **实机验收 M0**：启动桌面应用，确认标题页 → 主页 → 抽卡 → 魔法少女列表 → 商店 → 历史日期 `+1` → 存档落盘全流程在独立 Electron 窗口中流畅运行，随后正式进入 M1 的 15 项中间件补丁迁移与存档编辑器集成。
