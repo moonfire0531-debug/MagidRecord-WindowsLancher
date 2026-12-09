@@ -434,21 +434,24 @@ flowchart TD
 
 原版 Android 离线客户端按“2017–2024 静态历史封存”设计，每次追加活动或角色都必须重编 `MCATBIN1` 主数据并重签 APK，且新战斗机制受制于闭源 `libmadomagi_native.so`。Windows 路线一在 `packages/expansion-loader/` 中将**“活服时代的定期活动更新与角色更新”**抽象为一等公民——**内容拓展包（Expansion Pack）**，支持玩家直接将独立目录或 `.zip` 放入 `user-data/expansions/` 后在启动器勾选启用，实现零重编译热插拔。
 
-#### 4.9.1 标准内容拓展包目录结构
+#### 4.9.1 标准内容拓展包目录结构（最大能力超集，模块按需可选）
 
-一个完整的“新活动 + 新角色 + 新卡池 + 新剧情 + 新商店”拓展包结构如下：
+**只有根目录的 `expansion.json` 为必填项**，`data/` 下的各领域文件、`assets/` 与 `scripts/` 均按需提供。一个涵盖全部能力的完整拓展包结构如下：
 
 ```text
 user-data/expansions/ep-2026-summer/
-├── expansion.json              # 清单元数据：id、version、minHostVersion、依赖包、声明占用的 ID 区间
-├── data/                       # 增量主数据（Append-only，仅新增条目，不覆盖原版实体）
-│   ├── calendar.json           # 新增活动排期与卡池排期（支持延续至 2024-08-01 之后，或独立分组激活）
-│   ├── announcements.json      # 活动公告与首页横幅
-│   ├── charas.json             # 新角色 / 卡片 / 记忆结晶 / 精神强化树 / 技能 artList / Live2D 列表
-│   ├── gacha.json              # 新 UP 扭蛋池、概率表、保底与调整屋币配置
-│   ├── shop.json               # 活动兑换商店与新道具
-│   └── event.json              # 复用 DAILYTOWER / TOWER / BRANCH / TRAINING / WITCH 等活动引擎的配置与 waveList
-├── assets/                     # 挂载至 VFS 第 1 层：立绘、横幅、Live2D、SD 动画、ADV 剧情 JSON 及普通 .ogg/.mp4 媒体
+├── expansion.json              # [必填] 清单元数据：id、version、minHostVersion、contentType、capabilities、dependencies、idRanges、provides、grants
+├── data/                       # [可选] 增量主数据（Append-only，仅新增条目，不覆盖原版实体；每个文件均独立可选）
+│   ├── calendar.json           # [可选] 新增活动排期与卡池排期（支持延续至 2024-08-01 之后，或独立分组激活）
+│   ├── announcements.json      # [可选] 活动公告与首页横幅
+│   ├── charas.json             # [可选] 新角色 / 卡片 / 精神强化树 / 技能 artList / Live2D 列表
+│   ├── pieces.json             # [可选] 独立新增的记忆结晶
+│   ├── costumes.json           # [可选] 为既有或新增角色追加的新衣装
+│   ├── stories.json            # [可选] 独立 ADV 剧情、个人剧情或登录剧情
+│   ├── gacha.json              # [可选] 新 UP 扭蛋池、概率表、保底与调整屋币配置
+│   ├── shop.json               # [可选] 活动兑换商店与新道具
+│   └── event.json              # [可选] 复用 DAILYTOWER / TOWER / BRANCH / TRAINING / WITCH 等活动引擎的配置与 waveList
+├── assets/                     # [可选] 挂载至 VFS 第 1 层：立绘、横幅、Live2D、SD 动画、ADV 剧情 JSON 及普通 .ogg/.mp4 媒体
 └── scripts/                    # [可选] 仅当包含原版未实现的新战斗机制或新活动路由时提供
     ├── battle-effects.js       # 向 battle-core 注册自定义 effectCode 或战斗生命周期钩子
     └── routes.js               # 可选自定义活动 API 路由（限定挂载于 /magica/api/expansion/<id>/*）
@@ -456,28 +459,50 @@ user-data/expansions/ep-2026-summer/
 
 > **媒体制作减负**：依托 `packages/media-runtime/` 与 `packages/stage-live2d/`，拓展包作者可直接使用标准 **PNG、`.ogg`/`.wav`/`.mp3`、`.mp4`/`.webm`、Cubism 4 `.model3.json` 与明文 ADV JSON**，无需逆向封包原版 CRIWARE `.acb`/`.awb`/`.hca`/`.usm`。
 
-#### 4.9.2 运行时加载与增量合并管线
+#### 4.9.2 局部拓展包支持：声明式能力、缺失降级与跨包校验
+
+实际社区更新往往仅包含部分内容（如纯新角色包、纯剧情包、纯活动无商店包、纯高清立绘/语音外观包、或仅追加新衣装/记忆结晶的小包）。`packages/expansion-loader/` 通过四条机制原生支持任意子集组合：
+
+1. **能力声明与按需激活**：
+   - `expansion.json` 显式声明 `capabilities`（如 `["assets"]`、`["charas", "stories", "assets"]`、`["event", "gacha"]`）与 `provides` 文件映射；加载器仅激活已声明模块的合并管线，未声明模块直接 No-op 跳过，绝不报错。
+   - 若仅含 `assets`（及纯文本/字幕替换）且不新增任何持久化实体 ID，自动判定为 `contentType: "cosmetic"`（不锁档、可无损导回 Android）；启动器管理页直接按 `capabilities` 渲染能力标签（`[角色]` `[剧情]` `[活动]` `[卡池]` `[商店]` `[外观]` `[脚本]`）。
+2. **缺失联动模块的优雅降级与默认入口**：
+
+| 拓展包省略的模块 | 运行时处理策略 |
+| :--- | :--- |
+| **有活动，但无新商店（无 `shop.json`）** | `event.shopId` 置空/为 `0`，沿用 `1.7.7` 已验证的 `dailyTowerShopLink` 守卫逻辑自动隐藏活动页商店入口，奖励由首通/掉落/任务发放 |
+| **有新角色 / 记忆 / 衣装，但无卡池与商店** | 通过 `expansion.json` 的 `grants` 字段声明获取途径：①首次启用时经幂等回执从**礼物箱一次性发放**；②并入**常驻池 / 通用调整屋商店**；③设为**全解锁档自动拥有**并支持存档编辑器添加 |
+| **有独立剧情（`stories.json`），但无活动/战斗** | 自动注册至 **「档案 → 剧情回放（拓展分组）」** 或登录剧情队列，纯 ADV 阅读，不要求伪造战斗关 |
+| **有内容，但无排期（无 `calendar.json`）** | 不修改内容时钟上限，自动视为**常驻开放**或挂载至启动器 **「拓展更新（Expansion）」** 快捷入口 |
+| **无公告 / 无横幅（无 `announcements.json`）** | 跳过公告与横幅合并，启动器卡片直接展示 `expansion.json` 中的名称与简介 |
+| **无自定义脚本（无 `scripts/`）** | 100% 纯数据驱动，复用原版活动引擎与 `battle-core` 既有技能原子，零脚本开销 |
+
+3. **跨包依赖（`dependencies`）与启动前静态外键校验**：
+   - 允许将“角色包 A”与“活动包 B”拆开发布：包 B 在 `expansion.json` 声明 `dependencies: [{ id, version }]`，`CatalogMerger` 按拓扑序合并，启动器自动联动提示启用/阻断误卸载被依赖包；
+   - 合并完 `基准 MCATBIN1 ∪ 已启用拓展包` 后立即执行外键完整性检查（核验 `gacha` 引用的 `cardId`/`pieceId`/`itemId`、`event` 引用的 `shopId`/`sectionId`/`questBattleId`/`rewardCode` 全部闭合），发现断链在启动器阶段直接定位报错，绝不带病进游戏。
+
+#### 4.9.3 运行时加载与增量合并管线
 
 ```mermaid
 flowchart LR
-    Base["基准 MCATBIN1 主数据<br/>(只读冻结对象)"] --> Merger["CatalogMerger<br/>(Append-only 合并 + ID 区间冲突校验)"]
-    Packs["槽位绑定的拓展包列表<br/>(user-data/expansions/*.zip)"] --> Validator["expansion.json 依赖与版本校验"]
-    Validator --> Merger
-    Validator --> VfsMount["VFS 第 1 层资产挂载<br/>(assets/ + 公告/横幅合并)"]
-    Validator --> EffectReg["battle-core 插件注册<br/>(registerArtEffect / 回合 Hook)"]
-    Merger --> Svc["MagiaOfflineService 派生目录<br/>+ 解除 2024-07-31 上限的内容时钟"]
+    Base["基准 MCATBIN1 主数据<br/>(只读冻结对象)"] --> Merger["CatalogMerger<br/>(拓扑依赖合并 + ID 区间与外键校验)"]
+    Packs["槽位绑定的拓展包列表<br/>(user-data/expansions/*.zip)"] --> Validator["expansion.json 能力/依赖/版本校验"]
+    Validator -->|"按 capabilities 激活"| Merger
+    Validator -->|"含 assets/announcements"| VfsMount["VFS 第 1 层资产挂载<br/>(assets/ + 公告/横幅合并)"]
+    Validator -->|"含 scripts"| EffectReg["battle-core 插件注册<br/>(registerArtEffect / 回合 Hook)"]
+    Merger --> Svc["MagiaOfflineService 派生目录<br/>+ 按需延伸的内容时钟与缺失模块降级"]
 ```
 
 核心扩展点设计：
 1. **高段位 ID 命名空间防撞车**：强制校验所有拓展包仅可在预留高段位区间声明实体 ID（建议约定：角色 `charaId >= 9000`、卡片 `cardId >= 90001`、记忆结晶 `pieceId >= 90001`、活动 `eventId >= 90000`、卡池 `gachaScheduleId >= 90000`、道具 `itemId` 强制带 `EXP_<PACKID>_` 前缀），启动期发现任意两包 ID 重叠立即拦截报错。
 2. **时间线自然延续与“拓展更新”分组**：
-   - 将原 `content-clock.js` 中写死的 `2024/07/31 14:59:59` 上限改为可配置（未启用拓展包时保持原版上限；启用后上限自动延伸至已装载拓展包的最晚结束日期）；
-   - 同时在 `launcher-ui` 历史日历中单列**“拓展更新（Expansion）”**分组与四轴覆写选项，让玩家既可以按时间线逐期体验，也可以一键直达某期新活动。
+   - 将原 `content-clock.js` 中写死的 `2024/07/31 14:59:59` 上限改为可配置（未启用含排期的拓展包时保持原版上限；启用后上限自动延伸至已装载拓展包的最晚结束日期）；
+   - 同时在 `launcher-ui` 历史日历中单列**“拓展更新（Expansion）”**分组与四轴覆写选项，让玩家既可以按时间线逐期体验，也可以一键直达某期新活动或常驻无排期拓展内容。
 3. **两层新角色战斗逻辑支持**：
    - **纯数据组合（覆盖 ~90% 新角色）**：直接通过 `data/charas.json` 复用原版全部 `artList` 技能原子（`verbCode`/`effectCode`）即可零代码驱动新角色的行动盘、Connect、Magia、Doppel 与精神强化；
    - **脚本扩展（跨时代新机制）**：`packages/battle-engine/core/` 暴露受控注册接口 `registerArtEffect(effectCode, handler)` 及战斗生命周期钩子（`onBattleStart`、`onWaveStart`、`onTurnStart`、`onDiskSelected`、`onBeforeDamage`、`onAfterDamage`、`onConnect`、`onMagiaCast`、`onUnitDeath`、`onTurnEnd`），允许拓展包以纯 JS/TS 安全实现全新战斗机制，并复用同一套 `verify-battle-contract.mjs` 做自动化测试。
 
-#### 4.9.3 槽位级绑定、防炸档与 Android 存档互通边界
+#### 4.9.4 槽位级绑定、防炸档与 Android 存档互通边界
 
 为彻底避免“玩家抽了拓展包新角色/新道具并存盘，事后卸载拓展包导致读取崩溃”的经典 Mod 隐患，`slot-store` 强制执行以下三条防线：
 1. **槽位级独立绑定**：`user-data/slots/<slotId>/slot.json` 显式持久化 `enabledExpansions: [{ id, version, contentType: "cosmetic" | "gameplay" }]`。原版纯净槽位与启用了内容拓展包的槽位完全隔离，互不影响。
