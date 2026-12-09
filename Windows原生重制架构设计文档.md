@@ -1,7 +1,7 @@
 # MAGIA-Windows（路线一：纯原生桌面重制版）架构设计文档
 
 > **项目定位**：基于原 Android 离线客户端工程（最新参考基线位于 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.7`）的跨平台离线服务端、主数据、Web 前端与存档编辑器，在当前目录（`E:\Users\moonfire\OtherProjects\MAGIA-1.7.4`）从零构建**彻底脱离 Android 模拟器**的 **Windows 原生桌面版《魔法纪录》离线客户端**。  
-> **参考基线**：ProgettoMagius-1 / MAGIA 1.7.7（`b1713001071`，已同步 1.7.5–1.7.7 全部业务与补丁差异；初版 1.7.4 全目录分析与最小原型保留于 `MAGIA_android_1.7.4`）。  
+> **参考基线**：ProgettoMagius-1 / MAGIA 1.7.7（`b1713001071`，已同步 1.7.5–1.7.7 全部业务与补丁差异；上游 Android 客户端完整分析已收归至 [docs/上游Android客户端架构分析.md](./docs/上游Android客户端架构分析.md)）。  
 > **文档性质**：工程级总体架构、模块接口契约、资产与合规边界、核心替代引擎设计及分期里程碑蓝图。
 
 ---
