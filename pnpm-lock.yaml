@@ -178,9 +178,24 @@ importers:
       '@magia/command-bus':
         specifier: workspace:*
         version: link:../../packages/command-bus
+      '@magia/expansion-loader':
+        specifier: workspace:*
+        version: link:../../packages/expansion-loader
+      '@magia/launcher-ui':
+        specifier: workspace:*
+        version: link:../../packages/launcher-ui
       '@magia/offline-core':
         specifier: workspace:*
         version: link:../../packages/offline-core
+      '@magia/resource-downloader':
+        specifier: workspace:*
+        version: link:../../packages/resource-downloader
+      '@magia/save-editor':
+        specifier: workspace:*
+        version: link:../../packages/save-editor
+      '@magia/slot-store':
+        specifier: workspace:*
+        version: link:../../packages/slot-store
       '@magia/web-middleware':
         specifier: workspace:*
         version: link:../../packages/web-middleware
@@ -193,13 +208,36 @@ importers:
 
   packages/expansion-loader: {}
 
-  packages/launcher-ui: {}
+  packages/launcher-ui:
+    dependencies:
+      '@magia/expansion-loader':
+        specifier: workspace:*
+        version: link:../expansion-loader
+      '@magia/offline-core':
+        specifier: workspace:*
+        version: link:../offline-core
+      '@magia/resource-downloader':
+        specifier: workspace:*
+        version: link:../resource-downloader
+      '@magia/slot-store':
+        specifier: workspace:*
+        version: link:../slot-store
 
   packages/offline-core: {}
 
   packages/resource-downloader: {}
 
-  packages/slot-store: {}
+  packages/save-editor:
+    dependencies:
+      '@magia/slot-store':
+        specifier: workspace:*
+        version: link:../slot-store
+
+  packages/slot-store:
+    dependencies:
+      '@magia/offline-core':
+        specifier: workspace:*
+        version: link:../offline-core
 
   packages/web-middleware: {}
 

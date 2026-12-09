@@ -1,0 +1,17 @@
+{
+  "name": "@magia/save-editor",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "uv-managed native Python MagiaSaveEditor host bridge",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/save-editor-interop.test.cjs"
+  },
+  "dependencies": {
+    "@magia/slot-store": "workspace:*"
+  }
+}

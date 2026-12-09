@@ -6,8 +6,10 @@ export {
   MagiaOfflineService,
   OfflineRuntimeManager,
   type ActiveSession,
+  type ActivityOverrideControl,
   type DispatchHook,
   type RuntimeManagerOptions,
+  type StartWithBridgeOptions,
 } from './runtime-manager';
 export type {
   ActivityOverrideConfig,

@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import { CommandBus } from '@magia/command-bus';
-import { OfflineRuntimeManager } from '@magia/offline-core';
+import { LauncherController, type LaunchRequest } from '@magia/launcher-ui';
+import { buildContentClock, OfflineRuntimeManager } from '@magia/offline-core';
+import { SaveEditorHost } from '@magia/save-editor';
+import { SlotLibrary, type SlotWriterLease } from '@magia/slot-store';
 import { createAssetResolver } from '@magia/web-middleware';
 import { startDesktopAssetServer, type RunningDesktopServer } from './server';
 
@@ -14,6 +17,8 @@ interface CliOptions {
   route: string;
   port: number;
   smokeTest: boolean;
+  smokeM1: boolean;
+  direct: boolean;
 }
 
 function parseCli(argv: string[]): CliOptions {
@@ -24,6 +29,8 @@ function parseCli(argv: string[]): CliOptions {
     route: '#/MyPage',
     port: 0,
     smokeTest: false,
+    smokeM1: false,
+    direct: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -35,15 +42,23 @@ function parseCli(argv: string[]): CliOptions {
         opts.clockMode = 'historical';
         opts.date = val;
       }
-    } else if (a === '--route' && argv[i + 1]) opts.route = argv[++i];
-    else if (a === '--port' && argv[i + 1]) opts.port = Number(argv[++i]) || 0;
-    else if (a === '--smoke-test') opts.smokeTest = true;
+    } else if (a === '--route' && argv[i + 1]) {
+      opts.route = argv[++i];
+      opts.direct = true;
+    } else if (a === '--port' && argv[i + 1]) opts.port = Number(argv[++i]) || 0;
+    else if (a === '--smoke-test') {
+      opts.smokeTest = true;
+      opts.direct = true;
+    } else if (a === '--smoke-m1') {
+      opts.smokeM1 = true;
+    } else if (a === '--direct') {
+      opts.direct = true;
+    }
   }
   return opts;
 }
 
 function resolveRepoRoot(): string {
-  // dist/main/index.js -> apps/desktop/dist/main -> repo root is 4 levels up
   const candidate = path.resolve(__dirname, '..', '..', '..', '..');
   if (fs.existsSync(path.join(candidate, 'runtime-assets'))) {
     return candidate;
@@ -52,16 +67,37 @@ function resolveRepoRoot(): string {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let saveEditorWindow: BrowserWindow | null = null;
 let runningServer: RunningDesktopServer | null = null;
 
 async function bootstrap(): Promise<void> {
   const opts = parseCli(process.argv.slice(1));
+  const isAutomatedSmoke = opts.smokeTest || opts.smokeM1;
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
   const userDataDir = path.join(repoRoot, 'user-data');
-  const saveRoot = opts.smokeTest
+  const slotsRootDir = isAutomatedSmoke
     ? path.join(userDataDir, 'slots-smoke')
     : path.join(userDataDir, 'slots');
+  const expansionsDir = path.join(userDataDir, 'expansions');
+  const externalPacksDir = path.join(runtimeAssetsDir, 'external-packs');
+  const bindingPath = path.join(
+    runtimeAssetsDir,
+    'apk-extracted',
+    'assets',
+    'magia',
+    'current-resource-binding.json'
+  );
+  const bundledProgressZipPath = path.join(
+    runtimeAssetsDir,
+    'supplements',
+    'data',
+    'bundled-progress.zip'
+  );
+
+  if (isAutomatedSmoke && fs.existsSync(slotsRootDir)) {
+    fs.rmSync(slotsRootDir, { recursive: true, force: true });
+  }
 
   const resolver = createAssetResolver({
     runtimeAssetsDir,
@@ -72,19 +108,172 @@ async function bootstrap(): Promise<void> {
     `[Desktop] ZipVfs indexed ${resolver.zipStats.packCount} packs (${resolver.zipStats.entryCount} entries) in ${resolver.zipStats.scanMs}ms`
   );
 
+  const slotLibrary = new SlotLibrary({
+    slotsRootDir,
+    bundledProgressZipPath,
+  });
+
   const catalogPath = resolver.getCatalogPath();
   console.log(`[Desktop] Loading MCATBIN1 catalog from ${catalogPath}`);
   const runtime = new OfflineRuntimeManager({
     catalogPath,
-    saveRoot,
-    initialProfile: opts.profile,
-    initialClockMode: opts.clockMode,
-    initialDate: opts.date,
+    deferStart: true,
   });
-  const initStatus = runtime.getStatus();
-  console.log(
-    `[Desktop] Catalog decoded in ${initStatus.catalogDecodeMs}ms; session=${initStatus.profileId} (${initStatus.kind}, rev ${initStatus.revision}) booted in ${initStatus.bootMs}ms`
-  );
+
+  const saveEditorHost = new SaveEditorHost({
+    slotLibrary,
+    runtimeAssetsDir,
+  });
+
+  let activeLease: SlotWriterLease | null = null;
+  let lastLaunchRequest: LaunchRequest | null = null;
+
+  function releaseActiveSession(): void {
+    runtime.stopSession();
+    if (activeLease) {
+      activeLease.release();
+      activeLease = null;
+    }
+  }
+
+  async function launchSlotIntoGame(req: LaunchRequest, route = '#/MyPage'): Promise<void> {
+    await saveEditorHost.stop();
+    if (saveEditorWindow && !saveEditorWindow.isDestroyed()) {
+      saveEditorWindow.close();
+    }
+    releaseActiveSession();
+
+    slotLibrary.selectSlot(req.slotId);
+    const lease = slotLibrary.acquireWriter(req.slotId);
+    activeLease = lease;
+    const dateStr = req.draftTime.slice(0, 10).replace(/\//g, '-');
+    runtime.startSessionWithBridge({
+      slotId: lease.slotId,
+      generation: lease.generation,
+      profileId: lease.template,
+      storeBridge: lease.storeBridge,
+      saveDir: lease.stateDir,
+      contentClock: req.contentClock,
+      dateStr,
+      ownQuestSupport: req.ownQuestSupport,
+      soloQuestSupport: req.soloQuestSupport,
+    });
+    lastLaunchRequest = req;
+    launcher.setCanClose(true);
+
+    if (mainWindow && !mainWindow.isDestroyed() && runningServer) {
+      const shellUrl = new URL(`${runningServer.origin}/_shell/shell.html`);
+      shellUrl.searchParams.set('route', route);
+      if (opts.smokeTest) shellUrl.searchParams.set('smoke', '1');
+      await mainWindow.loadURL(shellUrl.toString());
+    }
+  }
+
+  async function openLauncherView(): Promise<void> {
+    releaseActiveSession();
+    launcher.setCanClose(lastLaunchRequest !== null);
+    if (mainWindow && !mainWindow.isDestroyed() && runningServer) {
+      await mainWindow.loadURL(`${runningServer.origin}/_launcher/desktop.html`);
+    }
+  }
+
+  async function openSaveEditorForSlot(slotId: string): Promise<void> {
+    if (activeLease && activeLease.slotId === slotId) {
+      releaseActiveSession();
+    }
+    const session = await saveEditorHost.startForSlot(slotId);
+    if (saveEditorWindow && !saveEditorWindow.isDestroyed()) {
+      saveEditorWindow.focus();
+      await saveEditorWindow.loadURL(session.url);
+      return;
+    }
+    saveEditorWindow = new BrowserWindow({
+      width: 1180,
+      height: 780,
+      title: `MAGIA 存档编辑器 · ${slotId}`,
+      autoHideMenuBar: true,
+      parent: mainWindow || undefined,
+    });
+    saveEditorWindow.on('closed', () => {
+      saveEditorWindow = null;
+      void saveEditorHost.stop().finally(() => {
+        pushLauncherState();
+      });
+    });
+    await saveEditorWindow.loadURL(session.url);
+  }
+
+  function pushLauncherState(): void {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('magia:launcher:statePush', launcher.getSnapshot());
+    }
+  }
+
+  const launcher = new LauncherController({
+    slotLibrary,
+    runtimeManager: runtime,
+    calendarPath: resolver.getCalendarPath(),
+    externalPacksDir,
+    bindingPath,
+    expansionsDir,
+    canClose: false,
+    callbacks: {
+      onLaunchGame: async (req) => {
+        await launchSlotIntoGame(req, '#/MyPage');
+      },
+      onBackToGame: async () => {
+        if (lastLaunchRequest) {
+          await launchSlotIntoGame(lastLaunchRequest, '#/MyPage');
+        }
+      },
+      onOpenSaveEditor: async (slotId) => {
+        await openSaveEditorForSlot(slotId);
+      },
+      onPickImportArchive: async () => {
+        const res = await dialog.showOpenDialog({
+          title: '导入安卓互通存档 (MagiaOfflineSlotArchive/v1)',
+          filters: [{ name: 'Magia Save Archive', extensions: ['zip'] }],
+          properties: ['openFile'],
+        });
+        return res.canceled || !res.filePaths[0] ? null : res.filePaths[0];
+      },
+      onPickExportArchive: async (suggestedName) => {
+        const res = await dialog.showSaveDialog({
+          title: '导出安卓互通存档 (MagiaOfflineSlotArchive/v1)',
+          defaultPath: suggestedName,
+          filters: [{ name: 'Magia Save Archive', extensions: ['zip'] }],
+        });
+        return res.canceled || !res.filePath ? null : res.filePath;
+      },
+      onPickLocalPack: async () => {
+        const res = await dialog.showOpenDialog({
+          title: '选择本地资源包或官方 3 件套信封 ZIP',
+          filters: [{ name: 'Resource Pack / Envelope', extensions: ['zip'] }],
+          properties: ['openFile'],
+        });
+        return res.canceled || !res.filePaths[0] ? null : res.filePaths[0];
+      },
+      onPacksReloaded: () => {
+        const stats = resolver.reloadZipVfs();
+        console.log(
+          `[Desktop] Hot-reloaded ZipVfs: ${stats.packCount} packs (${stats.entryCount} entries) in ${stats.scanMs}ms`
+        );
+      },
+      onStateChanged: (snap) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('magia:launcher:statePush', snap);
+        }
+      },
+    },
+  });
+
+  saveEditorHost.onCommitted((ev) => {
+    console.log(
+      `[Desktop] SaveEditor committed new generation for slot=${ev.slotId} (rev ${ev.summary.revision})`
+    );
+    launcher.setMessage(`存档编辑器已写回槽位「${ev.summary.label}」(rev ${ev.summary.revision})。`);
+    pushLauncherState();
+  });
 
   const commandBus = new CommandBus(300);
   let dayControlHidden = false;
@@ -96,6 +285,7 @@ async function bootstrap(): Promise<void> {
     rendererDir,
     resolver,
     runtime,
+    launcher,
   });
   console.log(`[Desktop] Local asset server listening on ${runningServer.origin}`);
 
@@ -167,18 +357,87 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  ipcMain.handle('magia:status', () => runtime.getStatus());
+  ipcMain.handle('magia:status', () => {
+    if (!runtime.hasActiveSession()) {
+      return {
+        slotId: slotLibrary.getSelectedSlotId(),
+        profileId: slotLibrary.getSelectedSlotId(),
+        kind: 'idle',
+        revision: 0,
+        clockMode: 'historical',
+        date: opts.date,
+        catalogDecodeMs: 0,
+        bootMs: 0,
+        saveDir: '',
+        dispatchCount: 0,
+      };
+    }
+    return {
+      ...runtime.getStatus(),
+      slotId: activeLease?.slotId || runtime.getStatus().profileId,
+    };
+  });
+
+  ipcMain.handle('magia:listSlots', () => slotLibrary.listSlots());
 
   ipcMain.handle(
     'magia:switchSession',
-    (_event, input: { profileId?: string; clockMode?: 'historical' | 'system'; date?: string }) => {
-      const cur = runtime.getStatus();
-      const nextProfile = input?.profileId || cur.profileId;
-      const nextClockMode = input?.clockMode || cur.clockMode;
-      const nextDate = input?.date || cur.date;
-      runtime.startSession(nextProfile, nextClockMode, nextDate);
-      return runtime.getStatus();
+    async (
+      _event,
+      input: { slotId?: string; profileId?: string; clockMode?: 'historical' | 'system'; date?: string }
+    ) => {
+      const targetSlotId = input?.slotId || input?.profileId || slotLibrary.getSelectedSlotId();
+      const slot = slotLibrary.getSlot(targetSlotId);
+      const clockMode = input?.clockMode || 'historical';
+      const dateStr = input?.date || opts.date;
+      const contentClock = buildContentClock(clockMode, dateStr);
+      const draftTime = `${dateStr.replace(/-/g, '/')} 16:00:00`;
+
+      releaseActiveSession();
+      slotLibrary.selectSlot(slot.id);
+      const lease = slotLibrary.acquireWriter(slot.id);
+      activeLease = lease;
+      runtime.startSessionWithBridge({
+        slotId: lease.slotId,
+        generation: lease.generation,
+        profileId: lease.template,
+        storeBridge: lease.storeBridge,
+        saveDir: lease.stateDir,
+        contentClock,
+        dateStr,
+      });
+      lastLaunchRequest = {
+        slotId: slot.id,
+        template: slot.template,
+        contentClock,
+        draftTime,
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      };
+      return {
+        ...runtime.getStatus(),
+        slotId: lease.slotId,
+      };
     }
+  );
+
+  ipcMain.handle('magia:openLauncher', async () => {
+    await openLauncherView();
+    return true;
+  });
+
+  ipcMain.handle('magia:openSaveEditor', async (_event, slotId?: string) => {
+    const target = slotId || slotLibrary.getSelectedSlotId();
+    await openSaveEditorForSlot(target);
+    return true;
+  });
+
+  ipcMain.handle('magia:launcher:state', () => launcher.getSnapshot());
+  ipcMain.handle('magia:launcher:command', (_event, rawJson: string) =>
+    launcher.handleOverlayCommand(rawJson)
+  );
+  ipcMain.handle('magia:launcher:importPack', (_event, filePath: string) =>
+    launcher.importLocalPack(filePath || undefined)
   );
 
   ipcMain.handle('magia:toggleDevTools', () => {
@@ -201,7 +460,7 @@ async function bootstrap(): Promise<void> {
     height: 760,
     minWidth: 1040,
     minHeight: 640,
-    show: !opts.smokeTest,
+    show: !isAutomatedSmoke,
     title: 'MAGIA-Windows (v1.7.7 Native Desktop)',
     backgroundColor: '#110e17',
     autoHideMenuBar: true,
@@ -213,12 +472,6 @@ async function bootstrap(): Promise<void> {
       backgroundThrottling: false,
     },
   });
-
-  const shellUrl = new URL(`${runningServer.origin}/_shell/shell.html`);
-  shellUrl.searchParams.set('route', opts.route);
-  if (opts.smokeTest) {
-    shellUrl.searchParams.set('smoke', '1');
-  }
 
   const pageErrors: string[] = [];
   const consoleLogs: string[] = [];
@@ -236,44 +489,11 @@ async function bootstrap(): Promise<void> {
       dispatches.push(`${ev.method} ${ev.url} -> ${ev.status} (${ev.durationMs}ms)`);
     });
     const smokeStart = Date.now();
-    const timeout = setTimeout(async () => {
-      let frameDiag: unknown = null;
-      try {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          frameDiag = await mainWindow.webContents.executeJavaScript(`(() => {
-            const f = document.getElementById('gameFrame');
-            const w = f && f.contentWindow;
-            const d = w && w.document;
-            return {
-              frameSrc: f && f.src,
-              href: w && w.location && w.location.href,
-              readyState: d && d.readyState,
-              hasOfflineHost: Boolean(w && w.CNOfflineHost),
-              hasSession: Boolean(w && w.__MAGIA_OFFLINE_SESSION__),
-              bodyLen: d && d.body ? d.body.innerHTML.length : -1,
-              bodyIds: d ? Array.from(d.querySelectorAll('[id]')).slice(0, 25).map(e => e.id) : [],
-              commandLog: w && w.__MAGIA_COMMAND_LOG__ ? w.__MAGIA_COMMAND_LOG__.slice(-15) : [],
-            };
-          })()`);
-        }
-      } catch (e) {
-        frameDiag = String(e);
-      }
-      console.error(
-        JSON.stringify(
-          {
-            tag: 'M0_SMOKE_TIMEOUT',
-            wallElapsedMs: Date.now() - smokeStart,
-            dispatches,
-            frameDiag,
-            consoleLogs: consoleLogs.slice(-30),
-          },
-          null,
-          2
-        )
-      );
+    const timeout = setTimeout(() => {
+      console.error(JSON.stringify({ tag: 'M0_SMOKE_TIMEOUT', dispatches, consoleLogs: consoleLogs.slice(-30) }, null, 2));
+      releaseActiveSession();
       app.exit(1);
-    }, 10000);
+    }, 12000);
 
     ipcMain.once(
       'magia:smokeResult',
@@ -288,7 +508,6 @@ async function bootstrap(): Promise<void> {
               ...result,
               wallElapsedMs: totalMs,
               dispatchCount: finalStatus.dispatchCount,
-              dispatches,
               profileId: finalStatus.profileId,
               date: finalStatus.date,
               consoleErrors: pageErrors,
@@ -297,16 +516,229 @@ async function bootstrap(): Promise<void> {
             2
           )
         );
-        app.exit(result.ok ? 0 : 1);
+        releaseActiveSession();
+        app.exit(result.ok && pageErrors.length === 0 ? 0 : 1);
       }
     );
   }
 
-  await mainWindow.loadURL(shellUrl.toString());
+  if (opts.direct) {
+    const targetSlot = slotLibrary.getSlot(opts.profile);
+    const contentClock = buildContentClock(opts.clockMode, opts.date);
+    await launchSlotIntoGame(
+      {
+        slotId: targetSlot.id,
+        template: targetSlot.template,
+        contentClock,
+        draftTime: `${opts.date.replace(/-/g, '/')} 16:00:00`,
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      opts.route
+    );
+  } else {
+    await mainWindow.loadURL(`${runningServer.origin}/_launcher/desktop.html`);
+  }
+
+  if (opts.smokeM1) {
+    void runM1MultiRouteSmoke({
+      mainWindow,
+      runningServer,
+      runtime,
+      slotLibrary,
+      launchSlotIntoGame,
+      releaseActiveSession,
+      pageErrors,
+      consoleLogs,
+    });
+  }
 
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+async function waitForCondition(
+  check: () => Promise<boolean>,
+  timeoutMs: number,
+  label: string
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  throw new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`);
+}
+
+async function runM1MultiRouteSmoke(ctx: {
+  mainWindow: BrowserWindow;
+  runningServer: RunningDesktopServer;
+  runtime: OfflineRuntimeManager;
+  slotLibrary: SlotLibrary;
+  launchSlotIntoGame: (req: LaunchRequest, route?: string) => Promise<void>;
+  releaseActiveSession: () => void;
+  pageErrors: string[];
+  consoleLogs: string[];
+}): Promise<void> {
+  const t0 = Date.now();
+  const routeTimings: Record<string, number> = {};
+  try {
+    // 1. Verify Launcher Desktop + unmodified vendor-overlay iframe loaded with calendar & 4-axis overrides
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const badge = document.getElementById('packBadge');
+          const f = document.getElementById('overlayFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          const dialog = d && d.getElementById('dialog');
+          const shopSel = d && d.getElementById('shopEntry');
+          return Boolean(badge && badge.textContent.includes('18/18') && dialog && !dialog.hidden && shopSel && shopSel.options.length > 20);
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'launcher overlay ready'
+    );
+    routeTimings['Launcher'] = Date.now() - t0;
+
+    // 2. Launch 'full' slot at 2024-06-08
+    const fullClock = buildContentClock('historical', '2024-06-08');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: fullClock,
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/MyPage'
+    );
+
+    const routesToCheck: ReadonlyArray<{ hash: string; domIds: readonly string[] }> = [
+      { hash: '#/MyPage', domIds: ['MyPage'] },
+      { hash: '#/GachaTop', domIds: ['GachaTop'] },
+      { hash: '#/CharaListTop', domIds: ['charaList', 'charaListElms'] },
+      { hash: '#/MemoriaTop', domIds: ['MemoriaTop'] },
+      { hash: '#/FormationTop', domIds: ['FormationTop'] },
+      { hash: '#/ShopTop', domIds: ['ShopTop'] },
+      { hash: '#/PresentList', domIds: ['PresentList'] },
+      { hash: '#/MissionTop', domIds: ['MissionList', 'MissionTop'] },
+      { hash: '#/PatrolTop', domIds: ['PatrolTop'] },
+      { hash: '#/CollectionTop', domIds: ['CollectionTop'] },
+      { hash: '#/TopPage', domIds: ['TopPage'] },
+    ];
+
+    for (const r of routesToCheck) {
+      const rt0 = Date.now();
+      if (r.hash !== '#/MyPage') {
+        await ctx.mainWindow.webContents.executeJavaScript(
+          `(() => {
+            const f = document.getElementById('gameFrame');
+            f.contentWindow.location.hash = ${JSON.stringify(r.hash)};
+          })()`
+        );
+      }
+      await waitForCondition(
+        async () => {
+          const ok = await ctx.mainWindow.webContents.executeJavaScript(
+            `(() => {
+              const f = document.getElementById('gameFrame');
+              const d = f && f.contentWindow && f.contentWindow.document;
+              if (!d) return false;
+              const ids = ${JSON.stringify(r.domIds)};
+              return ids.some((id) => Boolean(d.getElementById(id)));
+            })()`
+          );
+          return Boolean(ok);
+        },
+        10000,
+        `route ${r.hash}`
+      );
+      routeTimings[r.hash] = Date.now() - rt0;
+    }
+
+    // 3. Historical day +1 advance check (using authoritative offlineHistoricalDay.token)
+    const dateBefore = ctx.runtime.getStatus().date;
+    const mpReply = ctx.runtime.dispatchSync('GET', '/magica/api/page/MyPage?value=', {});
+    const dayPanel = (mpReply.body as Record<string, unknown>)?.offlineHistoricalDay as
+      | { token?: string; canAdvance?: boolean }
+      | undefined;
+    if (!dayPanel || !dayPanel.token) {
+      throw new Error(`Missing offlineHistoricalDay token on MyPage`);
+    }
+    const advReply = ctx.runtime.dispatchSync('POST', '/magica/api/offline/historical-day/advance', {
+      expected: dayPanel.token,
+    });
+    const dateAfter = ctx.runtime.getStatus().date;
+    if (advReply.status !== 200 || dateAfter === dateBefore) {
+      throw new Error(`Historical day +1 failed: status=${advReply.status}, before=${dateBefore}, after=${dateAfter}`);
+    }
+
+    // 4. Cold switch from 'full' to 'progress' (bundled-progress.zip) and verify MyPage loads
+    const progStart = Date.now();
+    const progClock = buildContentClock('historical', '2024-06-08');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'progress',
+        template: 'progress',
+        contentClock: progClock,
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/MyPage'
+    );
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          return Boolean(d && d.getElementById('MyPage'));
+        })()`);
+        return Boolean(ok);
+      },
+      10000,
+      'progress slot MyPage'
+    );
+    routeTimings['ColdSwitch:progress->MyPage'] = Date.now() - progStart;
+
+    const ok = ctx.pageErrors.length === 0;
+    console.log(
+      JSON.stringify(
+        {
+          tag: ok ? 'M1_SMOKE_PASS' : 'M1_SMOKE_FAIL',
+          wallElapsedMs: Date.now() - t0,
+          routesVerified: routesToCheck.length,
+          routeTimings,
+          dayAdvance: { before: dateBefore, after: dateAfter },
+          finalSlot: ctx.runtime.getStatus().profileId,
+          consoleErrors: ctx.pageErrors,
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(ok ? 0 : 1);
+  } catch (err) {
+    console.error(
+      JSON.stringify(
+        {
+          tag: 'M1_SMOKE_FAIL',
+          error: err instanceof Error ? err.message : String(err),
+          routeTimings,
+          consoleErrors: ctx.pageErrors,
+          consoleLogs: ctx.consoleLogs.slice(-30),
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(1);
+  }
 }
 
 app.whenReady().then(() => {

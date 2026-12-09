@@ -6,7 +6,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');fs.copyFileSync('src/patches/activity-simulation-rules.json','dist/patches/activity-simulation-rules.json')\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/middleware.test.cjs"
   }
 }

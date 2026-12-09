@@ -3,5 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "M1/M2: Multi-mirror chunked downloader, signature verifier and local ZIP importer"
+  "description": "Local resource pack inventory, SHA-256 verification, 3-piece envelope extraction, and JSxx/Packxx pairing lock",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/resource-downloader.test.cjs"
+  }
 }

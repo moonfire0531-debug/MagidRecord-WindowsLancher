@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { URL } from 'node:url';
+import {
+  getDesktopShellDir,
+  getVendorOverlayDir,
+  type LauncherController,
+} from '@magia/launcher-ui';
 import type { OfflineRuntimeManager } from '@magia/offline-core';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 
@@ -12,6 +17,7 @@ export interface DesktopServerOptions {
   rendererDir: string;
   resolver: AssetResolver;
   runtime: OfflineRuntimeManager;
+  launcher?: LauncherController;
 }
 
 export interface RunningDesktopServer {
@@ -21,6 +27,12 @@ export interface RunningDesktopServer {
   readonly origin: string;
   close(): Promise<void>;
 }
+
+const VENDOR_OVERLAY_BRIDGE_INJECTION =
+  '<script>' +
+  'window.MagiaOverlayHost={send:function(raw){if(window.parent&&typeof window.parent.__desktopOverlaySend==="function"){window.parent.__desktopOverlaySend(raw);}}};' +
+  'window.addEventListener("DOMContentLoaded",function(){if(window.parent&&typeof window.parent.__desktopOverlayMounted==="function"){window.parent.__desktopOverlayMounted(window);}});' +
+  '</script>';
 
 function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -58,12 +70,23 @@ function sendJson(res: http.ServerResponse, status: number, obj: unknown): void 
   res.end(body);
 }
 
+function safeStaticFile(baseDir: string, rel: string): string | null {
+  const cleaned = rel.replace(/^\/+/, '');
+  if (!cleaned || cleaned.includes('..') || cleaned.includes('\\') || cleaned.includes('\0')) return null;
+  const full = path.resolve(baseDir, cleaned);
+  if (!full.startsWith(path.resolve(baseDir))) return null;
+  if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+  return null;
+}
+
 export async function startDesktopAssetServer(
   options: DesktopServerOptions
 ): Promise<RunningDesktopServer> {
   const host = options.host || '127.0.0.1';
   const requestedPort = options.port ?? 0;
   const rendererDir = path.resolve(options.rendererDir);
+  const desktopLauncherDir = getDesktopShellDir();
+  const vendorOverlayDir = getVendorOverlayDir();
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = req.url || '/';
@@ -71,10 +94,73 @@ export async function startDesktopAssetServer(
     const pathname = parsed.pathname;
 
     try {
-      // Root redirects to dual-layer Electron shell
+      // Root redirects to Launcher or Dual-Layer shell
       if (pathname === '/' || pathname === '/index.html') {
-        res.writeHead(302, { Location: '/_shell/shell.html' });
+        res.writeHead(302, { Location: options.launcher ? '/_launcher/desktop.html' : '/_shell/shell.html' });
         res.end();
+        return;
+      }
+
+      // Launcher UI & API routes
+      if (pathname.startsWith('/_launcher/')) {
+        if (pathname === '/_launcher/api/state' && options.launcher) {
+          sendJson(res, 200, options.launcher.getSnapshot());
+          return;
+        }
+        if (pathname === '/_launcher/api/command' && req.method === 'POST' && options.launcher) {
+          const body = (await readJsonBody(req)) as { rawJson?: string };
+          const snap = await options.launcher.handleOverlayCommand(String(body.rawJson || '{}'));
+          sendJson(res, 200, snap);
+          return;
+        }
+        if (pathname === '/_launcher/api/import-pack' && req.method === 'POST' && options.launcher) {
+          const body = (await readJsonBody(req)) as { filePath?: string };
+          const out = await options.launcher.importLocalPack(body.filePath || undefined);
+          sendJson(res, 200, out);
+          return;
+        }
+
+        if (pathname.startsWith('/_launcher/vendor/')) {
+          const rel = pathname.slice('/_launcher/vendor/'.length) || 'index.html';
+          const full = safeStaticFile(vendorOverlayDir, rel);
+          if (full) {
+            let body = fs.readFileSync(full);
+            if (rel === 'index.html') {
+              let html = body.toString('utf8');
+              const headIdx = html.toLowerCase().indexOf('<head>');
+              if (headIdx >= 0) {
+                html =
+                  html.slice(0, headIdx + 6) +
+                  VENDOR_OVERLAY_BRIDGE_INJECTION +
+                  html.slice(headIdx + 6);
+              }
+              body = Buffer.from(html, 'utf8');
+            }
+            res.writeHead(200, {
+              'Content-Type': getMimeType(full),
+              'Content-Length': body.length,
+              'Cache-Control': 'no-store',
+            });
+            res.end(body);
+            return;
+          }
+          sendJson(res, 404, { errorCode: 'launcher_vendor_not_found', pathname });
+          return;
+        }
+
+        const rel = pathname.slice('/_launcher/'.length) || 'desktop.html';
+        const full = safeStaticFile(desktopLauncherDir, rel);
+        if (full) {
+          const data = fs.readFileSync(full);
+          res.writeHead(200, {
+            'Content-Type': getMimeType(full),
+            'Content-Length': data.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(data);
+          return;
+        }
+        sendJson(res, 404, { errorCode: 'launcher_asset_not_found', pathname });
         return;
       }
 

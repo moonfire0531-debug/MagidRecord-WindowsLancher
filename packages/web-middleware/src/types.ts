@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+import type { ZipVfsStats } from './zip-vfs';
 
 export interface AssetResponse {
   status: number;
   mime: string;
   body: Buffer;
   sourceLayer?: string;
+  appliedPatches?: readonly string[];
 }
 
 export interface AssetResolverOptions {
@@ -16,7 +18,11 @@ export interface AssetResolverOptions {
   bridgeScriptUrl?: string;
 }
 
-import type { ZipVfsStats } from './zip-vfs';
+export interface TransformCacheStats {
+  readonly size: number;
+  readonly hits: number;
+  readonly misses: number;
+}
 
 export interface AssetResolver {
   resolveMagica(relPath: string): AssetResponse;
@@ -25,5 +31,7 @@ export interface AssetResolver {
   getCalendarPath(): string;
   readonly lookupRoots: readonly string[];
   readonly zipStats: ZipVfsStats;
+  getCacheStats(): TransformCacheStats;
+  reloadZipVfs(): ZipVfsStats;
   close(): void;
 }

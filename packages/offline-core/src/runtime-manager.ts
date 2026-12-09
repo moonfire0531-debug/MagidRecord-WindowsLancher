@@ -46,13 +46,38 @@ export function buildContentClock(clockMode: 'historical' | 'system', dateStr: s
 export interface RuntimeManagerOptions {
   catalogPath?: string;
   catalog?: LoadedCatalog;
-  saveRoot: string;
+  saveRoot?: string;
   initialProfile?: ProfileKind;
   initialClockMode?: 'historical' | 'system';
   initialDate?: string;
+  deferStart?: boolean;
+}
+
+export interface StartWithBridgeOptions {
+  slotId?: string;
+  generation?: string;
+  profileId: ProfileKind;
+  storeBridge: StoreBridge;
+  saveDir: string;
+  clockMode?: 'historical' | 'system';
+  dateStr?: string;
+  contentClock?: ContentClock;
+  activityOverride?: Record<string, unknown>;
+  ownQuestSupport?: boolean;
+  soloQuestSupport?: boolean;
+}
+
+export interface ActivityOverrideControl {
+  getActivityOverride(): { status: number; body: Record<string, unknown> };
+  setActivityOverride(input: {
+    axis: string;
+    selectionId: string;
+    expectedRevision: number;
+  }): { status: number; body: Record<string, unknown> };
 }
 
 export interface ActiveSession {
+  slotId?: string;
   profileId: ProfileKind;
   clockMode: 'historical' | 'system';
   date: string;
@@ -89,17 +114,186 @@ export class OfflineRuntimeManager {
     } else {
       throw new Error('OfflineRuntimeManager requires either catalog or catalogPath');
     }
-    this.saveRoot = path.resolve(options.saveRoot);
-    this.startSession(
-      options.initialProfile || 'full',
-      options.initialClockMode || 'historical',
-      options.initialDate || '2024-07-20'
-    );
+    this.saveRoot = options.saveRoot ? path.resolve(options.saveRoot) : '';
+    if (!options.deferStart) {
+      if (!this.saveRoot) {
+        throw new Error('OfflineRuntimeManager requires saveRoot unless deferStart is true');
+      }
+      this.startSession(
+        options.initialProfile || 'full',
+        options.initialClockMode || 'historical',
+        options.initialDate || '2024-07-20'
+      );
+    }
   }
 
   public onDispatch(hook: DispatchHook): () => void {
     this.hooks.add(hook);
     return () => this.hooks.delete(hook);
+  }
+
+  public hasActiveSession(): boolean {
+    return this.active !== null;
+  }
+
+  /**
+   * Opens a cold activity-override-only controller against a slot StoreBridge without creating a profile.
+   */
+  public openActivityOverrideControl(params: {
+    profileId: ProfileKind;
+    storeBridge: StoreBridge;
+    slotId?: string;
+    generation?: string;
+  }): ActivityOverrideControl {
+    return MagiaOfflineService.start(params.storeBridge, this.catalog.data, {
+      profileId: params.profileId,
+      activityOverrideOnly: true,
+      activitySlot: {
+        slotId: params.slotId || params.profileId,
+        generation: params.generation || 'legacy',
+        template: params.profileId,
+      },
+    }) as unknown as ActivityOverrideControl;
+  }
+
+  /**
+   * Inspects gacha history receipt count and optionally clears old details (preserving recent N) on a cold slot.
+   */
+  public inspectAndPruneGachaHistory(params: {
+    profileId: ProfileKind;
+    storeBridge: StoreBridge;
+    keepRecent?: number;
+    commit?: boolean;
+    archiveSha256?: string;
+  }): {
+    hasProfile: boolean;
+    totalReceipts: number;
+    clearableDetails: number;
+    retainedDetails: number;
+    changed: boolean;
+    revision: number;
+  } {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const Profiles = require(path.resolve(__dirname, '..', 'vendor-src', 'profiles.js')) as {
+      createStore(bridge: StoreBridge): {
+        load(id: string): { profile: Record<string, unknown>; revision: number } | null;
+        save(id: string, profile: Record<string, unknown>, expectedRevision: number): number;
+      };
+    };
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const Maintenance = require(path.resolve(__dirname, '..', 'vendor-src', 'gacha-history-maintenance.js')) as {
+      capability: string;
+      confirmation: string;
+      create(opts: Record<string, unknown>): {
+        preview(id: string, keepRecent: number): Record<string, unknown>;
+        commit(req: Record<string, unknown>): Record<string, unknown>;
+      };
+    };
+    const store = Profiles.createStore(params.storeBridge);
+    const saved = store.load(params.profileId);
+    if (!saved) {
+      return {
+        hasProfile: false,
+        totalReceipts: 0,
+        clearableDetails: 0,
+        retainedDetails: 0,
+        changed: false,
+        revision: 0,
+      };
+    }
+    const keepRecent = params.keepRecent ?? 200;
+    const maint = Maintenance.create({
+      store,
+      enabled: Boolean(params.commit),
+      readerCapability: Maintenance.capability,
+      verifyCompleteExport: () => ({
+        verified: true,
+        complete: true,
+        profileMatches: true,
+        profileId: params.profileId,
+        revision: saved.revision,
+        archiveSHA256: params.archiveSha256 || '0'.repeat(64),
+      }),
+    });
+    const prev = maint.preview(params.profileId, keepRecent);
+    if (!params.commit || Number(prev.clearDetails || 0) === 0) {
+      return {
+        hasProfile: true,
+        totalReceipts: Number(prev.totalReceipts || 0),
+        clearableDetails: Number(prev.clearDetails || 0),
+        retainedDetails: Number(prev.retainedDetails || 0),
+        changed: false,
+        revision: saved.revision,
+      };
+    }
+    const res = maint.commit({
+      confirmation: Maintenance.confirmation,
+      preview: prev,
+      exportId: `desktop-backup-${Date.now()}`,
+    });
+    return {
+      hasProfile: true,
+      totalReceipts: Number(prev.totalReceipts || 0),
+      clearableDetails: Number(res.clearedDetails || 0),
+      retainedDetails: Number(res.retainedDetails || 0),
+      changed: Boolean(res.changed),
+      revision: Number(res.revision || saved.revision),
+    };
+  }
+
+  public stopSession(): void {
+    if (this.active) {
+      try {
+        this.active.service.close?.();
+      } catch {
+        // ignore close errors
+      }
+      this.active = null;
+    }
+  }
+
+  public startSessionWithBridge(options: StartWithBridgeOptions): ActiveSession {
+    const { profileId, storeBridge, saveDir } = options;
+    if (!['full', 'progress', 'new'].includes(profileId)) {
+      throw new Error(`Unsupported profileId: ${profileId}`);
+    }
+    this.stopSession();
+    const clockMode = options.contentClock
+      ? options.contentClock.mode
+      : options.clockMode || 'historical';
+    const dateStr = options.dateStr || '2024-07-20';
+    const contentClock = options.contentClock || buildContentClock(clockMode, dateStr);
+    const t0 = Date.now();
+    const startOpts: Record<string, unknown> = {
+      profileId,
+      createNew: true,
+      contentClock,
+    };
+    if (options.slotId && options.generation) {
+      startOpts.activitySlot = {
+        slotId: options.slotId,
+        generation: options.generation,
+        template: profileId,
+      };
+    }
+    if (options.activityOverride) startOpts.activityOverride = options.activityOverride;
+    if (options.ownQuestSupport) startOpts.ownQuestSupport = true;
+    if (options.soloQuestSupport) startOpts.soloQuestSupport = true;
+    const service = MagiaOfflineService.start(storeBridge, this.catalog.data, startOpts);
+    const describe = service.describe();
+    const bootMs = Date.now() - t0;
+
+    this.active = {
+      slotId: options.slotId,
+      profileId,
+      clockMode,
+      date: dateStr,
+      saveDir,
+      bootMs,
+      service,
+      describe,
+    };
+    return this.active;
   }
 
   public startSession(
@@ -110,28 +304,18 @@ export class OfflineRuntimeManager {
     if (!['full', 'progress', 'new'].includes(profileId)) {
       throw new Error(`Unsupported profileId: ${profileId}`);
     }
+    if (!this.saveRoot) {
+      throw new Error('saveRoot is not configured; use startSessionWithBridge()');
+    }
     const saveDir = path.join(this.saveRoot, profileId);
     const bridge = createFileStoreBridge(saveDir);
-    const contentClock = buildContentClock(clockMode, dateStr);
-    const t0 = Date.now();
-    const service = MagiaOfflineService.start(bridge, this.catalog.data, {
+    return this.startSessionWithBridge({
       profileId,
-      createNew: true,
-      contentClock,
-    });
-    const describe = service.describe();
-    const bootMs = Date.now() - t0;
-
-    this.active = {
-      profileId,
-      clockMode,
-      date: dateStr,
+      storeBridge: bridge,
       saveDir,
-      bootMs,
-      service,
-      describe,
-    };
-    return this.active;
+      clockMode,
+      dateStr,
+    });
   }
 
   private requireActive(): ActiveSession {

@@ -230,6 +230,17 @@ function importOpenSourceCode(sourceDir, opts) {
     opts,
     stats
   );
+  // Save editor web UI (open-source HTML/JS/CSS)
+  const saveEditorWebCandidates = [
+    path.join(offlineDir, 'save-editor-src', 'web'),
+    path.join(path.dirname(sourceDir), 'MagiaSaveEditor', 'web'),
+  ];
+  for (const webSrc of saveEditorWebCandidates) {
+    if (fs.existsSync(webSrc)) {
+      copyDirRecursive(webSrc, path.join(REPO_ROOT, 'packages', 'save-editor', 'web'), opts, stats);
+      break;
+    }
+  }
 
   return stats;
 }
@@ -306,6 +317,19 @@ function importRuntimeAssets(sourceDir, apkDir, opts) {
     : path.join(offlineDir, 'save-editor', 'assets');
   if (fs.existsSync(saveEditorAssetsSrc)) {
     copyDirRecursive(saveEditorAssetsSrc, path.join(supplementsDst, 'save-editor-assets'), opts, stats);
+  }
+
+  // Save editor game master JSON data (closed-source derived game tables -> strictly .gitignored)
+  const saveEditorDataCandidates = [
+    path.join(apkDir, 'assets', 'magia', 'save-editor', 'data'),
+    path.join(offlineDir, 'save-editor', 'data'),
+    path.join(path.dirname(sourceDir), 'MagiaSaveEditor', 'data'),
+  ];
+  for (const dataSrc of saveEditorDataCandidates) {
+    if (fs.existsSync(dataSrc)) {
+      copyDirRecursive(dataSrc, path.join(supplementsDst, 'save-editor-data'), opts, stats);
+      break;
+    }
   }
 
   return stats;

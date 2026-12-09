@@ -1,9 +1,22 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 import fs from 'node:fs';
 import path from 'node:path';
+import { sha256Hex } from './hash';
 import { getMimeType } from './mime';
+import {
+  mergeAnnouncementHistory,
+  mergeEventBanners,
+  type TextLocalizationMapping,
+} from './patches/announcements';
+import { handlesInGameDataGuard } from './patches/in-game-data-guard';
+import { mightTransformPath, runWebMiddlewarePipeline } from './patches/pipeline';
+import {
+  ARROW_CANONICAL_PATH,
+  getRemainingDisplayBootstrapScript,
+} from './patches/remaining-display';
+import { TransformCache } from './transform-cache';
 import type { AssetResolver, AssetResolverOptions, AssetResponse } from './types';
-import { ZipVfs } from './zip-vfs';
+import { ZipVfs, type ZipVfsStats } from './zip-vfs';
 
 /**
  * Virtual css/test/isBrowser.css for the dual-layer Electron shell.
@@ -54,11 +67,38 @@ function safeRelative(urlPath: string): string | null {
   return parts.join('/');
 }
 
+/**
+ * Migrated from CNOfflineFiles.rerunEventItemArt().
+ * The 1117 Christmas rerun reuses 1080 art; the 1127 aquarium rerun reuses 1107 art.
+ */
+function rerunEventItemArt(relPath: string): string | null {
+  switch (relPath) {
+    case 'resource/image_web/event/dailytower/1117/event_pop.png':
+      return 'resource/image_web/event/dailytower/1080/event_pop.png';
+    case 'resource/image_web/item/event/event_dailytower_1117_key.png':
+    case 'resource/image_web/item/event/event_dailytower_1117_exchange_1.png':
+    case 'resource/image_web/common/icon/event/icon_event_dailytower_1117_key_f.png':
+    case 'resource/image_web/common/icon/event/icon_event_dailytower_1117_exchange_1_f.png':
+    case 'resource/image_web/common/treasure/event/event_dailytower_1117_key_close.png':
+    case 'resource/image_web/common/treasure/event/event_dailytower_1117_key_open.png':
+      return relPath.replace('_1117_', '_1080_');
+    case 'resource/image_web/item/event/event_dailytower_1127_key.png':
+    case 'resource/image_web/item/event/event_dailytower_1127_exchange_1.png':
+    case 'resource/image_web/common/icon/event/icon_event_dailytower_1127_key_f.png':
+    case 'resource/image_web/common/treasure/event/event_dailytower_1127_key_close.png':
+    case 'resource/image_web/common/treasure/event/event_dailytower_1127_key_open.png':
+      return relPath.replace('_1127_', '_1107_');
+    default:
+      return null;
+  }
+}
+
 export function createAssetResolver(options: AssetResolverOptions): AssetResolver {
   const runtimeAssetsDir = path.resolve(options.runtimeAssetsDir);
   const apkAssets = path.join(runtimeAssetsDir, 'apk-extracted', 'assets');
   const apkMagia = path.join(apkAssets, 'magia');
   const apkOffline = path.join(apkMagia, 'offline');
+  const diaryBannersDir = path.join(apkMagia, 'diary-banners');
   const supplements = path.join(runtimeAssetsDir, 'supplements');
   const supplementsData = path.join(supplements, 'data');
   const saveEditorAssets = path.join(supplements, 'save-editor-assets');
@@ -66,7 +106,10 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
   const bridgeScriptUrl = options.bridgeScriptUrl || '/_desktop/game-bridge.js';
 
   // Layer 5: Zero-unpack ZIP Central Directory virtual mount for external packs
-  const zipVfs = new ZipVfs(externalPacksDir);
+  let zipVfs = new ZipVfs(externalPacksDir);
+
+  // SHA-256 keyed in-memory cache for transformed responses
+  const transformCache = new TransformCache(512);
 
   // Layers 1-4 (high-priority extracted/override roots checked BEFORE external pack ZIPs)
   const highPriorityRoots = [
@@ -88,82 +131,18 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
   let cachedAnnouncementsFull: Buffer | null = null;
   let cachedAnnouncementsTop50: Buffer | null = null;
   let cachedBanners: Buffer | null = null;
-  let cachedTextLoc: Record<string, unknown> | null = null;
+  let cachedTextLoc: TextLocalizationMapping | null = null;
 
-  function loadTextLocalization(): Record<string, unknown> {
+  function loadTextLocalization(): TextLocalizationMapping {
     if (cachedTextLoc !== null) return cachedTextLoc;
     try {
       cachedTextLoc = JSON.parse(
         fs.readFileSync(path.join(supplementsData, 'text-localization.json'), 'utf8')
-      ) as Record<string, unknown>;
+      ) as TextLocalizationMapping;
     } catch {
       cachedTextLoc = {};
     }
     return cachedTextLoc;
-  }
-
-  function getAnnouncements(top50: boolean): Buffer {
-    if (!cachedAnnouncementsFull || !cachedAnnouncementsTop50) {
-      const historyPath = path.join(supplementsData, 'announcements-history.bundle.json');
-      const localizedPath = path.join(supplementsData, 'announcements-localized.json');
-      let rows: Array<Record<string, unknown>> = [];
-      try {
-        const bundle = JSON.parse(fs.readFileSync(historyPath, 'utf8')) as {
-          rows?: Array<Record<string, unknown>>;
-        };
-        rows = Array.isArray(bundle.rows) ? bundle.rows : [];
-      } catch {
-        rows = [];
-      }
-      const locById = new Map<string, Record<string, unknown>>();
-      try {
-        const locRows = JSON.parse(fs.readFileSync(localizedPath, 'utf8')) as unknown;
-        if (Array.isArray(locRows)) {
-          for (const item of locRows) {
-            if (item && typeof item === 'object' && 'id' in item && item.id != null) {
-              locById.set(String(item.id), item as Record<string, unknown>);
-            }
-          }
-        }
-      } catch {
-        // Optional localized overrides
-      }
-      const merged = rows.map((row) => {
-        const over = locById.get(String(row.id));
-        return over ? { ...row, ...over } : row;
-      });
-      merged.sort((a, b) => Number(b.sortKey || b.id || 0) - Number(a.sortKey || a.id || 0));
-      cachedAnnouncementsFull = Buffer.from(JSON.stringify(merged), 'utf8');
-      cachedAnnouncementsTop50 = Buffer.from(JSON.stringify(merged.slice(0, 50)), 'utf8');
-    }
-    return top50 ? cachedAnnouncementsTop50 : cachedAnnouncementsFull;
-  }
-
-  function getEventBanners(): Buffer {
-    if (!cachedBanners) {
-      let banners: Array<Record<string, unknown>> = [];
-      try {
-        banners = JSON.parse(
-          fs.readFileSync(path.join(supplementsData, 'event-banner-history.json'), 'utf8')
-        ) as Array<Record<string, unknown>>;
-      } catch {
-        banners = [];
-      }
-      const textLoc = loadTextLocalization();
-      const bannerTexts = (textLoc.bannerTexts as Record<string, string>) || {};
-      const localized = banners.map((b) => {
-        if (
-          b &&
-          typeof b.bannerText === 'string' &&
-          Object.prototype.hasOwnProperty.call(bannerTexts, b.bannerText)
-        ) {
-          return { ...b, bannerText: bannerTexts[b.bannerText] };
-        }
-        return b;
-      });
-      cachedBanners = Buffer.from(JSON.stringify(localized), 'utf8');
-    }
-    return cachedBanners;
   }
 
   function resolveFileInList(roots: readonly string[], rel: string): string | null {
@@ -180,6 +159,148 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
 
   function resolveFileInRoots(rel: string): string | null {
     return resolveFileInList(lookupRoots, rel);
+  }
+
+  function readRawLayer(rel: string): { body: Buffer; sourceLayer: string } | null {
+    const highHit = resolveFileInList(highPriorityRoots, rel);
+    if (highHit) {
+      return { body: fs.readFileSync(highHit), sourceLayer: 'vfs-high' };
+    }
+    const zipHit = zipVfs.read(rel);
+    if (zipHit) {
+      return { body: zipHit.data, sourceLayer: `zip:${zipHit.packName}` };
+    }
+    const fallbackHit = resolveFileInList(fallbackRoots, rel);
+    if (fallbackHit) {
+      return { body: fs.readFileSync(fallbackHit), sourceLayer: 'vfs-fallback' };
+    }
+    return null;
+  }
+
+  /**
+   * Migrated from CNOfflineFiles.installedWebImage().
+   * Replaces known JP diary banners (banner_0008_m.png, banner_0137_m.png) with CN versions from APK assets.
+   */
+  function applyDiaryBannerOverride(rel: string, body: Buffer): { body: Buffer; overridden: boolean } {
+    let expectedJpHash: string | null = null;
+    if (rel === 'resource/image_web/banner/announce/banner_0008_m.png' && body.length === 46918) {
+      expectedJpHash = '364f0be9c3fa6815f9bc6e353ed3a3f2919c3fd6c6a45de748b30540851bf044';
+    } else if (rel === 'resource/image_web/banner/announce/banner_0137_m.png' && body.length === 50054) {
+      expectedJpHash = '9389ddd810360d3c5f6d28c8e63eac320108b6f02222bd63c741863749b3174b';
+    }
+    if (expectedJpHash && sha256Hex(body) === expectedJpHash) {
+      const cnFile = path.join(diaryBannersDir, path.basename(rel));
+      if (fs.existsSync(cnFile)) {
+        return { body: fs.readFileSync(cnFile), overridden: true };
+      }
+    }
+    return { body, overridden: false };
+  }
+
+  function getAnnouncements(top50: boolean): Buffer {
+    if (!cachedAnnouncementsFull || !cachedAnnouncementsTop50) {
+      const historyPath = path.join(supplementsData, 'announcements-history.bundle.json');
+      const restoredPath = path.join(supplementsData, 'announcements-restored.json');
+      const localizedPath = path.join(supplementsData, 'announcements-localized.json');
+
+      let archiveRows: Array<Record<string, unknown>> = [];
+      let sourceDigests: Record<string, string> = {};
+      try {
+        const bundle = JSON.parse(fs.readFileSync(historyPath, 'utf8')) as {
+          rows?: Array<Record<string, unknown>>;
+          sourceDigests?: Record<string, string>;
+        };
+        archiveRows = Array.isArray(bundle.rows) ? bundle.rows : [];
+        if (bundle.sourceDigests && typeof bundle.sourceDigests === 'object') {
+          sourceDigests = bundle.sourceDigests;
+        }
+      } catch {
+        archiveRows = [];
+      }
+
+      let reviewedRows: Array<Record<string, unknown>> = [];
+      try {
+        const parsed = JSON.parse(fs.readFileSync(restoredPath, 'utf8')) as unknown;
+        if (Array.isArray(parsed)) reviewedRows = parsed as Array<Record<string, unknown>>;
+      } catch {
+        reviewedRows = [];
+      }
+
+      // Overlay any localized entries as additional reviewed overrides
+      try {
+        const locRows = JSON.parse(fs.readFileSync(localizedPath, 'utf8')) as unknown;
+        if (Array.isArray(locRows)) {
+          reviewedRows = [...reviewedRows, ...(locRows as Array<Record<string, unknown>>)];
+        }
+      } catch {
+        // Optional
+      }
+
+      let installedRows: Array<Record<string, unknown>> = [];
+      const rawInstalled = readRawLayer('json/announcements/announcements.json');
+      if (rawInstalled) {
+        try {
+          const parsed = JSON.parse(rawInstalled.body.toString('utf8')) as unknown;
+          if (Array.isArray(parsed)) installedRows = parsed as Array<Record<string, unknown>>;
+        } catch {
+          installedRows = [];
+        }
+      }
+
+      const mapping = loadTextLocalization();
+      const full = mergeAnnouncementHistory({
+        archiveRows,
+        sourceDigests,
+        reviewedRows,
+        installedRows,
+        mapping,
+        light: false,
+      });
+      full.sort((a, b) => Number(b.sortKey || b.id || 0) - Number(a.sortKey || a.id || 0));
+
+      const light = mergeAnnouncementHistory({
+        archiveRows,
+        sourceDigests,
+        reviewedRows,
+        installedRows,
+        mapping,
+        light: true,
+      });
+      light.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+
+      cachedAnnouncementsFull = Buffer.from(JSON.stringify(full), 'utf8');
+      cachedAnnouncementsTop50 = Buffer.from(JSON.stringify(light.slice(0, 50)), 'utf8');
+    }
+    return top50 ? cachedAnnouncementsTop50 : cachedAnnouncementsFull;
+  }
+
+  function getEventBanners(): Buffer {
+    if (!cachedBanners) {
+      let historical: Array<Record<string, unknown>> = [];
+      try {
+        const parsed = JSON.parse(
+          fs.readFileSync(path.join(supplementsData, 'event-banner-history.json'), 'utf8')
+        ) as unknown;
+        if (Array.isArray(parsed)) historical = parsed as Array<Record<string, unknown>>;
+      } catch {
+        historical = [];
+      }
+
+      let installed: Array<Record<string, unknown>> = [];
+      const rawInstalled = readRawLayer('json/event_banner/event_banner.json');
+      if (rawInstalled) {
+        try {
+          const parsed = JSON.parse(rawInstalled.body.toString('utf8')) as unknown;
+          if (Array.isArray(parsed)) installed = parsed as Array<Record<string, unknown>>;
+        } catch {
+          installed = [];
+        }
+      }
+
+      const merged = mergeEventBanners(historical, installed, loadTextLocalization());
+      cachedBanners = Buffer.from(JSON.stringify(merged), 'utf8');
+    }
+    return cachedBanners;
   }
 
   function resolveSaveEditorIconFallback(rel: string): string | null {
@@ -209,6 +330,74 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
       if (fs.existsSync(f)) return f;
     }
     return null;
+  }
+
+  function loadCanonicalArrow(): Buffer | null {
+    const raw = readRawLayer(ARROW_CANONICAL_PATH);
+    return raw ? raw.body : null;
+  }
+
+  function applyMiddleware(rel: string, rawBody: Buffer, sourceLayer: string, mime: string): AssetResponse {
+    const diary = applyDiaryBannerOverride(rel, rawBody);
+    const inputBody = diary.body;
+    const effectiveLayer = diary.overridden ? `${sourceLayer}+diary-banner` : sourceLayer;
+
+    if (!mightTransformPath(rel)) {
+      return { status: 200, mime, body: inputBody, sourceLayer: effectiveLayer };
+    }
+
+    let non200Outcome: { status: 404 | 503; body: Buffer; appliedPatches: string[] } | null = null;
+    const cached = transformCache.getOrCompute(rel, inputBody, () => {
+      const outcome = runWebMiddlewarePipeline(rel, inputBody, {
+        textLocalization: loadTextLocalization(),
+        loadCanonicalArrow,
+      });
+      if (outcome.status !== 200) {
+        non200Outcome = {
+          status: outcome.status,
+          body: outcome.body,
+          appliedPatches: outcome.appliedPatches,
+        };
+      }
+      return {
+        output: outcome.body,
+        patched: outcome.patched,
+        appliedPatches: outcome.appliedPatches,
+      };
+    });
+
+    if (non200Outcome) {
+      const err = non200Outcome as { status: 404 | 503; body: Buffer; appliedPatches: string[] };
+      return {
+        status: err.status,
+        mime: 'application/json; charset=utf-8',
+        body: err.body,
+        sourceLayer: `${effectiveLayer}+middleware`,
+        appliedPatches: err.appliedPatches,
+      };
+    }
+
+    // Re-check cached 404/503 markers if served from cache on subsequent requests
+    if (
+      cached.appliedPatches.includes('remaining-display:truncated-reject') ||
+      (handlesInGameDataGuard(rel) && cached.output.toString('utf8', 0, 64).includes('CN_IN_GAME_DATA_GUARD_UNAVAILABLE'))
+    ) {
+      return {
+        status: cached.appliedPatches.includes('remaining-display:truncated-reject') ? 404 : 503,
+        mime: 'application/json; charset=utf-8',
+        body: cached.output,
+        sourceLayer: `${effectiveLayer}+middleware`,
+        appliedPatches: cached.appliedPatches,
+      };
+    }
+
+    return {
+      status: 200,
+      mime,
+      body: cached.output,
+      sourceLayer: cached.patched ? `${effectiveLayer}+middleware` : effectiveLayer,
+      appliedPatches: cached.appliedPatches,
+    };
   }
 
   function resolveMagica(relPath: string): AssetResponse {
@@ -251,6 +440,16 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
         mime: 'text/css; charset=utf-8',
         body: Buffer.from(DUAL_LAYER_BROWSER_CSS, 'utf8'),
         sourceLayer: 'middleware-browser-css',
+      };
+    }
+
+    // 3b. Valid JSON for TopPage debug branch badge (replaces corrupted HTML stub inside cn_magica_resource.zip)
+    if (rel === 'resource/image_web/debug/selectedBranch.json') {
+      return {
+        status: 200,
+        mime: 'application/json; charset=utf-8',
+        body: Buffer.from(JSON.stringify({ webBranch: 'MAGIA-Windows 1.7.7' }), 'utf8'),
+        sourceLayer: 'middleware-debug-branch',
       };
     }
 
@@ -302,7 +501,7 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
       }
     }
 
-    // 6. Main HTML document with desktop bridge + offline runtime injection
+    // 6. Main HTML document with desktop bridge + remaining-display bootstrap + offline runtime injection
     if (rel === 'index.html' || rel === '') {
       const indexFile = resolveFileInRoots('index.html');
       if (!indexFile) {
@@ -315,6 +514,7 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
       let html = fs.readFileSync(indexFile, 'utf8');
       const injection =
         '<script>window.__MAGIA_OFFLINE_DOCUMENT__=true;</script>' +
+        `<script>${getRemainingDisplayBootstrapScript()}</script>` +
         `<script src="${bridgeScriptUrl}"></script>` +
         '<script src="/magica/_offline/runtime.js"></script>' +
         '<script src="/magica/_offline/start.js"></script>';
@@ -331,37 +531,35 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
     }
 
     // 7. Standard multi-layer lookup: Layers 1-4 -> Layer 5 (ZIP virtual mount) -> Layers 6-7
-    const highHit = resolveFileInList(highPriorityRoots, rel);
-    if (highHit) {
-      return {
-        status: 200,
-        mime: getMimeType(highHit),
-        body: fs.readFileSync(highHit),
-        sourceLayer: 'vfs-high',
-      };
+    const rawHit = readRawLayer(rel);
+    if (rawHit) {
+      return applyMiddleware(rel, rawHit.body, rawHit.sourceLayer, getMimeType(rel));
     }
 
-    const zipHit = zipVfs.read(rel);
-    if (zipHit) {
-      return {
-        status: 200,
-        mime: getMimeType(rel),
-        body: zipHit.data,
-        sourceLayer: `zip:${zipHit.packName}`,
-      };
+    // 8. Rerun event item art fallback (1117 -> 1080, 1127 -> 1107)
+    const rerunEquivalent = rerunEventItemArt(rel);
+    if (rerunEquivalent) {
+      const eqHit = readRawLayer(rerunEquivalent);
+      if (eqHit) {
+        return applyMiddleware(rerunEquivalent, eqHit.body, `${eqHit.sourceLayer}+rerun-fallback`, getMimeType(rerunEquivalent));
+      }
     }
 
-    const fallbackHit = resolveFileInList(fallbackRoots, rel);
-    if (fallbackHit) {
-      return {
-        status: 200,
-        mime: getMimeType(fallbackHit),
-        body: fs.readFileSync(fallbackHit),
-        sourceLayer: 'vfs-fallback',
-      };
+    // 9. Memoria thumbnail fallback (image_web/memoria/memoria_*_s.png -> image_native/memoria/)
+    if (/^resource\/image_web\/memoria\/memoria_\d+_s\.png$/.test(rel)) {
+      const nativePath = rel.replace('resource/image_web/', 'resource/image_native/');
+      const nativeHit = readRawLayer(nativePath);
+      if (nativeHit) {
+        return {
+          status: 200,
+          mime: 'image/png',
+          body: nativeHit.body,
+          sourceLayer: `${nativeHit.sourceLayer}+memoria-native-thumb`,
+        };
+      }
     }
 
-    // 8. Save-editor 3,600+ PNG fallback icons
+    // 10. Save-editor 3,600+ PNG fallback icons
     const iconFallback = resolveSaveEditorIconFallback(rel);
     if (iconFallback) {
       return {
@@ -369,6 +567,15 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
         mime: 'image/png',
         body: fs.readFileSync(iconFallback),
         sourceLayer: 'save-editor-icon-fallback',
+      };
+    }
+
+    // 11. Guarded resource missing -> 503 matching CNOfflineFiles.java:488
+    if (handlesInGameDataGuard(rel)) {
+      return {
+        status: 503,
+        mime: 'application/json; charset=utf-8',
+        body: Buffer.from('{"resultCode":"error","errorCode":"CN_IN_GAME_DATA_GUARD_UNAVAILABLE"}', 'utf8'),
       };
     }
 
@@ -393,13 +600,31 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
     };
   }
 
+  function reloadZipVfs(): ZipVfsStats {
+    zipVfs.close();
+    zipVfs = new ZipVfs(externalPacksDir);
+    transformCache.clear();
+    cachedAnnouncementsFull = null;
+    cachedAnnouncementsTop50 = null;
+    cachedBanners = null;
+    return zipVfs.stats;
+  }
+
   return {
     resolveMagica,
     resolveLicenseHtml,
     getCatalogPath: () => path.join(apkOffline, 'catalog.json'),
     getCalendarPath: () => path.join(apkOffline, 'calendar.json'),
     lookupRoots,
-    zipStats: zipVfs.stats,
+    get zipStats(): ZipVfsStats {
+      return zipVfs.stats;
+    },
+    getCacheStats: () => ({
+      size: transformCache.size,
+      hits: transformCache.hits,
+      misses: transformCache.misses,
+    }),
+    reloadZipVfs,
     close: () => zipVfs.close(),
   };
 }

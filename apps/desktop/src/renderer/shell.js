@@ -9,9 +9,11 @@
   const stageBgB = document.getElementById('stageBgB');
   const stageL2dInfo = document.getElementById('stageL2dInfo');
   const stageCaptionBox = document.getElementById('stageCaptionBox');
+  const openLauncherBtn = document.getElementById('openLauncherBtn');
   const profileSelect = document.getElementById('profileSelect');
   const dateInput = document.getElementById('dateInput');
   const applySessionBtn = document.getElementById('applySessionBtn');
+  const advanceDayBtn = document.getElementById('advanceDayBtn');
   const devToolsBtn = document.getElementById('devToolsBtn');
   const statusBadge = document.getElementById('statusBadge');
   const shellToast = document.getElementById('shellToast');
@@ -62,7 +64,6 @@
       const dir = String(payload.filedir || 'bg/web').replace(/^\/+|\/+$/g, '');
       const name = String(payload.filename).replace(/^\/+/, '');
       if (name.endsWith('.ExportJson')) {
-        // M0 fallback for animated ExportJson backgrounds (M2/M5 adds PixiJS parser)
         return;
       }
       const rel = `/magica/resource/image_native/${dir}/${name}`;
@@ -104,10 +105,22 @@
 
   async function refreshStatus() {
     if (!window.MagiaDesktop) return;
+    if (typeof window.MagiaDesktop.listSlots === 'function') {
+      const slots = await window.MagiaDesktop.listSlots();
+      if (Array.isArray(slots) && slots.length) {
+        profileSelect.innerHTML = '';
+        for (const s of slots) {
+          const opt = document.createElement('option');
+          opt.value = s.id;
+          opt.textContent = `${s.label} (${s.template})`;
+          profileSelect.appendChild(opt);
+        }
+      }
+    }
     const st = await window.MagiaDesktop.getStatus();
-    profileSelect.value = st.profileId;
+    profileSelect.value = st.slotId || st.profileId;
     if (st.date) dateInput.value = st.date;
-    statusBadge.textContent = `${st.profileId} (${st.kind}) · ${st.date} · rev ${st.revision}`;
+    statusBadge.textContent = `${st.slotId || st.profileId} (${st.kind}) · ${st.date} · rev ${st.revision}`;
   }
 
   function navigateGame(route) {
@@ -128,6 +141,12 @@
     btn.addEventListener('click', () => navigateGame(btn.getAttribute('data-route')));
   });
 
+  openLauncherBtn.addEventListener('click', () => {
+    if (window.MagiaDesktop && typeof window.MagiaDesktop.openLauncher === 'function') {
+      void window.MagiaDesktop.openLauncher();
+    }
+  });
+
   devToolsBtn.addEventListener('click', () => {
     if (window.MagiaDesktop) void window.MagiaDesktop.toggleDevTools();
   });
@@ -137,7 +156,7 @@
     applySessionBtn.disabled = true;
     try {
       await window.MagiaDesktop.switchSession({
-        profileId: profileSelect.value,
+        slotId: profileSelect.value,
         clockMode: 'historical',
         date: dateInput.value || '2024-07-20',
       });
@@ -148,6 +167,38 @@
       showToast(`切换失败: ${err}`, true);
     } finally {
       applySessionBtn.disabled = false;
+    }
+  });
+
+  advanceDayBtn.addEventListener('click', async () => {
+    if (!window.CNOfflineHost) return;
+    try {
+      const pageRaw = window.CNOfflineHost.dispatch('GET', '/magica/api/page/MyPage?value=', {});
+      const pageReply = JSON.parse(pageRaw);
+      const token =
+        pageReply &&
+        pageReply.body &&
+        pageReply.body.offlineHistoricalDay &&
+        pageReply.body.offlineHistoricalDay.token;
+      if (!token) {
+        showToast('当前存档或状态无法使用 +1 天推进', true);
+        return;
+      }
+      const raw = window.CNOfflineHost.dispatch(
+        'POST',
+        '/magica/api/offline/historical-day/advance',
+        { expected: token }
+      );
+      const reply = JSON.parse(raw);
+      if (reply && reply.status === 200) {
+        await refreshStatus();
+        gameFrame.src = `/magica/index.html#/MyPage?_t=${Date.now()}`;
+        showToast(`历史日期已前进至 ${dateInput.value}`);
+      } else {
+        showToast(`无法前进日期: ${reply && reply.body && reply.body.errorCode}`, true);
+      }
+    } catch (err) {
+      showToast(`日期前进失败: ${err}`, true);
     }
   });
 
@@ -171,7 +222,6 @@
         if (myPageEl && /^#\/MyPage/.test(hash)) {
           clearInterval(poll);
           const elapsedMs = Math.round(performance.now() - bootStart);
-          // Also confirm sync CNOfflineHost.describe works
           const desc = JSON.parse(window.CNOfflineHost.describe());
           window.MagiaDesktop.notifySmokeResult({
             ok: desc && desc.status === 200,

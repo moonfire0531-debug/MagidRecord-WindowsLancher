@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MAGIA-Windows 启动器</title>
+  <link rel="stylesheet" href="desktop.css" />
+</head>
+<body>
+  <div id="desktopBar">
+    <div class="bar-left">
+      <span class="brand">MAGIA-Windows</span>
+      <span id="packBadge" class="pill">资源包扫描中…</span>
+      <span id="expBadge" class="pill">扩展包：0</span>
+      <span id="reminderBadge" class="pill warn" hidden></span>
+    </div>
+    <div class="bar-right">
+      <button id="btnImportPack" type="button">导入本地资源包 / 信封</button>
+      <button id="btnToggleDrawer" type="button">资源与扩展面板</button>
+    </div>
+  </div>
+
+  <div id="workspace">
+    <iframe id="overlayFrame" title="历史日历与存档启动器"></iframe>
+    <aside id="desktopDrawer" hidden>
+      <section class="drawer-section">
+        <div class="drawer-head">
+          <h3>本地外部资源包</h3>
+          <button id="btnDrawerImportPack" type="button">选择 ZIP 导入</button>
+        </div>
+        <p id="packSummary" class="drawer-hint"></p>
+        <p id="packPairingWarn" class="drawer-warn" hidden></p>
+        <div id="dropZone" class="drop-zone">将本地 ZIP 资源包或官方 3 件套信封拖拽到此处导入（自动热重载 VFS）</div>
+        <ul id="packList" class="item-list"></ul>
+      </section>
+      <section class="drawer-section">
+        <div class="drawer-head">
+          <h3>扩展包与启动防线</h3>
+        </div>
+        <p id="expSummary" class="drawer-hint"></p>
+        <ul id="expList" class="item-list"></ul>
+      </section>
+    </aside>
+  </div>
+
+  <div id="modalBackdrop" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h3 id="modalTitle"></h3>
+      <p id="modalMessage" hidden></p>
+      <input id="modalInput" type="text" hidden />
+      <div class="modal-actions">
+        <button id="modalCancel" type="button">取消</button>
+        <button id="modalOk" type="button" class="primary">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="desktop.js"></script>
+</body>
+</html>

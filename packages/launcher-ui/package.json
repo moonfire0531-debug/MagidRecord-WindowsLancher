@@ -3,5 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "M1: Desktop historical calendar, multi-slot manager and 4-axis activity override UI"
+  "description": "Desktop historical calendar, multi-slot manager, 4-axis activity override, and pack/expansion manager",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/launcher-ui.test.cjs"
+  },
+  "dependencies": {
+    "@magia/expansion-loader": "workspace:*",
+    "@magia/offline-core": "workspace:*",
+    "@magia/resource-downloader": "workspace:*",
+    "@magia/slot-store": "workspace:*"
+  }
 }

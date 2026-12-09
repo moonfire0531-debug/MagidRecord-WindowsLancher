@@ -8,11 +8,17 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-renderer.cjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "pnpm build && node scripts/launch-electron.cjs",
-    "smoke": "pnpm build && node scripts/launch-electron.cjs --smoke-test"
+    "smoke": "pnpm build && node scripts/launch-electron.cjs --smoke-test",
+    "smoke-m1": "pnpm build && node scripts/launch-electron.cjs --smoke-m1"
   },
   "dependencies": {
     "@magia/command-bus": "workspace:*",
+    "@magia/expansion-loader": "workspace:*",
+    "@magia/launcher-ui": "workspace:*",
     "@magia/offline-core": "workspace:*",
+    "@magia/resource-downloader": "workspace:*",
+    "@magia/save-editor": "workspace:*",
+    "@magia/slot-store": "workspace:*",
     "@magia/web-middleware": "workspace:*"
   },
   "devDependencies": {

@@ -15,7 +15,8 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
     "dev": "pnpm --filter @magia/desktop dev",
-    "smoke": "pnpm --filter @magia/desktop smoke"
+    "smoke": "pnpm --filter @magia/desktop smoke",
+    "smoke-m1": "pnpm --filter @magia/desktop smoke-m1"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

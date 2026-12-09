@@ -1,0 +1,262 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+(function () {
+  'use strict';
+
+  const frame = document.getElementById('overlayFrame');
+  const drawer = document.getElementById('desktopDrawer');
+  const packBadge = document.getElementById('packBadge');
+  const expBadge = document.getElementById('expBadge');
+  const reminderBadge = document.getElementById('reminderBadge');
+  const packSummary = document.getElementById('packSummary');
+  const packPairingWarn = document.getElementById('packPairingWarn');
+  const packList = document.getElementById('packList');
+  const expSummary = document.getElementById('expSummary');
+  const expList = document.getElementById('expList');
+  const dropZone = document.getElementById('dropZone');
+
+  let latestSnapshot = null;
+  let overlayWindow = null;
+
+  function formatGiB(bytes) {
+    if (bytes >= 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GiB';
+    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
+    return (bytes / 1024).toFixed(0) + ' KiB';
+  }
+
+  function applySnapshotToOverlay() {
+    if (!latestSnapshot || !overlayWindow || !overlayWindow.MagiaOfflineOverlay) return;
+    overlayWindow.MagiaOfflineOverlay.apply(latestSnapshot.overlayState);
+  }
+
+  function renderDesktopChrome(snap) {
+    latestSnapshot = snap;
+    const packs = snap.packs;
+    packBadge.textContent = `资源包：${packs.presentCount}/${packs.totalCount}`;
+    packBadge.className = 'pill ' + (packs.missingRequired.length === 0 ? 'ok' : 'err');
+
+    const bindingVer = packs.binding && packs.binding.contentVersion ? ` · 基线 ${packs.binding.contentVersion}` : '';
+    packSummary.textContent = `已挂载 ${packs.presentCount}/${packs.totalCount} 个包，共 ${formatGiB(packs.totalBytes)}${bindingVer}`;
+    if (packs.pairingWarning) {
+      packPairingWarn.hidden = false;
+      packPairingWarn.textContent = packs.pairingWarning;
+    } else {
+      packPairingWarn.hidden = true;
+    }
+
+    packList.innerHTML = '';
+    for (const item of packs.items) {
+      const li = document.createElement('li');
+      if (!item.present && item.required) li.className = 'missing';
+      const left = document.createElement('div');
+      left.innerHTML = `<strong>${item.fileName}</strong><div class="meta">${item.description}</div>`;
+      const right = document.createElement('div');
+      right.className = 'meta';
+      right.textContent = item.present ? formatGiB(item.bytes) : item.required ? '缺失(必需)' : '未安装';
+      li.appendChild(left);
+      li.appendChild(right);
+      packList.appendChild(li);
+    }
+
+    const exps = snap.expansions || [];
+    const guard = snap.expansionGuard;
+    expBadge.textContent = guard && !guard.allowed
+      ? `扩展包拦截 (${guard.blocking.length})`
+      : `扩展包：${exps.length}`;
+    expBadge.className = 'pill ' + (guard && !guard.allowed ? 'err' : 'ok');
+    expSummary.textContent = exps.length
+      ? `已发现 ${exps.length} 个扩展包`
+      : 'user-data/expansions/ 暂无扩展包（纯净原版模式，支持安卓互通存档）。';
+    expList.innerHTML = '';
+    for (const exp of exps) {
+      const li = document.createElement('li');
+      const m = exp.manifest;
+      li.innerHTML = `<div><strong>${m ? m.name : exp.id}</strong><div class="meta">${exp.id} · ${m ? m.contentType : 'invalid'}</div></div><div class="meta">${exp.valid ? 'v' + m.version : '校验失败'}</div>`;
+      expList.appendChild(li);
+    }
+
+    if (snap.historyReminder && snap.historyReminder.due && snap.historyReminder.message) {
+      reminderBadge.hidden = false;
+      reminderBadge.textContent = `抽卡历史提醒 (${snap.historyReminder.count} 条)`;
+    } else {
+      reminderBadge.hidden = true;
+    }
+
+    applySnapshotToOverlay();
+  }
+
+  async function apiGet(url) {
+    const res = await fetch(url, { cache: 'no-store' });
+    return res.json();
+  }
+
+  async function apiPost(url, body) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    return res.json();
+  }
+
+  // Modal helpers so Electron never uses blocked window.prompt / window.confirm
+  function showModal(opts) {
+    const backdrop = document.getElementById('modalBackdrop');
+    const titleEl = document.getElementById('modalTitle');
+    const msgEl = document.getElementById('modalMessage');
+    const inputEl = document.getElementById('modalInput');
+    const okBtn = document.getElementById('modalOk');
+    const cancelBtn = document.getElementById('modalCancel');
+
+    titleEl.textContent = opts.title || '';
+    if (opts.message) {
+      msgEl.hidden = false;
+      msgEl.textContent = opts.message;
+    } else {
+      msgEl.hidden = true;
+    }
+    if (opts.prompt) {
+      inputEl.hidden = false;
+      inputEl.value = opts.defaultValue || '';
+    } else {
+      inputEl.hidden = true;
+    }
+    backdrop.hidden = false;
+    if (opts.prompt) {
+      setTimeout(() => {
+        inputEl.focus();
+        inputEl.select();
+      }, 10);
+    }
+
+    return new Promise((resolve) => {
+      const cleanup = () => {
+        backdrop.hidden = true;
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        inputEl.onkeydown = null;
+      };
+      okBtn.onclick = () => {
+        const val = opts.prompt ? inputEl.value : true;
+        cleanup();
+        resolve(val);
+      };
+      cancelBtn.onclick = () => {
+        cleanup();
+        resolve(opts.prompt ? null : false);
+      };
+      inputEl.onkeydown = (e) => {
+        if (e.key === 'Enter') okBtn.click();
+        if (e.key === 'Escape') cancelBtn.click();
+      };
+    });
+  }
+
+  // Bridge exposed to the unmodified vendor-overlay iframe
+  window.__desktopOverlaySend = async function (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      // Intercept prompt-requiring actions in renderer before sending to main/HTTP
+      if (parsed.command === 'manageProfile' && ['createNew', 'createProgress', 'createFull', 'fork', 'rename'].includes(parsed.action)) {
+        const defaultName =
+          parsed.action === 'createNew' ? '新号存档' :
+          parsed.action === 'createProgress' ? '进度存档' :
+          parsed.action === 'createFull' ? '全解锁存档' :
+          parsed.action === 'fork' ? '存档副本' : '新名称';
+        const val = await showModal({ title: '输入存档名称', prompt: true, defaultValue: defaultName });
+        if (!val || !val.trim()) return;
+        parsed.promptValue = val.trim();
+        rawJson = JSON.stringify(parsed);
+      } else if (parsed.command === 'manageProfile' && parsed.action === 'reset') {
+        const ok = await showModal({
+          title: '清除此档进度',
+          message: '确认清除当前槽位进度吗？清档前会自动保留一份可还原备份。',
+        });
+        if (!ok) return;
+        parsed.confirmed = true;
+        rawJson = JSON.stringify(parsed);
+      } else if (parsed.command === 'deleteProfiles') {
+        const count = Array.isArray(parsed.selections) ? parsed.selections.length : 0;
+        const ok = await showModal({
+          title: '删除存档',
+          message: `确认永久删除选中的 ${count} 个独立存档吗？此操作不可撤销。`,
+        });
+        if (!ok) return;
+        parsed.confirmed = true;
+        rawJson = JSON.stringify(parsed);
+      }
+
+      if (window.magiaDesktop && typeof window.magiaDesktop.launcherCommand === 'function') {
+        const snap = await window.magiaDesktop.launcherCommand(rawJson);
+        if (snap) renderDesktopChrome(snap);
+      } else {
+        const snap = await apiPost('/_launcher/api/command', { rawJson });
+        if (snap) renderDesktopChrome(snap);
+      }
+    } catch (err) {
+      console.error('[launcher] command error:', err);
+    }
+  };
+
+  window.__desktopOverlayMounted = function (win) {
+    overlayWindow = win;
+    applySnapshotToOverlay();
+  };
+
+  async function importPackPath(filePath) {
+    try {
+      let res;
+      if (window.magiaDesktop && typeof window.magiaDesktop.importLocalPack === 'function') {
+        res = await window.magiaDesktop.importLocalPack(filePath || '');
+      } else {
+        res = await apiPost('/_launcher/api/import-pack', { filePath: filePath || '' });
+      }
+      if (res && res.snapshot) renderDesktopChrome(res.snapshot);
+    } catch (err) {
+      await showModal({ title: '导入资源包失败', message: String(err && err.message ? err.message : err) });
+    }
+  }
+
+  document.getElementById('btnToggleDrawer').addEventListener('click', () => {
+    drawer.hidden = !drawer.hidden;
+  });
+  document.getElementById('btnImportPack').addEventListener('click', () => importPackPath(''));
+  document.getElementById('btnDrawerImportPack').addEventListener('click', () => importPackPath(''));
+
+  // Drag & drop local ZIP / envelope support
+  ['dragenter', 'dragover'].forEach((ev) => {
+    dropZone.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+  });
+  ['dragleave', 'drop'].forEach((ev) => {
+    dropZone.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+    });
+  });
+  dropZone.addEventListener('drop', (e) => {
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file && file.path) {
+      importPackPath(file.path);
+    }
+  });
+
+  if (window.magiaDesktop && typeof window.magiaDesktop.onLauncherState === 'function') {
+    window.magiaDesktop.onLauncherState((snap) => renderDesktopChrome(snap));
+  }
+
+  async function boot() {
+    let snap;
+    if (window.magiaDesktop && typeof window.magiaDesktop.getLauncherState === 'function') {
+      snap = await window.magiaDesktop.getLauncherState();
+    } else {
+      snap = await apiGet('/_launcher/api/state');
+    }
+    latestSnapshot = snap;
+    frame.src = `/_launcher/vendor/index.html#${snap.token}`;
+    renderDesktopChrome(snap);
+  }
+
+  boot().catch((err) => console.error('[launcher] boot failed:', err));
+})();

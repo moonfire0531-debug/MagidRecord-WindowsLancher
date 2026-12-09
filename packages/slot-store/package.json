@@ -3,5 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "M1: Windows multi-slot save store & MagiaOfflineSlotArchive/v1 ZIP interop"
+  "description": "Windows multi-slot save store & MagiaOfflineSlotArchive/v1 ZIP interop",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/slot-store.test.cjs"
+  },
+  "dependencies": {
+    "@magia/offline-core": "workspace:*"
+  }
 }

@@ -38,8 +38,19 @@ const offlineHostBridge = {
 
 const desktopHostApi = {
   getStatus: () => ipcRenderer.invoke('magia:status'),
-  switchSession: (opts: { profileId?: string; clockMode?: string; date?: string }) =>
+  listSlots: () => ipcRenderer.invoke('magia:listSlots'),
+  switchSession: (opts: { slotId?: string; profileId?: string; clockMode?: string; date?: string }) =>
     ipcRenderer.invoke('magia:switchSession', opts),
+  openLauncher: () => ipcRenderer.invoke('magia:openLauncher'),
+  openSaveEditor: (slotId?: string) => ipcRenderer.invoke('magia:openSaveEditor', slotId),
+  getLauncherState: () => ipcRenderer.invoke('magia:launcher:state'),
+  launcherCommand: (rawJson: string) => ipcRenderer.invoke('magia:launcher:command', rawJson),
+  importLocalPack: (filePath?: string) => ipcRenderer.invoke('magia:launcher:importPack', filePath || ''),
+  onLauncherState: (cb: (snap: unknown) => void) => {
+    const handler = (_event: unknown, snap: unknown) => cb(snap);
+    ipcRenderer.on('magia:launcher:statePush', handler);
+    return () => ipcRenderer.removeListener('magia:launcher:statePush', handler);
+  },
   toggleDevTools: () => ipcRenderer.invoke('magia:toggleDevTools'),
   clipboardSet: (text: string) => Boolean(syncCall('clipboardSet', { text })),
   clipboardGet: () => String(syncCall('clipboardGet') ?? ''),
@@ -49,3 +60,4 @@ const desktopHostApi = {
 
 contextBridge.exposeInMainWorld('CNOfflineHost', offlineHostBridge);
 contextBridge.exposeInMainWorld('MagiaDesktop', desktopHostApi);
+contextBridge.exposeInMainWorld('magiaDesktop', desktopHostApi);
