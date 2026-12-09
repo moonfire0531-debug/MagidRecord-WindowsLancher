@@ -1,0 +1,7 @@
+{
+  "name": "@magia/slot-store",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "M1: Windows multi-slot save store & MagiaOfflineSlotArchive/v1 ZIP interop"
+}

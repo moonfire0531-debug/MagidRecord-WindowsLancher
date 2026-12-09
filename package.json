@@ -1,0 +1,24 @@
+{
+  "name": "magia-windows",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MAGIA-Windows: Native Windows desktop remake of Magia Record offline client (baseline v1.7.7)",
+  "license": "GPL-3.0-only",
+  "packageManager": "pnpm@12.8.1",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "import-assets": "node tools/import-android-assets.mjs",
+    "verify-assets": "node tools/import-android-assets.mjs --verify",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "dev": "pnpm --filter @magia/desktop dev",
+    "smoke": "pnpm --filter @magia/desktop smoke"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

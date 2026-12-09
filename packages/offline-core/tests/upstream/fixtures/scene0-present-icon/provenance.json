@@ -1,0 +1,8 @@
+{
+  "rendererSHA256": "fc15720ee5125c2e0423d104cec434ac13bf50817a15f971a529d21af13f96bc",
+  "source": "Read-only installed formal1.5.8 and matching signed APK fallback",
+  "apkSHA256": "ad5ed781e29ccad647437b5c861f6e6ebb0f3083c6a3aec1a9cf72ec9be8eb57",
+  "iconSHA256": "6fe38209cfc9b4e1dd227a1594a8440d4e5cdf4df4f69377b4298b6af1ae2c8c",
+  "canonicalIcon": "magica/resource/image_web/common/icon/icon_scenezero_play_ticket.png",
+  "iconUse": "Reuse canonical original icon bytes at original ItemImgPartsView item route; no generated/edited image"
+}

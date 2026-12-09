@@ -1,0 +1,118 @@
+{
+  "catalog": "A:/MAGIA-build/api158-successor-20261110/outputs/codex-rank158-20261111/catalog-rank37.json",
+  "frontends": {
+    "js/quest/QuestStoryOnly.js": {
+      "source": "C:/MAGIA LOCAL/inputs/frontend-complete-m14/magica/js/quest/QuestStoryOnly.js",
+      "sha256": "5b03db7e2f270f123eb47377503acd884c3d8b21c4598fba082d0be0c7e5b00d",
+      "bytes": 5545
+    },
+    "js/quest/scene0/Utility.js": {
+      "source": "C:/MAGIA LOCAL/inputs/frontend-complete-m14/magica/js/quest/scene0/Utility.js",
+      "sha256": "3b76a83809f566131e8fc339edc50bc186044e9ffdb4bf39257c266aaa0d391a",
+      "bytes": 7927
+    },
+    "js/_common/ajaxControl.js": {
+      "source": "C:/MAGIA LOCAL/inputs/frontend-complete-m14/magica/js/_common/ajaxControl.js",
+      "sha256": "1ae7d0260029ebf81144adb5438d95739aaf869d76b00cf97b8c9d69ecdde77e",
+      "bytes": 10511
+    },
+    "js/libs/underscore-min.js": {
+      "source": "C:/MAGIA LOCAL/inputs/frontend-complete-m14/magica/js/libs/underscore-min.js",
+      "sha256": "22b404d34700979e4c9746c855a72f38d926d317ca16336e1e24614664a6ff2e",
+      "bytes": 18070
+    },
+    "js/libs/backbone-min.js": {
+      "source": "C:/MAGIA LOCAL/inputs/frontend-complete-m14/magica/js/libs/backbone-min.js",
+      "sha256": "4abda7f9f49139f30694c1057c9cd5ff5044a1d3d5810f5c2eefbdca762fd159",
+      "bytes": 25633
+    }
+  },
+  "questId": 10420203,
+  "charaId": 2009,
+  "cardId": 20093,
+  "firstClearRewardCodes": "CARD_20093_1",
+  "allScene0FirstClearRewards": [
+    {
+      "questId": 10420203,
+      "reward": "CARD_20093_1"
+    }
+  ],
+  "capturedAccountStateImported": false,
+  "archiveReceiveContract": {
+    "row": 3056,
+    "route": "/magica/api/present/receive",
+    "bodyOffset": 327543258,
+    "bodyBytes": 32426,
+    "sha256": "467de4a60caed191642a5b8350e8c9c17884611a5cb2a8bba83067660d51cc20",
+    "keys": [
+      "userCardList",
+      "userTotalForces",
+      "userSectionList",
+      "resultCode",
+      "userLive2dList",
+      "gachaAnimation",
+      "userQuestBattleList",
+      "userCharaList"
+    ],
+    "cardFields": [
+      {
+        "cardId": 20093,
+        "displayCardId": 20093,
+        "level": 1,
+        "attack": 1566,
+        "defense": 1250,
+        "hp": 4044
+      }
+    ],
+    "charaIds": [
+      2009
+    ],
+    "unlock": {
+      "sectionIds": [
+        320091,
+        320092,
+        320093,
+        320094
+      ],
+      "questBattleIds": [
+        3200911,
+        3200912,
+        3200913,
+        3200921,
+        3200922,
+        3200923,
+        3200931,
+        3200932,
+        3200933,
+        3200941,
+        3200942,
+        3200943
+      ],
+      "defaultLive2dIds": [
+        "00"
+      ]
+    },
+    "animation": {
+      "direction1": 1,
+      "direction2": 1,
+      "direction3": 1,
+      "gachaResultList": [
+        {
+          "type": "CARD",
+          "rarity": "RANK_3",
+          "cardId": 20093,
+          "attributeId": "VOID",
+          "charaId": 2009,
+          "direction": 3,
+          "displayName": "愛生 まばゆ",
+          "isNew": true
+        }
+      ]
+    },
+    "maxRarityCatalogDerived": {
+      "value": "RANK_5",
+      "source": "catalog.tables.chara[2009].evolutionCard2.rank",
+      "notAReceiveResponseField": true
+    }
+  }
+}

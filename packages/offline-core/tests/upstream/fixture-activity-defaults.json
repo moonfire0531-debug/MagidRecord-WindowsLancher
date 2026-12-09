@@ -1,0 +1,57 @@
+{
+  "arena": {
+    "policy": "indexed-free-rank-v1"
+  },
+  "groupBattle": {
+    "event": {
+      "closeAt": "2024/03/04 14:59:59",
+      "conditionId": 1,
+      "endAt": "2024/02/24 15:59:59",
+      "name": "キモチ戦 悦ぶサファイアの唇",
+      "parameterMap": [],
+      "posX": 600,
+      "posY": 174,
+      "regularEventCondition": {
+        "code": "MAIN",
+        "conditionId": 1,
+        "description": "メインストーリー2部序章をクリア",
+        "parameter": "102101",
+        "value": 1
+      },
+      "regularEventGroupBattle": {
+        "addGoodMpNum": 500,
+        "addGoodOpponentNum": 150,
+        "atkRatingPointRate": 1800,
+        "bossId": 39,
+        "dayTerminationTime": 1600,
+        "finalRoundEndAt": "2024/02/24 16:00:00",
+        "finalRoundStartAt": "2024/02/21 17:00:00",
+        "finalRoundSummarizedAt": "2024/02/24 17:00:00",
+        "limitedTurn": 6,
+        "maxBattleCount": 3,
+        "maxGoodCount": 1,
+        "medalItemId": "EVENT_GROUPBATTLE_2034_COIN",
+        "placeId": "21351",
+        "preliminaryRoundEndAt": "2024/02/21 16:00:00",
+        "preliminaryRoundStartAt": "2024/02/19 15:10:00",
+        "recommendCharaAttributes": "TIMBER",
+        "recommendRatingPointRate": 1500,
+        "regularEventId": 2034
+      },
+      "regularEventId": 2034,
+      "regularEventType": "GROUPBATTLE",
+      "scale": 300,
+      "shopId": 755,
+      "shortName": "キモチ戦",
+      "startAt": "2024/02/19 15:10:00",
+      "startStoryId": "420031-0",
+      "viewParameterMap": {
+        "BGM": "bgm21_system03",
+        "BG_IMG": "web_regular_battle_bg_11095",
+        "BOSS_ID": "6011",
+        "CHALLENGE_GROUP_ID": "240"
+      },
+      "viewParameters": "CHALLENGE_GROUP_ID=240;BOSS_ID=6011;BGM=bgm21_system03;BG_IMG=web_regular_battle_bg_11095"
+    }
+  }
+}

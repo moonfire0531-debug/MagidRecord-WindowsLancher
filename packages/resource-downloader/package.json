@@ -1,0 +1,7 @@
+{
+  "name": "@magia/resource-downloader",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "M1/M2: Multi-mirror chunked downloader, signature verifier and local ZIP importer"
+}

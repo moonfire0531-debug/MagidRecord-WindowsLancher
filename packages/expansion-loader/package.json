@@ -1,0 +1,7 @@
+{
+  "name": "@magia/expansion-loader",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "M1/M5: Content Expansion Pack validator, CatalogMerger and VFS overlay"
+}

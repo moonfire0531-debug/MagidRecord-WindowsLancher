@@ -1,0 +1,192 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+(function () {
+  'use strict';
+
+  const stageRoot = document.getElementById('stageRoot');
+  const viewportHost = document.getElementById('viewportHost');
+  const gameFrame = document.getElementById('gameFrame');
+  const stageBgA = document.getElementById('stageBgA');
+  const stageBgB = document.getElementById('stageBgB');
+  const stageL2dInfo = document.getElementById('stageL2dInfo');
+  const stageCaptionBox = document.getElementById('stageCaptionBox');
+  const profileSelect = document.getElementById('profileSelect');
+  const dateInput = document.getElementById('dateInput');
+  const applySessionBtn = document.getElementById('applySessionBtn');
+  const devToolsBtn = document.getElementById('devToolsBtn');
+  const statusBadge = document.getElementById('statusBadge');
+  const shellToast = document.getElementById('shellToast');
+
+  let activeBgSlot = 'A';
+  let toastTimer = null;
+
+  function updateStageScale() {
+    const rect = viewportHost.getBoundingClientRect();
+    const scale = Math.min((rect.width - 16) / 1024, (rect.height - 16) / 576);
+    const clamped = Math.max(0.35, Math.min(isFinite(scale) ? scale : 1, 3.0));
+    stageRoot.style.transform = `scale(${clamped})`;
+  }
+
+  window.addEventListener('resize', updateStageScale);
+  updateStageScale();
+
+  function showToast(text, isError) {
+    shellToast.textContent = text;
+    shellToast.style.borderColor = isError ? '#ff9aa5' : '#d5b47a';
+    shellToast.style.background = isError ? 'rgba(165, 32, 48, 0.94)' : 'rgba(34, 24, 48, 0.94)';
+    shellToast.classList.remove('hidden');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => shellToast.classList.add('hidden'), 3600);
+  }
+
+  function setBackground(url) {
+    const incoming = activeBgSlot === 'A' ? stageBgB : stageBgA;
+    const outgoing = activeBgSlot === 'A' ? stageBgA : stageBgB;
+    activeBgSlot = activeBgSlot === 'A' ? 'B' : 'A';
+    incoming.style.backgroundImage = `url("${url}")`;
+    incoming.classList.add('visible');
+    outgoing.classList.remove('visible');
+  }
+
+  function clearBackground() {
+    stageBgA.classList.remove('visible');
+    stageBgB.classList.remove('visible');
+  }
+
+  // Stage bridge invoked synchronously by same-origin gameFrame (/magica/index.html)
+  window.__MAGIA_STAGE_BRIDGE__ = {
+    setWebViewVisible(visible) {
+      gameFrame.classList.toggle('webview-hidden', !visible);
+    },
+    changeBg(payload) {
+      if (!payload || !payload.filename) return;
+      const dir = String(payload.filedir || 'bg/web').replace(/^\/+|\/+$/g, '');
+      const name = String(payload.filename).replace(/^\/+/, '');
+      if (name.endsWith('.ExportJson')) {
+        // M0 fallback for animated ExportJson backgrounds (M2/M5 adds PixiJS parser)
+        return;
+      }
+      const rel = `/magica/resource/image_native/${dir}/${name}`;
+      setBackground(rel);
+    },
+    removeBg() {
+      clearBackground();
+    },
+    updateL2d(payload) {
+      if (!payload) return;
+      if (payload.id) {
+        stageL2dInfo.textContent = `Live2D 占位: ${payload.id} (M2 接入 Cubism 渲染)`;
+        stageL2dInfo.classList.remove('hidden');
+      }
+      if (payload.text) {
+        stageCaptionBox.textContent = String(payload.text).replace(/@/g, '\n');
+        stageCaptionBox.classList.remove('hidden');
+      }
+    },
+    removeL2d() {
+      stageL2dInfo.classList.add('hidden');
+      stageCaptionBox.classList.add('hidden');
+    },
+    toast(text, isError) {
+      showToast(text, Boolean(isError));
+    },
+    logCommand(raw) {
+      if (window.MagiaDesktop && typeof window.MagiaDesktop.logCommand === 'function') {
+        window.MagiaDesktop.logCommand(raw);
+      }
+    },
+    clipboardSet(text) {
+      return window.MagiaDesktop ? window.MagiaDesktop.clipboardSet(text) : false;
+    },
+    clipboardGet() {
+      return window.MagiaDesktop ? window.MagiaDesktop.clipboardGet() : '';
+    },
+  };
+
+  async function refreshStatus() {
+    if (!window.MagiaDesktop) return;
+    const st = await window.MagiaDesktop.getStatus();
+    profileSelect.value = st.profileId;
+    if (st.date) dateInput.value = st.date;
+    statusBadge.textContent = `${st.profileId} (${st.kind}) · ${st.date} · rev ${st.revision}`;
+  }
+
+  function navigateGame(route) {
+    const normalized = route.startsWith('#') ? route : `#/${route.replace(/^\/+/, '')}`;
+    try {
+      const win = gameFrame.contentWindow;
+      if (win && win.location && win.location.pathname === '/magica/index.html') {
+        win.location.hash = normalized;
+        return;
+      }
+    } catch {
+      // Fallback to full iframe load
+    }
+    gameFrame.src = `/magica/index.html${normalized}`;
+  }
+
+  document.querySelectorAll('.quickNav button[data-route]').forEach((btn) => {
+    btn.addEventListener('click', () => navigateGame(btn.getAttribute('data-route')));
+  });
+
+  devToolsBtn.addEventListener('click', () => {
+    if (window.MagiaDesktop) void window.MagiaDesktop.toggleDevTools();
+  });
+
+  applySessionBtn.addEventListener('click', async () => {
+    if (!window.MagiaDesktop) return;
+    applySessionBtn.disabled = true;
+    try {
+      await window.MagiaDesktop.switchSession({
+        profileId: profileSelect.value,
+        clockMode: 'historical',
+        date: dateInput.value || '2024-07-20',
+      });
+      await refreshStatus();
+      gameFrame.src = `/magica/index.html#/MyPage?_t=${Date.now()}`;
+      showToast(`已切换至 ${profileSelect.value} · ${dateInput.value}`);
+    } catch (err) {
+      showToast(`切换失败: ${err}`, true);
+    } finally {
+      applySessionBtn.disabled = false;
+    }
+  });
+
+  // Boot gameFrame
+  const params = new URLSearchParams(window.location.search);
+  const initialRoute = params.get('route') || '#/MyPage';
+  const isSmoke = params.get('smoke') === '1';
+  const bootStart = performance.now();
+
+  void refreshStatus();
+  gameFrame.src = `/magica/index.html${initialRoute}`;
+
+  if (isSmoke && window.MagiaDesktop) {
+    const poll = setInterval(() => {
+      try {
+        const win = gameFrame.contentWindow;
+        const doc = win && win.document;
+        if (!doc) return;
+        const myPageEl = doc.getElementById('MyPage');
+        const hash = win.location.hash;
+        if (myPageEl && /^#\/MyPage/.test(hash)) {
+          clearInterval(poll);
+          const elapsedMs = Math.round(performance.now() - bootStart);
+          // Also confirm sync CNOfflineHost.describe works
+          const desc = JSON.parse(window.CNOfflineHost.describe());
+          window.MagiaDesktop.notifySmokeResult({
+            ok: desc && desc.status === 200,
+            hash,
+            elapsedMs,
+            dayDate: dateInput.value,
+          });
+        }
+      } catch (err) {
+        clearInterval(poll);
+        window.MagiaDesktop.notifySmokeResult({
+          ok: false,
+          error: String(err),
+        });
+      }
+    }, 50);
+  }
+})();

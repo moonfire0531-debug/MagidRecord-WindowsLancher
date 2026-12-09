@@ -1,0 +1,21 @@
+{
+  "name": "@magia/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-renderer.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "pnpm build && node scripts/launch-electron.cjs",
+    "smoke": "pnpm build && node scripts/launch-electron.cjs --smoke-test"
+  },
+  "dependencies": {
+    "@magia/command-bus": "workspace:*",
+    "@magia/offline-core": "workspace:*",
+    "@magia/web-middleware": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0"
+  }
+}

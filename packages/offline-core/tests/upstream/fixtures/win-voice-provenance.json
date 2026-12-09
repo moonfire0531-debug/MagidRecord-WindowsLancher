@@ -1,0 +1,33 @@
+{
+  "origin": "LOCAL_TAKEOVER_EXACT_PROJECTION_NOT_API_OUTPUT",
+  "sourceBinarySHA256": "7430ffc23cd61fed2e6962d18812b8f12d77443ca04e3a1f90b6cbd826348283",
+  "sourceRelativePath": "api-payload/baseline-runtime/plain/catalog.json",
+  "voiceIndexSHA256": "c8de1f61c18eca63bf7bfc2bd8bef1663fe052c0f1f87fedaa88bc1aee81b775",
+  "selection": "RANK_4/RANK_5 with a native prototype and a unique nonblank subtitle plus indexed audio for each rank-legal43/44/45",
+  "identityFields": [
+    "cardId",
+    "charaNo",
+    "miniCharaNo",
+    "magiaCharaNo",
+    "rank",
+    "cardName"
+  ],
+  "charaRows": "copied unmodified including dialogue",
+  "nativePrototypes": "copied unmodified",
+  "cards": 446,
+  "legalCardVoicePairs": 1109,
+  "characters": 229,
+  "synthesizedValues": 0,
+  "files": [
+    {
+      "path": "offline/tests/fixtures/win-voice-reference.json",
+      "bytes": 98586,
+      "sha256": "527692f1674b1da576292b4aba8ae4cd8209f4b4f4965857e544a8f101ac2122"
+    },
+    {
+      "path": "offline/tests/fixtures/win-voice-roster.json",
+      "bytes": 5857669,
+      "sha256": "276c76d0c9d338cd125e0e0d5b303e3b6becd345627d08d7c6e8796d7cfeaf37"
+    }
+  ]
+}

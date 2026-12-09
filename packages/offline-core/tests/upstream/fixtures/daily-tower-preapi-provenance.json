@@ -1,0 +1,7 @@
+{
+  "origin": "LOCAL_TEST_SNAPSHOT_OF_ORIGINAL_API_INPUT",
+  "source_commit_record": "26651f08ff0adb7390fc6965865551d8a5ac2f02",
+  "original_path": "offline/src/daily-tower.js",
+  "sha256": "e6c3577a1e71c95d8a4fba8f0c574f08576bfc942b7c450d376a9b4e576adec4",
+  "baseline_dependencies": "Resolved read-only from the selected source root; comparison isolates the daily-tower module change."
+}

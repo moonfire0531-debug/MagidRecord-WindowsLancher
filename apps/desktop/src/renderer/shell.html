@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MAGIA-Windows (v1.7.7 Native Desktop)</title>
+  <link rel="stylesheet" href="/_shell/shell.css" />
+</head>
+<body>
+  <header id="desktopBar">
+    <div class="brand">
+      <span class="badge">MAGIA-Windows</span>
+      <span class="ver">1.7.7</span>
+    </div>
+    <div class="controls">
+      <label>
+        <span>槽位</span>
+        <select id="profileSelect">
+          <option value="full">全解锁 (full)</option>
+          <option value="progress">进度档 (progress)</option>
+          <option value="new">新号 (new)</option>
+        </select>
+      </label>
+      <label>
+        <span>历史日期</span>
+        <input id="dateInput" type="date" value="2024-07-20" min="2017-08-22" max="2024-07-31" />
+      </label>
+      <button id="applySessionBtn" type="button">切换</button>
+    </div>
+    <nav class="quickNav">
+      <button type="button" data-route="#/TopPage">标题页</button>
+      <button type="button" data-route="#/MyPage">主页</button>
+      <button type="button" data-route="#/GachaTop">扭蛋</button>
+      <button type="button" data-route="#/CharaListTop">魔法少女</button>
+      <button type="button" data-route="#/ShopTop">商店</button>
+      <button id="devToolsBtn" type="button" class="secondary">DevTools</button>
+    </nav>
+    <div id="statusBadge" class="status">初始化中...</div>
+  </header>
+
+  <main id="viewportHost">
+    <div id="stageRoot">
+      <!-- Bottom Layer: Windows Native Replacement Stage (Background / Live2D / ADV / Battle) -->
+      <div id="nativeStage">
+        <div id="stageBgA" class="stage-bg"></div>
+        <div id="stageBgB" class="stage-bg"></div>
+        <div id="stagePlaceholder">
+          <div id="stageL2dInfo" class="stage-chip hidden"></div>
+          <div id="stageCaptionBox" class="stage-caption hidden"></div>
+        </div>
+      </div>
+
+      <!-- Top Layer: Transparent Original Magia Record WebView Layer -->
+      <iframe
+        id="gameFrame"
+        title="Magia Record Game WebView"
+        allowtransparency="true"
+      ></iframe>
+    </div>
+  </main>
+
+  <div id="shellToast" class="hidden"></div>
+  <script src="/_shell/shell.js"></script>
+</body>
+</html>

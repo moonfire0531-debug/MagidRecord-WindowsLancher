@@ -1,0 +1,380 @@
+/* SPDX-License-Identifier: GPL-3.0-only. Host palette; original game untouched. */
+@font-face{font-family:Magia;src:url(font.ttf)}:root{--panel:#fff;--text:#30223e;--accent:#d63384;--border:#eed8e8}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:transparent;color:var(--text);font-family:Magia,sans-serif}body{display:flex;align-items:center;justify-content:center;padding:12rem}button,input{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}button{cursor:pointer;background:transparent;border:1rem solid var(--border);border-radius:8rem}button:disabled{opacity:.4;cursor:default}button:focus-visible,input:focus-visible{outline:2rem solid var(--accent);outline-offset:2rem}[hidden]{display:none!important}
+#dialog{width:890rem;max-width:100%;max-height:100%;background:var(--panel);border:1rem solid var(--border);border-radius:18rem;padding:15rem 20rem 12rem;display:flex;flex-direction:column;box-shadow:0 8rem 32rem rgba(32,15,42,.15)}header{display:flex;align-items:center;justify-content:space-between;gap:12rem;margin-bottom:7rem;flex-shrink:0}h1{margin:0;font-size:19rem;color:var(--accent)}.tag{border:1rem solid var(--border);border-radius:16rem;padding:4rem 10rem;font-size:11rem}h2{font-size:14rem;margin:8rem 0}p{font-size:12rem;line-height:1.5;margin:0 0 7rem;overflow-wrap:break-word}.hint,.note{font-size:11rem;opacity:.8}.body{overflow:auto;min-height:0;-webkit-overflow-scrolling:touch}#status{color:var(--accent);min-height:18rem}#profileDetails{font-size:12rem;margin-bottom:8rem}summary{cursor:pointer;color:var(--accent);padding:4rem 0}.profile{display:block;width:100%;text-align:left;border:1rem solid var(--border);border-radius:9rem;padding:8rem;margin:5rem 0;font-size:12rem}.profile.selected{border-color:var(--accent)}.profile p{margin:3rem 0 0}
+#calendar{border-top:1rem solid var(--border);padding-top:5rem}.calendar-heading{display:flex;align-items:center;justify-content:space-between;gap:8rem}.calendar-heading span{font-size:11rem;opacity:.7}.calendar-layout{display:grid;grid-template-columns:230rem minmax(0,1fr) 220rem;gap:14rem;margin:10rem 0}.date-panel{min-width:0}.month-nav{display:grid;grid-template-columns:32rem 1fr 32rem;gap:5rem;height:31rem}.month-nav button{font-weight:bold}#monthHeading{border-color:transparent;color:var(--accent)}.weekdays,.days{display:grid;grid-template-columns:repeat(7,1fr);gap:3rem}.weekdays{text-align:center;font-size:11rem;opacity:.65;margin:8rem 0 3rem}.days button{height:31rem;position:relative;border-color:transparent;font-size:12rem}.days button[data-selected="true"],.year-grid button[aria-pressed="true"],.month-grid button[aria-pressed="true"]{background:var(--accent);color:#fff}.days button.has-content:after{content:'';position:absolute;bottom:2rem;left:calc(50% - 2rem);width:4rem;height:4rem;border-radius:50%;background:var(--accent)}.days button[data-selected="true"]:after{background:#fff}.legend{font-size:10rem;opacity:.75;margin:6rem 0}.legend i{display:inline-block;width:4rem;height:4rem;border-radius:50%;background:var(--accent);margin-right:6rem}.outline{width:100%;padding:6rem;font-size:11rem;color:var(--accent)}.year-grid,.month-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5rem;padding:6rem 0}.year-grid button,.month-grid button{padding:6rem;font-size:11rem}.selection{border-left:3rem solid var(--accent);padding-left:9rem;margin:10rem 0}.selection>span{display:block;font-size:10rem;opacity:.7}.selection strong{font-size:18rem;color:var(--accent)}#calendarMessage{font-size:10rem;margin:3rem 0 0;opacity:.7}.preview h2{font-size:12rem}.preview h2 span{opacity:.65;font-weight:normal}.preview ul{list-style:none;padding:0;margin:4rem 0 9rem;font-size:11rem;line-height:1.5}.preview li{margin:0 0 5rem;border-left:2rem solid var(--border);padding-left:7rem}.preview small{display:block;opacity:.7}.library-panel{border-left:1rem solid var(--border);padding-left:14rem;min-width:0}.library-panel>h2{margin-top:0}.filters input{width:100%;background:transparent;border:1rem solid var(--border);border-radius:9rem;padding:8rem;font-size:12rem}.filter-buttons{display:flex;gap:5rem;margin:7rem 0}.filter-buttons button{padding:4rem 14rem;font-size:11rem}.filter-buttons button[aria-pressed="true"]{color:var(--accent);border-color:var(--accent)}#calendarLibrary{max-height:315rem;overflow:auto;overscroll-behavior:contain}.calendar-row{display:block;width:100%;padding:9rem 10rem;margin-bottom:6rem;text-align:left;line-height:1.4}.calendar-row strong{font-size:12rem;display:block}.calendar-row small{display:block;font-size:10rem;opacity:.7;margin-top:4rem}.calendar-row .row-kind{display:inline-block;font-size:10rem;color:var(--accent);margin-bottom:3rem}.calendar-row[data-active="true"]{border-color:var(--accent)}.calendar-row .row-action{float:right;font-size:10rem;color:var(--accent)}.toolbar-actions{display:flex;align-items:center;justify-content:flex-end;gap:8rem;flex-shrink:0;border-top:1rem solid var(--border);padding-top:10rem}.toolbar-actions button{font-size:13rem;font-weight:bold;padding:10rem 14rem;border-radius:12rem}.toolbar-actions .primary{color:#fff;background:var(--accent);border-color:var(--accent)}#launchDate{margin-right:auto;font-size:11rem;opacity:.8}
+@media(max-width:620px){#dialog{padding:12rem}.calendar-layout{grid-template-columns:1fr}.library-panel{border-left:0;padding-left:0;border-top:1rem solid var(--border);padding-top:12rem}#calendarLibrary{max-height:250rem}#launchDate,.tag{display:none}.calendar-heading{display:block}.toolbar-actions button{padding:8rem 10rem}}@media(max-height:400px){body{padding:6rem}#dialog{padding:8rem 12rem}header{margin-bottom:3rem}h1{font-size:16rem}.toolbar-actions{padding-top:6rem}.toolbar-actions button{padding:6rem 10rem}}
+
+.preview{border-left:1rem solid var(--border);padding-left:12rem}.preview h2:first-child{margin-top:0}@media(max-width:780px){.calendar-layout{grid-template-columns:1fr 1fr}.preview{grid-column:1/-1;border-left:0;padding-left:0;display:grid;grid-template-columns:1fr 1fr;gap:6rem}.preview h2{grid-row:1}.preview ul{grid-row:2}}@media(max-width:620px){.calendar-layout{grid-template-columns:1fr}.preview{display:block}}
+
+/* M92: independent bounded columns; .toolbar-actions never clips the last list entry. */
+#dialog{height:100%;max-height:800rem}.body{display:flex;flex-direction:column;flex:1;overflow:hidden}#intro,#status,#profileDetails{flex-shrink:0}#profileDetails{max-height:90rem;overflow:auto}#calendar{display:flex;flex-direction:column;flex:1;min-height:0}.calendar-layout{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}.date-panel,.preview{overflow:auto;min-height:0;padding-bottom:10rem}.library-panel{display:flex;flex-direction:column;min-height:0}.library-panel>h2,.filters,#librarySummary{flex-shrink:0}.library-scroll{position:relative;flex:1;min-height:0}#calendarLibrary{height:100%;max-height:none;overflow-y:scroll;scrollbar-width:none;padding:2rem 18rem 14rem 2rem;scroll-padding-block:4rem 14rem}#calendarLibrary::-webkit-scrollbar{display:none}#libraryScrollTrack{position:absolute;right:1rem;top:2rem;bottom:2rem;width:9rem;border-radius:8rem;background:var(--border);touch-action:none;cursor:pointer;opacity:.8}#libraryScrollThumb{position:absolute;top:0;left:1rem;width:7rem;min-height:28rem;border-radius:8rem;background:var(--accent)}#libraryScrollTrack[aria-disabled=true]{opacity:.35}.calendar-row[data-selected=true]{background:linear-gradient(rgba(255,115,200,.20),rgba(255,115,200,.20));border:2rem solid var(--accent);box-shadow:inset 4rem 0 0 var(--accent);padding:8rem 9rem}.calendar-row[data-selected=true] .row-action{font-weight:bold;background:var(--accent);color:var(--panel);border-radius:8rem;padding:2rem 6rem}.calendar-row[data-selected=true] strong{color:var(--accent)}#selectedActivity{font-size:11rem;font-weight:bold;margin:4rem 0;color:var(--accent)}#calendarScope,#calendar>.note,#note{display:none}.date-panel::-webkit-scrollbar,.preview::-webkit-scrollbar,#profileDetails::-webkit-scrollbar{width:6rem}.date-panel::-webkit-scrollbar-thumb,.preview::-webkit-scrollbar-thumb,#profileDetails::-webkit-scrollbar-thumb{background:var(--border);border-radius:6rem}
+@media(max-width:780px){.body{display:block;overflow:auto}#calendar{display:block}.calendar-layout{display:grid;grid-template-rows:auto}.library-scroll{height:min(300rem,calc(100vh - 160rem));min-height:100rem;flex:none}.date-panel,.preview{overflow:visible}.preview{display:block}.library-panel{min-height:0}#calendarScope,#calendar>.note,#note{display:block}}
+
+/* Range browsing never commits the profile clock. */
+#rangePicker{font-size:11rem;margin:7rem 0}#rangePicker label{display:flex;align-items:center;gap:4rem;margin:6rem 0}select{font:inherit;color:var(--text);background:var(--panel);border:1rem solid var(--border);border-radius:5rem;padding:4rem;min-width:0}#allYears[aria-pressed=true]{background:var(--accent);color:var(--panel)}#rangeLabel{margin-top:6rem}#rangeMessage{color:var(--accent)}#accountPools{border-top:1rem solid var(--border);padding-top:8rem}.library-scroll{isolation:isolate}#calendarLibrary{position:relative}#monthPicker .outline{margin-top:6rem}
+
+.profile strong,.profile span{display:block}.profile span{font-weight:normal;font-size:.85em;margin-top:.3em}
+.profile.selected{background:linear-gradient(rgba(255,115,200,.18),rgba(255,115,200,.18));box-shadow:inset 4rem 0 0 var(--accent)}
+#profileDetails{max-height:150rem}
+@media(max-height:480px){#profileDetails{max-height:90rem}}
+
+/* Activity-first navigation: years remain visible, calendar is optional. */
+#browseYears{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4rem;margin:0 0 8rem;flex-shrink:0}#browseYears button{font-size:11rem;padding:5rem 1rem}#browseYears button:first-child{grid-column:span 2}#browseYears button[aria-pressed=true]{background:var(--accent);color:var(--panel);border-color:var(--accent)}#selectedTime{font-size:13rem;color:var(--accent);margin:3rem 0}
+
+@media(min-width:781px){#profileDetails{max-height:108rem}.profile-grid{display:grid;grid-template-columns:1fr 1.3fr .8fr;gap:6rem}.profile{margin:0;padding:7rem;min-width:0}.profile span{line-height:1.4}#profileDetails summary{padding:2rem 0 4rem}.calendar-layout{margin:6rem 0}#intro{margin-bottom:3rem}#status{margin-bottom:3rem}}
+
+/* M264: launch controls share the compact top row; no bottom action strip. */
+header.toolbar{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:18rem;margin:0 0 4rem;padding:0 0 8rem;border-bottom:1rem solid var(--border);z-index:2}
+.toolbar-info{min-width:0}.toolbar-title{display:flex;align-items:center;gap:10rem}.toolbar-title .tag{font-size:10rem;padding:3rem 8rem;white-space:nowrap}
+.toolbar-info #intro{margin:5rem 0 2rem;font-size:11rem}.toolbar-info #status{margin:0;min-height:0;font-size:11rem}
+.toolbar-controls{display:flex;flex-direction:column;align-items:flex-end;gap:4rem;max-width:300rem}.toolbar-actions{border:0;padding:0;margin:0;gap:8rem}.toolbar-actions button{white-space:nowrap}
+#launchDate{display:block;margin:0;font-size:11rem}#profileDetails{margin:0;max-height:none;overflow:visible;font-size:11rem}#profileDetails summary{padding:0;color:var(--accent)}
+#profileDetails .profile-grid{position:absolute;left:0;right:0;top:calc(100% - 1rem);display:grid;grid-template-columns:1fr 1.3fr .8fr;gap:6rem;padding:10rem;background:var(--panel);border:1rem solid var(--border);border-radius:10rem;box-shadow:0 8rem 20rem rgba(32,15,42,.15)}
+#profileDetails .profile{margin:0;min-width:0}#calendar{border-top:0;padding-top:0}#browseYears button[aria-pressed=true]{font-weight:bold;box-shadow:inset 0 0 0 1rem var(--accent)}
+@media(max-width:620px){header.toolbar{grid-template-columns:1fr;gap:6rem}.toolbar-controls{max-width:none;align-items:stretch;display:grid;grid-template-columns:1fr auto;gap:5rem 8rem}.toolbar-actions{grid-column:2;grid-row:1/3;align-self:center}#launchDate{align-self:end;font-size:10rem}#profileDetails{grid-column:1;grid-row:2;font-size:10rem}#profileDetails .profile-grid{grid-template-columns:1fr}#profileDetails .profile{padding:7rem}.toolbar-actions button{font-size:11rem;padding:8rem}.toolbar-info #intro{font-size:10rem}.toolbar-info #status{font-size:10rem}.toolbar-title .tag{display:none}}
+@media(max-height:400px){header.toolbar{gap:12rem;padding-bottom:6rem}.toolbar-info #intro,.toolbar-info #status{font-size:10rem}.toolbar-actions button{padding:6rem 10rem}.toolbar-controls{gap:3rem}}
+
+#availabilityFilters{flex-wrap:wrap;margin:5rem 0}#availabilityFilters button{padding:4rem 9rem}.calendar-row[data-playability="unrestored"] .row-kind{color:var(--text);opacity:.65}.row-support{display:block;margin-top:3rem;white-space:normal;overflow-wrap:anywhere;line-height:1.35;font-size:10rem;color:var(--text)}.row-support[data-support="missing"]{color:var(--accent);font-weight:bold}
+
+.filter-row{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:4rem;align-items:center}.filter-row .filter-buttons{flex:0 1 auto;min-width:0;max-width:100%;flex-wrap:wrap;margin:5rem 0;gap:3rem}.filter-row .filter-buttons button{flex:0 0 auto;padding:4rem 3rem}.filter-row #availabilityFilters{margin-left:0}.filter-row #nameLanguages{gap:2rem}.filter-row #nameLanguages button{min-width:21rem;white-space:nowrap}
+
+/* Compact landscape keeps the picker in three bounded panes, not a phone-width
+   document. Text zoom may scroll a pane; it must never push launch controls away. */
+@media (min-width:560px) and (max-height:600px) and (orientation:landscape) {
+  body { padding:6rem; overflow:hidden; }
+  #dialog { width:100%; max-width:1120rem; height:100%; max-height:100%; padding:8rem 10rem; border-radius:12rem; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  header.toolbar { grid-template-columns:minmax(0,1fr) auto auto; grid-template-rows:auto auto auto; gap:2rem 8rem; margin-bottom:4rem; padding-bottom:5rem; }
+  .toolbar-info,.toolbar-controls { display:contents; }
+  .toolbar-title { grid-column:1; grid-row:1; gap:6rem; }
+  .toolbar-title h1 { font-size:16rem; }
+  .toolbar-title .tag { font-size:10rem; padding:2rem 6rem; }
+  .toolbar-info #intro,.toolbar-info #status { font-size:11rem; line-height:1.35; }
+  .toolbar-info #intro { grid-column:1 / 3; grid-row:2; margin:0; }
+  .toolbar-info #status { grid-column:1 / 3; grid-row:3; }
+  #launchDate { grid-column:2; grid-row:1; display:block; font-size:11rem; white-space:nowrap; }
+  .toolbar-actions { grid-column:3; grid-row:1; gap:5rem; }
+  .toolbar-actions button { min-height:36rem; padding:7rem 9rem; font-size:12rem; border-radius:9rem; }
+  #profileDetails { grid-column:3; grid-row:2 / 4; font-size:11rem; }
+  #profileDetails summary { min-height:24rem; display:list-item; padding:3rem 0; }
+  #profileDetails .profile-grid { grid-template-columns:1fr 1.3fr .8fr; overflow:auto; overscroll-behavior:contain; }
+  #profileDetails .profile { min-height:36rem; padding:7rem; }
+  .body { display:flex; flex:1; min-height:0; overflow:hidden; }
+  #calendar { position:relative; display:flex; flex:1; min-height:0; overflow:hidden; }
+  .calendar-heading { display:flex; flex-shrink:0; gap:6rem; }
+  .calendar-heading h2 { font-size:12rem; margin:0; }
+  .calendar-heading span { font-size:10rem; }
+  #calendar > .hint { margin:2rem 0; font-size:10rem; line-height:1.3; }
+  #calendarScope,#calendar > .note,#note { display:none; }
+  .calendar-layout { display:grid; flex:1; min-height:0; grid-template-columns:minmax(182rem,.85fr) minmax(220rem,1.65fr) minmax(104rem,.72fr); grid-template-rows:minmax(0,1fr); gap:8rem; margin:2rem 0 0; }
+  .date-panel,.preview { position:relative; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; padding-bottom:4rem; }
+  .preview { display:block; grid-column:auto; border-left:1rem solid var(--border); padding-left:8rem; }
+  .preview h2 { font-size:12rem; margin:4rem 0; }
+  .preview ul { font-size:11rem; line-height:1.4; margin:3rem 0 7rem; }
+  .preview li { padding-left:5rem; overflow-wrap:anywhere; }
+  .library-panel { display:flex; flex-direction:column; min-width:0; min-height:0; border-top:0; padding-top:0; border-left:1rem solid var(--border); padding-left:8rem; }
+  .library-panel > h2 { font-size:12rem; margin:0 0 2rem; }
+  #browseYears { display:flex; overflow-x:auto; overflow-y:hidden; gap:3rem; margin-bottom:2rem; padding-bottom:3rem; scrollbar-width:thin; overscroll-behavior:contain; }
+  #browseYears button { flex:0 0 auto; min-width:44rem; min-height:24rem; padding:3rem 5rem; font-size:11rem; }
+  .filters { flex:0 1 auto; font-size:12rem; min-height:calc(1.5em + 12rem); overflow:auto; overscroll-behavior:contain; }
+  .filters input { min-height:28rem; padding:5rem 7rem; font-size:12rem; }
+  .filter-row { display:flex; gap:3rem; padding:3rem 0; }
+  .filter-row .filter-buttons { gap:3rem; margin:0; }
+  .filter-row .filter-buttons button { min-height:24rem; padding:3rem; font-size:11rem; }
+  .filter-row #availabilityFilters { display:flex; flex-wrap:wrap; margin:0; }
+  .filter-row #availabilityFilters button { flex:0 0 auto; min-width:0; padding:3rem; white-space:nowrap; }
+
+  .filter-row #nameLanguages button { min-width:24rem; }
+  #librarySummary { font-size:10rem; line-height:1.3; margin:0 0 3rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .library-scroll { flex:1 0 48rem; min-height:48rem; height:auto; }
+  #calendarLibrary { height:100%; max-height:none; padding:2rem 18rem 10rem 2rem; overflow-y:auto; }
+  .calendar-row { min-height:44rem; padding:6rem 7rem; margin-bottom:5rem; }
+  .calendar-row[data-selected=true] { padding:5rem 6rem; }
+  .calendar-row strong { font-size:12rem; }
+  .calendar-row small { margin-top:2rem; }
+  .month-nav { grid-template-columns:28rem minmax(0,1fr) 28rem; gap:3rem; height:auto; min-height:28rem; font-size:12rem; }
+  .month-nav button { min-height:28rem; padding:2rem; }
+  .weekdays,.days { gap:2rem; }
+  .weekdays { margin:3rem 0 2rem; font-size:10rem; }
+  .days button { height:auto; min-height:24rem; padding:2rem 0; font-size:12rem; }
+  .legend { font-size:10rem; margin:3rem 0; }
+  .outline { min-height:24rem; padding:4rem; font-size:11rem; }
+  .selection { margin:4rem 0 0; padding-left:6rem; }
+  .selection > span:first-child,.selection > strong,#selectedTime { display:none; }
+  #selectedActivity { margin:2rem 0; font-size:11rem; line-height:1.35; }
+  #calendarMessage { font-size:10rem; line-height:1.3; }
+  .year-grid button,.month-grid button { min-height:28rem; padding:4rem 1rem; }
+}
+/* Guidance and the dot legend remain in the accessible document at short heights;
+   the chosen date/time stays visible beside the launch controls. */
+@media (min-width:560px) and (max-height:400px) and (orientation:landscape) {
+  .calendar-heading,#calendar > .hint,.date-panel > .legend { position:absolute; width:1rem; height:1rem; padding:0; margin:-1rem; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+  .toolbar-title .tag { display:none; }
+}
+/* The new 100% is 75% of the previous picker. No game UI is affected. */
+:root { font-size:.75px; }
+body { font-size:16rem; }
+#dialog { width:100%; max-width:100%; max-height:100%; }
+.toolbar-title { flex-wrap:nowrap; min-width:0; }
+.toolbar-title h1 { flex:none; white-space:nowrap; }
+.toolbar-title .tag { display:none; }
+/* Recovery controls keep a physical minimum even at the user's 25% setting. */
+.ui-scale { display:flex; align-items:center; gap:4px; flex:none; font-size:11px; white-space:nowrap; }
+.ui-scale input { width:70px; height:24px; margin:0; padding:0; accent-color:var(--accent); }
+.ui-scale button { min-width:39px; min-height:24px; padding:1px 3px; font-size:11px; }
+@media (min-width:560px) and (orientation:landscape) {
+  header.toolbar { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto auto; }
+  .toolbar-info,.toolbar-controls { display:contents; }
+  .toolbar-title { grid-column:1; grid-row:1; }
+  .toolbar-actions { grid-column:2; grid-row:1; }
+  .toolbar-info #intro { grid-column:1; grid-row:2; }
+  .toolbar-info #status { grid-column:1; grid-row:3; }
+  #launchDate { grid-column:2; grid-row:2; text-align:right; }
+  #profileDetails { grid-column:2; grid-row:3; }
+  .calendar-layout { grid-template-columns:minmax(0,.85fr) minmax(0,1.65fr) minmax(0,.72fr); }
+}
+
+/* Grid items may shrink with the narrow calendar at 150%. */
+.weekdays,.days { grid-template-columns:repeat(7,minmax(0,1fr)); }
+.days button { min-width:0; }
+
+/* The initially expanded chooser stays below the launch row and scrolls inside. */
+#profileDetails .profile-grid { overflow:auto; overscroll-behavior:contain; }
+
+/* Compact secondary management; closed by default, no destructive primary action. */
+.profile-management{grid-column:1 / -1;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.4em;margin-top:.35em;font-size:.85em}.profile-management span{margin-right:auto;opacity:.75}.profile-management button{padding:.35em .65em;min-height:2em}.profile-grid .profile{padding:.5em .65em}.profile-grid .profile span{line-height:1.3}
+
+/* Rotating-entry override is independent of the historical calendar. */
+.rotation-control{display:flex;align-items:center;flex:1 1 0;min-width:0;max-width:none}
+.rotation-control select{width:100%;min-width:0;height:24px;padding:1px 5px 1px 7px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--text);font:inherit;font-size:clamp(11px,11rem,12px);text-overflow:ellipsis;cursor:pointer}
+.rotation-control select:disabled{opacity:.6;cursor:default}
+.rotation-control select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.toolbar-title h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:780px){.toolbar-title{gap:6px}}
+
+/* Width-only correction: retain the original heights, fonts and compact rows. */
+.toolbar-title{flex-wrap:nowrap}
+#profileDetails summary{padding-left:5rem;padding-right:5rem;border-radius:5rem;background:var(--accent);color:#fff}
+#rotationRetry{flex:none;height:24px;padding:1px 5px;font-size:11px;color:var(--accent);border-color:var(--accent)}
+
+/* Use the free horizontal space; the metadata shares one compact row. */
+@media (min-width:560px) and (orientation:landscape) {
+  body{padding-top:2rem;padding-bottom:2rem}
+  #dialog{padding-top:4rem;padding-bottom:4rem}
+  header.toolbar{grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto;gap:2rem 8rem;padding-bottom:3rem;margin-bottom:3rem}
+  .toolbar-info,.toolbar-controls{display:contents}
+  .toolbar-title{grid-column:1/3;grid-row:1}
+  .toolbar-actions{grid-column:3;grid-row:1}
+  .toolbar-messages{grid-column:1;grid-row:2;display:flex;flex-wrap:wrap;align-items:center;column-gap:10rem;row-gap:0}
+  .toolbar-info #intro{grid-column:1;grid-row:2;margin:0}
+  #launchDate{grid-column:2;grid-row:2;align-self:center}
+  #profileDetails{grid-column:3;grid-row:2}
+  .toolbar-info #status{grid-column:1/-1;grid-row:3;min-height:0;margin:0}
+  .toolbar-info #status:empty{display:none}
+}
+@media (min-width:560px) and (max-width:680px) and (orientation:landscape) {
+  .toolbar-title{gap:4px}
+  .ui-scale{gap:3px}
+  .ui-scale input{width:40px}
+  .ui-scale button{min-width:33px;padding-left:1px;padding-right:1px}
+}
+
+/* FILTER_ROW_FILL_AVAILABLE_WIDTH: share free width within each wrapped row.
+   Keep the existing controls, order, font sizes and vertical padding intact. */
+.filter-row .filter-buttons{flex:3 1 auto;flex-wrap:nowrap}
+.filter-row #nameLanguages{flex-grow:2}
+.filter-row .filter-buttons button,.filter-row #availabilityFilters button{flex:1 0 auto;white-space:nowrap}
+
+/* Save management follows the picker rem scale; rows grow only for their text. */
+#profileDetails .profile-grid{display:flex;flex-wrap:wrap;align-items:flex-start;align-content:flex-start;gap:5rem;padding:6rem;max-height:calc(100vh - 64rem);overflow:auto;overscroll-behavior:contain}
+#profileDetails .profile{width:auto;max-width:100%;min-height:0;padding:3rem 7rem;margin:0;white-space:normal;overflow-wrap:anywhere}
+#profileDetails .profile strong{margin:0;line-height:1.35}
+#profileDetails .profile span{margin:1rem 0 0;line-height:1.3}
+/* The same selector paints the current playing slot in both groups. */
+#profileDetails .profile.selected{border-color:var(--accent);box-shadow:inset 4rem 0 0 var(--accent);background-color:transparent;background-image:linear-gradient(rgba(255,115,200,.18),rgba(255,115,200,.18))}
+.named-profiles,.slot-create,.profile-management,.slot-message{flex:0 0 100%;min-width:0}
+.named-profiles{border-top:1rem solid var(--border);padding-top:3rem}
+.named-heading{display:flex;align-items:center;flex-wrap:wrap;gap:5rem;margin:0 0 3rem}
+.named-heading h3{font-size:1em;margin:0;line-height:1.35}
+.named-heading h3 span{font-weight:normal;opacity:.7}
+.named-heading button{margin-left:auto;padding:3rem 7rem;min-height:24rem}
+#namedSlots{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4rem}
+.named-slot{display:flex;align-items:stretch;flex:0 1 auto;min-width:0;max-width:100%;gap:3rem}
+#namedSlots .profile{flex:0 1 auto;min-width:0;max-width:42ch;text-align:left}
+#namedSlots .profile strong,#namedSlots .profile span{display:block}
+#namedSlots .profile span{font-size:.85em;opacity:.8}
+.slot-check{display:flex;align-items:center;gap:3rem;padding:3rem;min-height:24rem;border:1rem dashed var(--border);border-radius:5rem;cursor:pointer;flex-shrink:0}
+.slot-check input{width:16rem;height:16rem;margin:0;accent-color:var(--accent)}
+.slot-check span{font-size:.85em}
+.slot-check.marked-for-delete{border-color:var(--accent);text-decoration:underline}
+.slot-create{display:flex;flex-wrap:wrap;gap:4rem;align-items:center}
+.slot-create>span{font-size:.85em;opacity:.8;margin-right:3rem}
+.slot-create button,.profile-management button{padding:3rem 7rem;min-height:24rem;white-space:normal}
+.profile-management{display:grid;grid-template-columns:minmax(90rem,1fr) minmax(0,auto);align-items:start;gap:4rem;margin:0;font-size:.85em}
+.profile-management #selectedSlotLabel{min-width:0;overflow-wrap:anywhere;white-space:normal;font-size:.95em;margin:0;padding-top:4rem;line-height:1.4}
+.slot-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:flex-start;gap:4rem;min-width:0}
+.slot-danger{border-style:dashed}
+.slot-message{margin:0;font-size:.85em;overflow-wrap:anywhere;white-space:pre-line;line-height:1.5}
+.slot-message:empty{display:none}
+#emptySlots{margin:3rem 0 0}
+#calendarBody.slot-busy{pointer-events:none;opacity:.65}
+
+
+/* Four independent axes; selected shop name and recovery state stay visible. */
+.toolbar-title{flex-wrap:wrap;align-items:center;row-gap:4px;min-width:0}
+.rotation-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 6px;flex:1 1 480px;min-width:0;max-width:100%}
+.rotation-grid .rotation-control{display:flex;flex-direction:column;align-items:stretch;min-width:0;max-width:100%;gap:2px}
+.rotation-label{font-size:clamp(10px,11rem,12px);line-height:1.25;white-space:normal;overflow-wrap:anywhere}
+.rotation-grid select{max-width:100%;min-width:0}
+.shop-selection-summary{grid-column:1/-1;display:flex;align-items:flex-start;gap:6px;min-width:0}
+.shop-selection-status{flex:1 1 0;min-width:0;margin:0;font-size:clamp(10px,11rem,12px);line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+.shop-selection-summary #rotationRetry{flex:0 0 auto;align-self:flex-start;width:auto;min-width:0;min-height:24px;height:auto;margin:0;padding:2px 5px;white-space:normal}
+
+/* Profile disclosure uses the adjacent launch-button type size, not the
+   smaller profile-list text. Keep a real hit area at every picker scale. */
+#profileDetails{min-width:0;max-width:100%}
+#profileDetails>summary{display:list-item;list-style-position:inside;box-sizing:border-box;width:100%;max-width:100%;min-height:36px;padding:8px 10px;font-family:inherit;font-size:13rem;font-weight:bold;line-height:1.4;white-space:normal;overflow-wrap:anywhere;word-break:normal}
+#profileDetails>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:620px){#profileDetails>summary{font-size:11rem}}
+@media(min-width:560px) and (max-height:600px) and (orientation:landscape){#profileDetails>summary{font-size:12rem}}
+@media(min-width:560px) and (orientation:landscape){#profileDetails{max-width:340rem;justify-self:end}}
+@media(max-width:620px) and (orientation:portrait){.toolbar-controls>.toolbar-actions{grid-row:1}#profileDetails{grid-column:1/-1;grid-row:2}}
+@media(max-width:780px){.rotation-grid{grid-template-columns:repeat(2,minmax(0,1fr));flex-basis:100%}}
+
+/* Restoration evidence: opaque high-contrast badges in either host palette.
+   A lit dot accompanies text; it is not a claim of complete game restoration. */
+.calendar-row .row-support,.preview .row-support{opacity:1;color:var(--text);font-size:12rem;line-height:1.5}
+.row-support .support-bubble{--support-ink:#344054;--support-fill:#edf0f4;--support-edge:#667085;display:inline-flex;align-items:center;gap:5rem;max-width:100%;padding:3rem 8rem;border:1rem solid var(--support-edge);border-radius:14rem;background:var(--support-fill);color:var(--support-ink);font:inherit;font-weight:bold;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+.row-support .support-bubble:before{content:'';display:block;flex:0 0 6rem;width:6rem;height:6rem;border-radius:50%;background:var(--support-ink);box-shadow:0 0 0 2rem var(--support-fill),0 0 0 3rem var(--support-edge)}
+.row-support[data-support=story] .support-bubble,.row-support[data-support=minigame] .support-bubble,.row-support[data-support=photo] .support-bubble{--support-ink:#14532d;--support-fill:#dcfce7;--support-edge:#238348}
+.row-support[data-support=partial] .support-bubble{--support-ink:#713f12;--support-fill:#fef3c7;--support-edge:#946400}
+.row-support[data-support=entry] .support-bubble{--support-ink:#1e3a8a;--support-fill:#dbeafe;--support-edge:#3566ac}
+.row-support[data-support=blocked] .support-bubble{--support-ink:#583078;--support-fill:#f1e8ff;--support-edge:#79529c}
+.row-support[data-support=missing] .support-bubble{border-style:dashed}
+.row-support[data-support=missing] .support-bubble:before{background:transparent;border:1rem solid var(--support-ink);box-shadow:none}
+.row-support .support-detail{font-weight:normal;white-space:normal;overflow-wrap:anywhere}
+@media(forced-colors:active){.row-support .support-bubble{border-color:CanvasText;color:CanvasText;background:Canvas}.row-support .support-bubble:before{background:CanvasText;box-shadow:none}.row-support[data-support=missing] .support-bubble:before{background:Canvas;border-color:CanvasText}}
+
+/* Compact launcher: controls aligned on row one; date, axis labels and slot
+   disclosure share row two. Only actionable failures get a notice row. */
+header.compact-toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(150px,auto);grid-template-rows:28px auto;align-items:start;gap:3px 8px;padding-bottom:0;margin-bottom:4px}
+.compact-toolbar>.toolbar-title{grid-column:1;grid-row:1;align-items:center;flex-wrap:nowrap;min-height:28px;gap:6px}
+.compact-toolbar .toolbar-title h1{font-size:max(14px,19rem);line-height:28px}
+.compact-toolbar>.rotation-grid{grid-column:2;grid-row:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;min-width:0;margin:0}
+.compact-toolbar .rotation-control{gap:3px;min-width:0;display:flex;flex-direction:column}
+.compact-toolbar .rotation-control select{height:28px;font-size:max(11px,13rem);padding:2px 6px}
+.compact-toolbar>.toolbar-actions{grid-column:3;grid-row:1;align-self:start;gap:6px;justify-content:flex-end}
+.compact-toolbar .toolbar-actions button{height:28px;min-height:28px;padding:3px 8px;border-radius:7px;font-size:max(11px,13rem);line-height:20px}
+.compact-toolbar #profileDetails>summary{font-size:max(11px,13rem);line-height:20px;min-height:26px;padding:3px 6px;margin:0;font-weight:normal;white-space:nowrap;overflow-wrap:normal;word-break:normal;overflow:hidden;text-overflow:ellipsis}
+.compact-toolbar>.toolbar-messages{grid-column:1/-1;grid-row:3;display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.compact-toolbar .toolbar-messages p{font-size:max(11px,12rem);line-height:1.35;margin:0;min-height:0}
+.compact-toolbar #profilePanel{padding:4px;gap:4px;align-items:stretch;max-height:calc(100vh - 60px);font-size:max(11px,12rem)}
+.compact-toolbar #profilePanel .preset-brief{flex:1 1 200rem;padding:2px 5px;min-height:0;display:flex;align-items:center;font:inherit}
+.compact-toolbar #profilePanel .preset-brief span{font:inherit;line-height:1.25;margin:0}
+.compact-toolbar #profilePanel .profile{border-radius:7px;padding:2px 6px}
+.compact-toolbar .named-heading{flex-wrap:nowrap;gap:6px;align-items:center;margin-bottom:5px}
+.compact-toolbar .named-heading h3{font:inherit;flex:1 1 auto}
+.compact-toolbar .delete-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+.compact-toolbar .delete-actions button{margin:0;min-height:24px;padding:2px 6px;font:inherit;line-height:18px;white-space:nowrap}
+.compact-toolbar #namedSlots{gap:5px}
+.compact-toolbar .named-slot{gap:0}
+.compact-toolbar #namedSlots .profile{font:inherit;line-height:1.2}
+.compact-toolbar #namedSlots .profile strong{font-size:1em;font-weight:normal}
+.compact-toolbar #namedSlots .profile span{font-size:1em;line-height:1.2;margin-top:1px}
+.compact-toolbar #namedSlots.delete-mode .profile{position:relative;padding-left:29px;background:none;box-shadow:none;border-color:var(--border)}
+.compact-toolbar #namedSlots.delete-mode .profile:before{content:'';position:absolute;left:7px;top:calc(50% - 7px);width:14px;height:14px;border:1px solid var(--border);border-radius:3px;line-height:13px;text-align:center}
+.compact-toolbar #namedSlots.delete-mode .profile.marked-for-delete{border-color:var(--accent);background:linear-gradient(rgba(255,115,200,.18),rgba(255,115,200,.18))}
+.compact-toolbar #namedSlots.delete-mode .profile.marked-for-delete:before{content:'✓';border-color:var(--accent);color:var(--text)}
+.compact-toolbar .slot-tools{display:flex;flex:0 0 100%;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:5px;padding-top:4px;border-top:1px solid var(--border);min-width:0}
+.compact-toolbar .slot-tools .tools-label{margin-right:2px}
+.compact-toolbar .slot-tools button{min-height:24px;padding:2px 6px;font:inherit;line-height:18px;white-space:normal}
+.compact-toolbar .slot-message{font-size:1em;line-height:1.35}
+@media(max-width:900px){
+ header.compact-toolbar{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:28px auto auto}
+ .compact-toolbar>.toolbar-title{grid-column:1;grid-row:1}
+ .compact-toolbar>.toolbar-actions{grid-column:2;grid-row:1}
+ .compact-toolbar>.rotation-grid{grid-column:1/-1;grid-row:2}
+ .compact-toolbar>.toolbar-messages{grid-row:4}
+}
+@media(max-width:480px){
+ header.compact-toolbar{gap:3px 5px}
+ .compact-toolbar>.toolbar-title{gap:4px}
+ .compact-toolbar .toolbar-title h1{font-size:14px}
+ .compact-toolbar .ui-scale{gap:3px}
+ .compact-toolbar .ui-scale input{width:38px}
+ .compact-toolbar .ui-scale label{display:none}
+ .compact-toolbar .ui-scale button{min-width:34px}
+ .compact-toolbar .toolbar-actions{gap:4px}
+ .compact-toolbar .toolbar-actions button{padding:3px 5px;font-size:11px}
+ .compact-toolbar>.rotation-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 5px}
+ .compact-toolbar #profilePanel .preset-brief{flex-basis:100%}
+ .compact-toolbar .named-heading{flex-wrap:wrap}
+ .compact-toolbar .delete-actions{flex:1 1 auto}
+ .compact-toolbar .delete-actions button{flex:1 1 auto;padding:3px}
+}
+
+/* Launcher r7: no duplicate selector captions; search shares the date row. */
+.compact-toolbar .slot-tools{gap:3px;flex-wrap:nowrap}
+.compact-toolbar .slot-tools button{flex:0 1 auto;min-width:0;padding:2px 3px;overflow-wrap:anywhere}
+@media(max-width:900px){
+ header.compact-toolbar{grid-template-columns:auto minmax(0,1fr) auto}
+ .compact-toolbar>.toolbar-title{grid-column:1/3}
+ .compact-toolbar>.toolbar-actions{grid-column:3}
+}
+@media(max-width:620px){
+ header.compact-toolbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .compact-toolbar>.toolbar-title{grid-column:1}
+ .compact-toolbar>.toolbar-actions{grid-column:2}
+ .compact-toolbar>.toolbar-messages{grid-row:4}
+ .compact-toolbar .slot-tools{flex-wrap:wrap}
+ .compact-toolbar .slot-tools button{flex:0 1 auto}
+}
+
+/* Search/profile widths belong to their own row, not the four entry selectors. */
+.compact-toolbar>.launcher-search-row{grid-column:1/-1;grid-row:2;display:flex;align-items:flex-end;gap:8px;min-width:0}
+.launcher-search-row>#launchDate{display:block;flex:0 0 auto;align-self:flex-end;text-align:left;font-size:max(10px,11rem);line-height:22px;white-space:nowrap;margin:0}
+.launcher-search-row>#calendarSearch{flex:1 1 0;min-width:96px;width:auto;height:26px;background:transparent;border:1px solid var(--border);border-radius:7px;padding:2px 6px;font:inherit;font-size:max(11px,13rem)}
+.launcher-search-row>#profileDetails{flex:0 1 auto;min-width:0;width:max-content;max-width:none;align-self:flex-end;font-size:max(11px,12rem);margin:0}
+@media(max-width:900px){.compact-toolbar>.launcher-search-row{grid-row:3}}
+@media(max-width:620px){
+ .compact-toolbar>.launcher-search-row{gap:3px}
+ .launcher-search-row>#launchDate{overflow:hidden;text-overflow:ellipsis}
+}
+
+/* Reserve space for a pending read only while its real control is visible. */
+.compact-toolbar>.launcher-search-row{align-items:center}
+.launcher-search-row>#calendarSearch{min-width:0}
+.launcher-search-row>#profileDetails{max-width:30%}
+.launcher-search-row>#rotationRetry{flex:none;height:26px;white-space:nowrap;padding:1px 5px;font-size:max(11px,12rem);line-height:1.15}
+header.compact-toolbar{grid-template-columns:auto minmax(0,1fr) auto auto}
+.compact-toolbar>.toolbar-actions{grid-column:3/5}
+.compact-toolbar>.launcher-search-row{grid-column:1/4}
+.compact-toolbar>.slot-shortcuts{grid-column:4;grid-row:2;display:flex;flex-wrap:nowrap;align-items:center;gap:3px;align-self:center}
+.slot-shortcuts button{height:26px;padding:1px 6px;align-self:center;white-space:nowrap;font-size:max(11px,12rem);font-weight:bold;color:var(--accent);border-color:var(--accent)}
+@media(max-width:900px){
+ header.compact-toolbar{grid-template-columns:minmax(0,1fr) auto auto}
+ .compact-toolbar>.toolbar-title{grid-column:1}
+ .compact-toolbar>.toolbar-actions{grid-column:3}
+ .compact-toolbar>.slot-shortcuts{grid-column:2;grid-row:1;align-self:start}
+ .compact-toolbar>.launcher-search-row{grid-column:1/-1}
+}
+@media(max-width:620px){.launcher-search-row>#calendarSearch{min-width:40px}}
+
+.slot-shortcuts [aria-pressed="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+@media(max-width:640px){.compact-toolbar>.slot-shortcuts{grid-row:2;grid-column:1/-1;justify-self:end}.compact-toolbar>.rotation-grid{grid-row:4}.compact-toolbar>.toolbar-messages{grid-row:5}}
+/* Tight type and row spacing; marked dates keep their dot beside the number. */
+.date-panel .month-nav{height:auto;min-height:0;align-items:center;grid-template-columns:32px minmax(0,1fr) 32px;gap:2px}
+.month-nav button{min-height:0;padding:0 1px;line-height:1.1}
+#monthHeading{align-self:center;font-size:max(11px,13rem);white-space:nowrap}
+#prevMonth,#nextMonth{width:32px;height:24px;font: bold 16px/1 sans-serif}
+#monthPicker .outline{min-height:0;margin-top:2rem;padding:1rem 3rem;line-height:1.1}
+.year-grid,.month-grid{gap:1px 3rem;padding:2rem 0}
+.year-grid button,.month-grid button,.days button{height:auto;min-height:0;padding:1px 0;font-size:max(10px,12rem);line-height:1.1}
+.weekdays,.days{gap:1px 2rem}
+.weekdays{margin:2rem 0 1rem;line-height:1.1}
+.days button.has-content:after{left:auto;right:1px;top:50%;bottom:auto;transform:translateY(-50%);width:3px;height:3px}
+
+.shop-record{display:block;cursor:default;text-align:left;position:relative}
+.shop-record strong,.shop-record small{display:block;overflow-wrap:anywhere}
+.shop-record>button{margin-top:4rem;padding:3rem 9rem;border:1rem solid var(--border);border-radius:9rem;color:var(--accent);background:var(--panel)}
+.shop-record>button:disabled{color:var(--text);opacity:.65}

@@ -1,0 +1,6 @@
+[project]
+name = "magia-save-editor"
+version = "0.1.0"
+description = "Native Python MagiaSaveEditor host wrapper (uv-managed, migrated from upstream 1.7.7)"
+requires-python = ">=3.11"
+dependencies = []

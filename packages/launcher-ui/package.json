@@ -1,0 +1,7 @@
+{
+  "name": "@magia/launcher-ui",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "M1: Desktop historical calendar, multi-slot manager and 4-axis activity override UI"
+}

@@ -1,4 +1,31 @@
+# External closed-source game assets & user runtime data (NEVER commit)
 runtime-assets/
 user-data/
 *.apk
 *.zip
+*.so
+
+# Dependencies & build outputs
+node_modules/
+dist/
+out/
+build/
+*.tsbuildinfo
+
+# Python virtual environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# Logs, temporary & partial downloads
+*.log
+*.part
+*.tmp
+npm-debug.log*
+pnpm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
