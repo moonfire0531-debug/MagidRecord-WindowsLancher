@@ -399,10 +399,13 @@ flowchart TD
     CheckPlayer -->|"否"| TurnStart
 ```
 
-**公式与效果原子（`artList`）校准方法**：
-- 优先覆盖占比 95% 的核心 `verbCode`/`effectCode`（攻击/防御/伤害/Blast/Accele/Charge/MP 增减、暴击、无视防御、挑衅、保护、回避、反击、毅力、护盾、吸收、复活、全部主流异常状态与解除）；
-- 精确伤害公式、Charge 倍率、MP 系数与异常状态优先级，直接对照 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.7\magireco-legacy-client-1.7.7-b1713001071\lib\arm64-v8a\libmadomagi_native.so`（与 1.7.4 逐字节一致）中未 strip 的 `QbUnit`、`QbArtUnit`、`QbDef`、`QbModel`、`QbCamp` 符号反汇编逐项核验，并用 `tools/verify-battle-contract.mjs` 跑真实关卡回归。
-- **战斗快照与中断恢复**：每回合结束将状态写入槽位 `native/start.json` & `send.json`，意外关闭窗口重启后可从断点恢复。
+**公式与效果原子（`artList`）校准方法（已完成源码级逆向规格）**：
+- 基于 `E:\Users\moonfire\OtherProjects\reverse`（IDA Pro 9.5 + Hex-Rays ARM64，针对与 1.7.7 逐字节一致的 `libmadomagi_native.so`），已完成 **100% 源码级战斗逻辑、126 个 `QbArtBehavior*` 长尾机制、演出渲染与逻辑–演出桥接逆向**，可直接对照以下 4 份完整规格与导出常量表编写 `packages/battle-engine/` 并用 `tools/verify-battle-contract.mjs` 跑真实关卡回归：
+  - 核心逻辑与数学公式：[M4_BATTLE_ENGINE_REVERSE_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M4_BATTLE_ENGINE_REVERSE_SPEC.md) + `output/qb_constants.json` / `qb_extra_tables.json`；
+  - 126 个效果子类与 7 种多源聚合原语：[M4_BATTLE_LONGTAIL_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M4_BATTLE_LONGTAIL_SPEC.md) + `output/longtail_tables.json`；
+  - 战斗演出、59 指令帧事件 DSL 与 33 个导演：[M4_BATTLE_PRESENTATION_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M4_BATTLE_PRESENTATION_SPEC.md) + `output/presentation_tables.json`；
+  - 逻辑–演出桥接、7 阶段帧管线与 117 虚表审计：[M4_BATTLE_LOGIC_PRESENTATION_BRIDGE_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M4_BATTLE_LOGIC_PRESENTATION_BRIDGE_SPEC.md) + `output/bridge_art_presentation_map.json`。
+- **战斗快照与中断恢复**：每回合结束将状态写入槽位 `native/start.json` & `send.json`，意外关闭窗口重启后可从断点恢复（严格遵循 `QbSaveManager` 与 `QbRecordManager` 复用契约）。
 
 #### 4.7.3 `packages/battle-engine/stage/`：两阶段表现层演进
 
@@ -557,13 +560,19 @@ flowchart LR
 
 ## 6. 逆向参考策略、风险矩阵与首周开工清单
 
-### 6.1 高效利用 `libmadomagi_native.so` 做逆向蓝图
+### 6.1 高效利用 `libmadomagi_native.so` 做逆向蓝图（含 `reverse/` 已有成果索引）
 
-在 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.7\magireco-legacy-client-1.7.7-b1713001071\lib\arm64-v8a\libmadomagi_native.so` 中保留了 **58,685 个未 strip 符号**（与 1.7.4 逐字节一致），我们在 M2–M4 按需定向查阅即可，避免盲目全量逆向：
-1. **指令契约核验**：提取全部 `web::*`（434 符号），核对每条 `game:` 指令期望的 JSON 字段与回调事件名；
-2. **剧情格式核验**：提取 `Story*`（`StoryMessageUnit`、`StoryCharaUnit`、`StoryLogUnit`、`StoryTurnCommand`），核对 ADV JSON 中边缘特效标签；
-3. **战斗公式校准**：重点反汇编 `QbUnit`（237 符号）、`QbArtUnit`、`QbDef`（280 符号）、`QbModel`（130 符号）、`QbCamp`（111 符号），校验伤害公式、连击加成、MP 充能、异常状态堆叠与 AI 优先级；
-4. **原生地图与精神盘**：查阅 `EmotionBoard*`、`EventBranch*`、`SingleRaid*`、`PuellaHistoria*` 的坐标与回调契约。
+`E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.7\magireco-legacy-client-1.7.7-b1713001071\lib\arm64-v8a\libmadomagi_native.so`（与 1.7.4 逐字节一致）已在独立逆向工作区 **`E:\Users\moonfire\OtherProjects\reverse`** 中通过 **IDA Pro 9.5 + Hex-Rays ARM64** 完成全量持久化分析（`libmadomagi_native.i64`，73,379 函数 / 184,841 命名符号），并全量分类导出 22,619 个目标符号（`output/symbols_m4.json`）与 15 个可复用 IDAPython 脚本（含 `scripts/ida_decompile_batch.py`）。
+
+当前 4 大逆向领域的完成状态与后续按需提取计划如下：
+
+| 蓝图项 | 符号类别与数量 | 当前进度 | 产物位置与对应里程碑 |
+| :--- | :--- | :---: | :--- |
+| **3. 战斗引擎 `Qb*`** | `qb`（14,727 符号） | **已完成（源码级 100%）** | `reverse/docs/M4_BATTLE_{ENGINE_REVERSE,LONGTAIL,PRESENTATION,LOGIC_PRESENTATION_BRIDGE}_SPEC.md` + 28 份反编译源码（`01_`–`26_`）+ 10 份常量/虚表 JSON；直接支撑 **M4 & M5**，无需再重复反汇编 |
+| **1. 指令契约 `web::*`** | `web`（688 符号：`SceneCommand`/`DataCommand`/`DisplayCommand`/`WebView`） | 符号已导出，待按需反编译 | **M2 优先补完**：对照 `nativeCommand.js` 核验 110+ `game:` 指令参数与精确回调事件 |
+| **4a. 精神强化盘** | `emotion`（219 符号：`EmotionBoardView`/`EmotionBoardPoint`） | 符号已导出，待按需反编译 | **M2 阶段**：体量小，核验六边形精神树交互与提交契约 |
+| **2. ADV 剧情引擎 `Story*`** | `story`（4,061 符号：`StoryDataParseJson`/`StoryTurnManager`/`StoryCharaUnit`/`StoryMessageUnit`/`StoryLogUnit`/`StoryCharaLive2DSprite`） | 符号已导出，待按需反编译 | **M3 阶段**：核对 ADV JSON 边缘特效标签、队列同步与分支状态机 |
+| **4b. 活动节点地图** | `event_map`（2,140 符号：`SingleRaid*`/`Dungeon*`/`StoryRaid*`/`puellaHistoria::*`/`ScenarioPageView`） | 符号已导出，待按需反编译 | **M4 后期**：核对各原生活动地图的据点坐标与回传契约 |
 
 ### 6.2 关键风险与缓解对策
 
