@@ -1,6 +1,7 @@
 # External closed-source game assets & user runtime data (NEVER commit)
 runtime-assets/
 user-data/
+tools/bin/
 *.apk
 *.zip
 *.so
