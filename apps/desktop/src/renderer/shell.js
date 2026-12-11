@@ -7,6 +7,7 @@
   const gameFrame = document.getElementById('gameFrame');
   const stageBgA = document.getElementById('stageBgA');
   const stageBgB = document.getElementById('stageBgB');
+  const stageBgCanvas = document.getElementById('stageBgCanvas');
   const stageBgBlackout = document.getElementById('stageBgBlackout');
   const stageL2dLayer = document.getElementById('stageL2dLayer');
   const stageL2dCanvas = document.getElementById('stageL2dCanvas');
@@ -63,6 +64,7 @@
   const stageRuntime = new window.DesktopStageRuntime({
     stageBgA,
     stageBgB,
+    stageBgCanvas,
     stageBgBlackout,
     stageL2dLayer,
     stageL2dCanvas,

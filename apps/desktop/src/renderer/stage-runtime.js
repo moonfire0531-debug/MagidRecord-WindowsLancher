@@ -169,6 +169,7 @@
     constructor(options) {
       this.stageBgA = options.stageBgA;
       this.stageBgB = options.stageBgB;
+      this.stageBgCanvas = options.stageBgCanvas;
       this.stageBgBlackout = options.stageBgBlackout;
       this.stageL2dLayer = options.stageL2dLayer;
       this.stageL2dCanvas = options.stageL2dCanvas;
@@ -183,6 +184,9 @@
 
       this.activeBgSlot = 'A';
       this.lastBgKey = '';
+      this.bgEpoch = 0;
+      this.exportBgCache = new Map();
+      this.activeAnimatedBg = null;
       this.currentL2d = null;
       this.live2dX = Number(localStorage.getItem('MAGIA_LIVE2D_X') || 512) || 512;
       this.lipPhaseDeg = 0;
@@ -318,12 +322,225 @@
           this.stageFallbackPortrait.style.setProperty('--l2d-breath-scale', bScale.toFixed(4));
         }
 
+        // Render active CocoStudio .ExportJson animated background at 60 FPS
+        if (this.activeAnimatedBg && this.stageBgCanvas) {
+          this._renderAnimatedBg(now);
+        }
+
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
     }
 
-    // ================= 410 / 411 Background =================
+    // ================= 410 / 411 Background (Static + Real CocoStudio .ExportJson) =================
+    async _loadExportBgScene(relPath) {
+      if (this.exportBgCache.has(relPath)) return this.exportBgCache.get(relPath);
+      try {
+        const res = await fetch(`/_stage/api/export-json-bg?path=${encodeURIComponent(relPath)}`);
+        if (!res.ok) return null;
+        const info = await res.json();
+        if (!info || !info.ok || !info.armature || !Array.isArray(info.atlases) || info.atlases.length === 0) {
+          return null;
+        }
+        const loadImg = (url) =>
+          new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = url;
+          });
+        const loadedImages = await Promise.all(info.atlases.map((a) => loadImg(a.pngUrl)));
+        const frameMap = new Map();
+        for (let i = 0; i < info.atlases.length; i++) {
+          const img = loadedImages[i];
+          if (!img) continue;
+          const frames = info.atlases[i].frames || {};
+          for (const [name, rect] of Object.entries(frames)) {
+            frameMap.set(name, { img, frame: rect });
+          }
+        }
+        if (frameMap.size === 0) return null;
+        const bones = Array.isArray(info.armature.bone_data) ? info.armature.bone_data : [];
+        const boneByName = new Map(bones.map((b) => [b.name, b]));
+        const mov =
+          info.animation && Array.isArray(info.animation.mov_data) && info.animation.mov_data.length > 0
+            ? info.animation.mov_data[0]
+            : null;
+        const trackByName = new Map();
+        if (mov && Array.isArray(mov.mov_bone_data)) {
+          for (const mb of mov.mov_bone_data) {
+            if (mb && mb.name && Array.isArray(mb.frame_data) && mb.frame_data.length > 0) {
+              trackByName.set(mb.name, mb.frame_data);
+            }
+          }
+        }
+        const scene = {
+          bones,
+          boneByName,
+          trackByName,
+          frameMap,
+          durationFrames: Math.max(1, Number(mov?.dr) || 1),
+          loop: mov ? mov.lp !== false : true,
+        };
+        this.exportBgCache.set(relPath, scene);
+        return scene;
+      } catch {
+        return null;
+      }
+    }
+
+    _renderAnimatedBg(nowMs) {
+      const bg = this.activeAnimatedBg;
+      const canvas = this.stageBgCanvas;
+      if (!bg || !canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const scene = bg.scene;
+      const elapsedFrames = ((nowMs - bg.startMs) / 1000) * 60;
+      const maxFrame = Math.max(1, scene.durationFrames - 1);
+      const curFrame = scene.loop
+        ? (scene.durationFrames > 1 ? elapsedFrames % scene.durationFrames : 0)
+        : Math.min(maxFrame, elapsedFrames);
+
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const makeMat = (x, y, cX, cY, kX, kY) => ({
+        a: cX * Math.cos(kY),
+        b: cX * Math.sin(kY),
+        c: cY * Math.sin(kX),
+        d: cY * Math.cos(kX),
+        tx: x,
+        ty: y,
+      });
+      const mulMat = (p, l) => ({
+        a: p.a * l.a + p.c * l.b,
+        b: p.b * l.a + p.d * l.b,
+        c: p.a * l.c + p.c * l.d,
+        d: p.b * l.c + p.d * l.d,
+        tx: p.a * l.tx + p.c * l.ty + p.tx,
+        ty: p.b * l.tx + p.d * l.ty + p.ty,
+      });
+
+      const localStates = new Map();
+      for (const bone of scene.bones) {
+        const frames = scene.trackByName.get(bone.name);
+        let fx = 0, fy = 0, fcX = 1, fcY = 1, fkX = 0, fkY = 0, fz = 0;
+        let dI = bone.dI !== undefined ? bone.dI : 0;
+        let alpha = 1;
+        let additive = false;
+
+        if (frames && frames.length > 0) {
+          let f0 = frames[0];
+          let f1 = frames[0];
+          for (let i = 0; i < frames.length; i++) {
+            if ((frames[i].fi || 0) <= curFrame) {
+              f0 = frames[i];
+              f1 = frames[Math.min(i + 1, frames.length - 1)];
+            } else {
+              break;
+            }
+          }
+          const span = (f1.fi || 0) - (f0.fi || 0);
+          const t = f0.tweenFrame !== false && span > 0 ? Math.max(0, Math.min(1, (curFrame - (f0.fi || 0)) / span)) : 0;
+          fx = lerp(f0.x || 0, f1.x || 0, t);
+          fy = lerp(f0.y || 0, f1.y || 0, t);
+          fcX = lerp(f0.cX !== undefined ? f0.cX : 1, f1.cX !== undefined ? f1.cX : 1, t);
+          fcY = lerp(f0.cY !== undefined ? f0.cY : 1, f1.cY !== undefined ? f1.cY : 1, t);
+          fkX = lerp(f0.kX || 0, f1.kX || 0, t);
+          fkY = lerp(f0.kY || 0, f1.kY || 0, t);
+          fz = f0.z || 0;
+          if (f0.dI !== undefined) dI = f0.dI;
+          const a0 = f0.color && typeof f0.color.a === 'number' ? f0.color.a : 255;
+          const a1 = f1.color && typeof f1.color.a === 'number' ? f1.color.a : 255;
+          alpha = lerp(a0, a1, t) / 255;
+          additive = f0.bd_dst === 1;
+        }
+
+        const mat = makeMat(
+          (bone.x || 0) + fx,
+          (bone.y || 0) + fy,
+          (bone.cX !== undefined ? bone.cX : 1) * fcX,
+          (bone.cY !== undefined ? bone.cY : 1) * fcY,
+          (bone.kX || 0) + fkX,
+          (bone.kY || 0) + fkY
+        );
+        localStates.set(bone.name, {
+          bone,
+          mat,
+          z: (bone.z || 0) + fz,
+          dI,
+          alpha,
+          additive,
+        });
+      }
+
+      const worldMats = new Map();
+      const getWorld = (name, depth) => {
+        if (worldMats.has(name)) return worldMats.get(name);
+        const st = localStates.get(name);
+        if (!st) return { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+        const parentName = st.bone.parent;
+        const mat =
+          parentName && parentName !== name && depth < 16 && localStates.has(parentName)
+            ? mulMat(getWorld(parentName, depth + 1), st.mat)
+            : st.mat;
+        worldMats.set(name, mat);
+        return mat;
+      };
+
+      const drawList = [];
+      for (const st of localStates.values()) {
+        if (st.dI < 0 || st.alpha <= 0.002) continue;
+        const disp = Array.isArray(st.bone.display_data) ? st.bone.display_data[st.dI] : null;
+        if (!disp || disp.displayType !== 0 || !disp.name) continue;
+        const sprite = scene.frameMap.get(disp.name);
+        if (!sprite) continue;
+        let world = getWorld(st.bone.name, 0);
+        const skin = Array.isArray(disp.skin_data) && disp.skin_data[0] ? disp.skin_data[0] : null;
+        if (skin) {
+          const sMat = makeMat(
+            skin.x || 0,
+            skin.y || 0,
+            skin.cX !== undefined ? skin.cX : 1,
+            skin.cY !== undefined ? skin.cY : 1,
+            skin.kX || 0,
+            skin.kY || 0
+          );
+          world = mulMat(world, sMat);
+        }
+        drawList.push({ z: st.z, world, sprite, alpha: st.alpha, additive: st.additive });
+      }
+      drawList.sort((a, b) => a.z - b.z);
+
+      ctx.clearRect(0, 0, 1024, 576);
+      ctx.save();
+      ctx.translate(512, 288);
+      if (bg.isPortrait) {
+        ctx.rotate(-Math.PI / 2);
+        ctx.scale(1.35, 1.35);
+      }
+
+      for (const item of drawList) {
+        const { world, sprite, alpha, additive } = item;
+        const { img, frame } = sprite;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.globalCompositeOperation = additive ? 'lighter' : 'source-over';
+        ctx.transform(world.a, -world.b, -world.c, world.d, world.tx, -world.ty);
+        const ox = frame.offsetX || 0;
+        const oy = -(frame.offsetY || 0);
+        if (frame.rotated) {
+          ctx.translate(ox, oy);
+          ctx.rotate(-Math.PI / 2);
+          ctx.drawImage(img, frame.x, frame.y, frame.h, frame.w, -frame.h / 2, -frame.w / 2, frame.h, frame.w);
+        } else {
+          ctx.drawImage(img, frame.x, frame.y, frame.w, frame.h, ox - frame.w / 2, oy - frame.h / 2, frame.w, frame.h);
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
     async changeBg(payload) {
       if (!payload || !payload.filename) return;
       const filename = String(payload.filename).trim().replace(/^\/+/, '');
@@ -333,50 +550,65 @@
       const dedupKey = `${filedir}/${filename}|${isPortrait ? 'P' : 'L'}`;
       if (dedupKey === this.lastBgKey) return;
       this.lastBgKey = dedupKey;
+      const myBgEpoch = ++this.bgEpoch;
 
       const fadeType = typeof payload.fade?.type === 'number' ? payload.fade.type : 0;
       const fadeSec = typeof payload.fade?.time === 'number' && payload.fade.time >= 0 ? payload.fade.time : 0.2;
+      const dur = fadeType === -1 ? 0 : Math.max(0.05, fadeSec);
 
-      let imgUrl = `/magica/${filedir}/${filename}`;
-      if (filename.endsWith('.ExportJson')) {
-        // CocoStudio animated BGs pack layered sprites into .plist atlases (rendering the raw atlas PNG
-        // directly shows white silhouettes/clouds on transparent tiles). Use clean full-bleed static JPG
-        // equivalents for known animated web BGs until M5 CocoStudio armature playback lands.
-        const STATIC_BG_FALLBACKS = {
-          'web_0011.ExportJson': '/magica/resource/image_native/bg/web/web_0021.jpg',
-          'web_common.ExportJson': '/magica/resource/image_native/bg/web/web_0010.jpg',
-          'web_0015.ExportJson': '/magica/resource/image_native/bg/web/web_0010.jpg',
-          'web_0020.ExportJson': '/magica/resource/image_native/bg/web/web_0021.jpg',
-        };
-        if (STATIC_BG_FALLBACKS[filename]) {
-          imgUrl = STATIC_BG_FALLBACKS[filename];
-        } else {
-          try {
-            const res = await fetch(`/_stage/api/export-json-bg?path=${encodeURIComponent(`${filedir}/${filename}`)}`);
-            if (res.ok) {
-              const info = await res.json();
-              if (info && Array.isArray(info.textures) && info.textures.length > 0) {
-                imgUrl = info.textures[0];
-              } else {
-                imgUrl = '/magica/resource/image_native/bg/web/web_0021.jpg';
-              }
-            } else {
-              imgUrl = '/magica/resource/image_native/bg/web/web_0021.jpg';
-            }
-          } catch {
-            imgUrl = '/magica/resource/image_native/bg/web/web_0021.jpg';
+      if (filename.endsWith('.ExportJson') && this.stageBgCanvas) {
+        const relPath = `${filedir}/${filename}`;
+        const scene = await this._loadExportBgScene(relPath);
+        if (myBgEpoch !== this.bgEpoch) return;
+        if (scene) {
+          this.activeAnimatedBg = { scene, isPortrait, startMs: performance.now(), relPath };
+          this._renderAnimatedBg(performance.now());
+          this.diagnostics.bgHistory.push({
+            filename,
+            imgUrl: `/magica/${relPath}`,
+            mode: 'exportjson-canvas',
+            boneCount: scene.bones.length,
+            frameCount: scene.frameMap.size,
+            isPortrait,
+            fadeType,
+            fadeSec,
+          });
+          if (this.diagnostics.bgHistory.length > 20) this.diagnostics.bgHistory.shift();
+
+          this.stageBgCanvas.style.transitionDuration = `${dur}s`;
+          if (fadeType === 1 && this.stageBgBlackout) {
+            this.stageBgBlackout.style.transitionDuration = `${dur * 0.5}s`;
+            this.stageBgBlackout.classList.add('visible');
+            setTimeout(() => {
+              if (myBgEpoch !== this.bgEpoch) return;
+              this.stageBgCanvas.classList.add('visible');
+              if (this.stageBgA) this.stageBgA.classList.remove('visible');
+              if (this.stageBgB) this.stageBgB.classList.remove('visible');
+              this.stageBgBlackout.classList.remove('visible');
+            }, Math.round(dur * 500));
+          } else {
+            this.stageBgCanvas.classList.add('visible');
+            if (this.stageBgA) this.stageBgA.classList.remove('visible');
+            if (this.stageBgB) this.stageBgB.classList.remove('visible');
           }
+          return;
         }
       }
 
-      this.diagnostics.bgHistory.push({ filename, imgUrl, isPortrait, fadeType, fadeSec });
+      // Static image background (.jpg / .png)
+      this.activeAnimatedBg = null;
+      if (this.stageBgCanvas) {
+        this.stageBgCanvas.classList.remove('visible');
+      }
+
+      const imgUrl = `/magica/${filedir}/${filename}`;
+      this.diagnostics.bgHistory.push({ filename, imgUrl, mode: 'static', isPortrait, fadeType, fadeSec });
       if (this.diagnostics.bgHistory.length > 20) this.diagnostics.bgHistory.shift();
 
       const incoming = this.activeBgSlot === 'A' ? this.stageBgB : this.stageBgA;
       const outgoing = this.activeBgSlot === 'A' ? this.stageBgA : this.stageBgB;
       this.activeBgSlot = this.activeBgSlot === 'A' ? 'B' : 'A';
 
-      const dur = fadeType === -1 ? 0 : Math.max(0.05, fadeSec);
       incoming.style.transitionDuration = `${dur}s`;
       outgoing.style.transitionDuration = `${dur}s`;
       incoming.style.transform = isPortrait ? 'rotate(-90deg) scale(1.35)' : 'none';
@@ -386,6 +618,7 @@
         this.stageBgBlackout.style.transitionDuration = `${dur * 0.5}s`;
         this.stageBgBlackout.classList.add('visible');
         setTimeout(() => {
+          if (myBgEpoch !== this.bgEpoch) return;
           incoming.classList.add('visible');
           outgoing.classList.remove('visible');
           this.stageBgBlackout.classList.remove('visible');
@@ -398,6 +631,9 @@
 
     removeBg() {
       this.lastBgKey = '';
+      this.bgEpoch += 1;
+      this.activeAnimatedBg = null;
+      if (this.stageBgCanvas) this.stageBgCanvas.classList.remove('visible');
       if (this.stageBgA) this.stageBgA.classList.remove('visible');
       if (this.stageBgB) this.stageBgB.classList.remove('visible');
       if (this.stageBgBlackout) this.stageBgBlackout.classList.remove('visible');

@@ -339,11 +339,53 @@ export async function startDesktopAssetServer(
             return;
           }
           const dir = path.posix.dirname(rel.replace(/\\/g, '/'));
-          const textures = extractExportJsonTextures(hit.body.toString('utf8'), dir);
+          const rawText = hit.body.toString('utf8');
+          const textures = extractExportJsonTextures(rawText, dir);
+          let armature: unknown = null;
+          let animation: unknown = null;
+          const atlases: Array<{ pngUrl: string; frames: Record<string, unknown> }> = [];
+          try {
+            const ej = JSON.parse(rawText) as {
+              armature_data?: unknown[];
+              animation_data?: unknown[];
+              config_file_path?: string[];
+              config_png_path?: string[];
+            };
+            if (Array.isArray(ej.armature_data) && ej.armature_data.length > 0) {
+              armature = ej.armature_data[0];
+            }
+            if (Array.isArray(ej.animation_data) && ej.animation_data.length > 0) {
+              animation = ej.animation_data[0];
+            }
+            const plists = Array.isArray(ej.config_file_path) ? ej.config_file_path : [];
+            const pngs = Array.isArray(ej.config_png_path) ? ej.config_png_path : [];
+            for (let i = 0; i < plists.length; i++) {
+              const pName = String(plists[i] || '').trim();
+              if (!pName.endsWith('.plist')) continue;
+              const pHit = options.resolver.readNativeResource(`${dir}/${pName}`);
+              if (!pHit) continue;
+              const parsedAtlas = parseCocosPlist(pHit.body.toString('utf8'));
+              if (parsedAtlas.frames.size === 0) continue; // skip particle plists
+              const pngName = parsedAtlas.textureFileName || String(pngs[i] || pName.replace(/\.plist$/i, '.png'));
+              const framesObj: Record<string, unknown> = {};
+              for (const [fk, fv] of parsedAtlas.frames.entries()) {
+                framesObj[fk] = fv;
+              }
+              atlases.push({
+                pngUrl: `/magica/${dir.replace(/^\/+/, '')}/${pngName.replace(/^\/+/, '')}`,
+                frames: framesObj,
+              });
+            }
+          } catch {
+            // fallback to textures-only response
+          }
           sendJson(res, 200, {
             ok: true,
             path: rel,
             textures: textures.map((t) => `/magica/${t.replace(/^\/+/, '')}`),
+            armature,
+            animation,
+            atlases,
           });
           return;
         }

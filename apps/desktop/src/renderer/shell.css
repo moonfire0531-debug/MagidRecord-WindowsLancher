@@ -161,6 +161,21 @@ button.secondary {
   opacity: 1;
 }
 
+.stage-bg-canvas {
+  position: absolute;
+  inset: 0;
+  width: 1024px;
+  height: 576px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+  z-index: 1;
+}
+
+.stage-bg-canvas.visible {
+  opacity: 1;
+}
+
 .stage-bg-blackout {
   position: absolute;
   inset: 0;
