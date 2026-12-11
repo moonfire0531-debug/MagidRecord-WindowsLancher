@@ -46,6 +46,7 @@ const desktopHostApi = {
   getLauncherState: () => ipcRenderer.invoke('magia:launcher:state'),
   launcherCommand: (rawJson: string) => ipcRenderer.invoke('magia:launcher:command', rawJson),
   importLocalPack: (filePath?: string) => ipcRenderer.invoke('magia:launcher:importPack', filePath || ''),
+  downloadAction: (payload: unknown) => ipcRenderer.invoke('magia:launcher:downloadAction', payload),
   onLauncherState: (cb: (snap: unknown) => void) => {
     const handler = (_event: unknown, snap: unknown) => cb(snap);
     ipcRenderer.on('magia:launcher:statePush', handler);

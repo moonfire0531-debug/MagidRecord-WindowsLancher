@@ -9,6 +9,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test tests/resource-downloader.test.cjs"
+    "test": "node --test tests/resource-downloader.test.cjs tests/online-downloader.test.cjs"
   }
 }

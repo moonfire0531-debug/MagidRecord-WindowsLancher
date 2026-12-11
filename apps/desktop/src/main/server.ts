@@ -146,6 +146,12 @@ export async function startDesktopAssetServer(
           sendJson(res, 200, out);
           return;
         }
+        if (pathname === '/_launcher/api/download' && req.method === 'POST' && options.launcher) {
+          const body = (await readJsonBody(req)) as Record<string, unknown>;
+          const snap = await options.launcher.handleDownloadAction(body as never);
+          sendJson(res, 200, snap);
+          return;
+        }
 
         if (pathname.startsWith('/_launcher/vendor/')) {
           const rel = pathname.slice('/_launcher/vendor/'.length) || 'index.html';

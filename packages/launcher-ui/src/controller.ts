@@ -16,9 +16,13 @@ import {
 import type { ContentClock, OfflineRuntimeManager } from '@magia/offline-core';
 import {
   importLocalPackFile,
+  ResourceDownloadManager,
   scanExternalPacks,
+  type DownloaderStateSnapshot,
+  type MirrorEndpoint,
   type PackImportResult,
   type PackInventoryReport,
+  type SignedResourceManifest,
 } from '@magia/resource-downloader';
 import {
   evaluateHistoryReminder,
@@ -59,16 +63,36 @@ export interface LauncherControllerOptions {
   readonly runtimeManager: OfflineRuntimeManager;
   readonly calendarPath: string;
   readonly externalPacksDir: string;
+  readonly downloadStagingDir?: string;
   readonly bindingPath?: string;
   readonly expansionsDir: string;
+  readonly mirrors?: readonly MirrorEndpoint[];
+  readonly manifestPublicKeyPem?: string;
   readonly callbacks: LauncherHostCallbacks;
   readonly canClose?: boolean;
 }
+
+export type LauncherDownloadAction =
+  | { readonly action: 'probeMirrors'; readonly probePath?: string }
+  | { readonly action: 'setMirror'; readonly mirrorId: string | null }
+  | { readonly action: 'setSingleThread'; readonly enabled: boolean }
+  | { readonly action: 'start'; readonly fileNames?: readonly string[] }
+  | { readonly action: 'pause' }
+  | { readonly action: 'resume' }
+  | { readonly action: 'cancel' }
+  | { readonly action: 'retryPack'; readonly fileName: string; readonly clearPart?: boolean }
+  | {
+      readonly action: 'setManifest';
+      readonly manifest: SignedResourceManifest;
+      readonly mirrors?: readonly MirrorEndpoint[];
+      readonly skipVerify?: boolean;
+    };
 
 export interface DesktopLauncherSnapshot {
   readonly token: string;
   readonly overlayState: Record<string, unknown>;
   readonly packs: PackInventoryReport;
+  readonly downloader: DownloaderStateSnapshot;
   readonly expansions: readonly DiscoveredExpansion[];
   readonly expansionGuard: ExpansionGuardResult;
   readonly historyReminder: HistoryReminderAdvice | null;
@@ -100,6 +124,7 @@ export class LauncherController {
   private readonly expansionsDir: string;
   private readonly callbacks: LauncherHostCallbacks;
   private readonly calendarBrowser: Record<string, unknown>;
+  public readonly downloadManager: ResourceDownloadManager;
 
   private sequence = 0;
   private canClose: boolean;
@@ -151,6 +176,24 @@ export class LauncherController {
       // fallback empty library
     }
     this.calendarBrowser = cal;
+
+    const stagingDir = options.downloadStagingDir
+      ? path.resolve(options.downloadStagingDir)
+      : path.join(path.dirname(this.expansionsDir), 'download-staging');
+    this.downloadManager = new ResourceDownloadManager({
+      externalPacksDir: this.externalPacksDir,
+      stagingDir,
+      mirrors: options.mirrors,
+      manifestPublicKeyPem: options.manifestPublicKeyPem,
+      onStateChanged: () => {
+        this.emitState();
+      },
+      onPackInstalled: (info) => {
+        this.callbacks.onPacksReloaded?.();
+        this.message = `在线资源包 ${info.fileName} 已校验并原子入库，VFS 已热重载。`;
+        this.emitState();
+      },
+    });
   }
 
   public setCanClose(canClose: boolean): void {
@@ -372,6 +415,7 @@ export class LauncherController {
       token: this.token,
       overlayState,
       packs,
+      downloader: this.downloadManager.getSnapshot(),
       expansions,
       expansionGuard,
       historyReminder,
@@ -703,5 +747,44 @@ export class LauncherController {
     });
     this.message = `已导入资源包 ${result.importedFileName} (${(result.bytes / (1024 * 1024)).toFixed(1)} MiB) 并热重载 VFS。`;
     return { imported: result, snapshot: this.emitState() };
+  }
+
+  public async handleDownloadAction(
+    req: LauncherDownloadAction
+  ): Promise<DesktopLauncherSnapshot> {
+    switch (req.action) {
+      case 'probeMirrors':
+        await this.downloadManager.probeMirrors(req.probePath);
+        return this.emitState();
+      case 'setMirror':
+        this.downloadManager.setPreferredMirror(req.mirrorId || null);
+        return this.emitState();
+      case 'setSingleThread':
+        this.downloadManager.setSingleThreadReliable(Boolean(req.enabled));
+        return this.emitState();
+      case 'start':
+        this.downloadManager.startDownloads(req.fileNames);
+        return this.emitState();
+      case 'pause':
+        this.downloadManager.pauseDownloads();
+        return this.emitState();
+      case 'resume':
+        this.downloadManager.resumeDownloads();
+        return this.emitState();
+      case 'cancel':
+        this.downloadManager.cancelDownloads();
+        return this.emitState();
+      case 'retryPack':
+        this.downloadManager.retryPack(req.fileName, { clearPart: req.clearPart });
+        return this.emitState();
+      case 'setManifest':
+        if (req.mirrors && req.mirrors.length > 0) {
+          this.downloadManager.setMirrors(req.mirrors);
+        }
+        this.downloadManager.setManifest(req.manifest, { skipVerify: req.skipVerify });
+        return this.emitState();
+      default:
+        return this.getSnapshot();
+    }
   }
 }

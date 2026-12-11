@@ -215,6 +215,7 @@ async function bootstrap(): Promise<void> {
     runtimeManager: runtime,
     calendarPath: resolver.getCalendarPath(),
     externalPacksDir,
+    downloadStagingDir: path.join(userDataDir, 'download-staging'),
     bindingPath,
     expansionsDir,
     canClose: false,
@@ -554,6 +555,9 @@ async function bootstrap(): Promise<void> {
   );
   ipcMain.handle('magia:launcher:importPack', (_event, filePath: string) =>
     launcher.importLocalPack(filePath || undefined)
+  );
+  ipcMain.handle('magia:launcher:downloadAction', (_event, payload: unknown) =>
+    launcher.handleDownloadAction(payload as never)
   );
 
   ipcMain.handle('magia:toggleDevTools', () => {

@@ -15,6 +15,7 @@
       <span id="reminderBadge" class="pill warn" hidden></span>
     </div>
     <div class="bar-right">
+      <button id="btnDownloadWizard" type="button" class="primary">资源下载向导</button>
       <button id="btnImportPack" type="button">导入本地资源包 / 信封</button>
       <button id="btnToggleDrawer" type="button">资源与扩展面板</button>
     </div>
@@ -41,6 +42,46 @@
         <ul id="expList" class="item-list"></ul>
       </section>
     </aside>
+  </div>
+
+  <div id="downloadWizardBackdrop" class="modal-backdrop" hidden>
+    <div id="downloadWizard" class="wizard-card" role="dialog" aria-modal="true" aria-label="资源下载向导">
+      <div class="wizard-head">
+        <div>
+          <h3>资源包获取与补包向导</h3>
+          <p id="dlWizardSubtitle" class="drawer-hint"></p>
+        </div>
+        <button id="btnCloseWizard" type="button">关闭</button>
+      </div>
+
+      <div class="wizard-toolbar">
+        <label class="field-inline">
+          <span>下载线路：</span>
+          <select id="dlMirrorSelect"></select>
+        </label>
+        <button id="btnProbeMirrors" type="button">256KB 测速选线</button>
+        <label class="field-inline checkbox-label">
+          <input id="dlSingleThreadToggle" type="checkbox" />
+          <span>单线程可靠模式</span>
+        </label>
+        <span id="dlDiskFree" class="pill">磁盘空间检测中…</span>
+      </div>
+
+      <div id="dlMirrorChips" class="mirror-chips"></div>
+      <p id="dlErrorBanner" class="drawer-warn" hidden></p>
+
+      <div class="wizard-actions">
+        <button id="btnDlSelectBasic" type="button">勾选缺失基础包</button>
+        <button id="btnDlSelectAllMissing" type="button">勾选全部缺失包</button>
+        <button id="btnDlStart" type="button" class="primary">开始下载</button>
+        <button id="btnDlPause" type="button">暂停</button>
+        <button id="btnDlResume" type="button">继续</button>
+        <button id="btnDlCancel" type="button">取消</button>
+        <button id="btnWizardImportPack" type="button">本地 ZIP / 信封导入</button>
+      </div>
+
+      <ul id="dlPackList" class="item-list wizard-pack-list"></ul>
+    </div>
   </div>
 
   <div id="modalBackdrop" class="modal-backdrop" hidden>

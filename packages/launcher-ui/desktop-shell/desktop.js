@@ -14,18 +14,195 @@
   const expList = document.getElementById('expList');
   const dropZone = document.getElementById('dropZone');
 
+  // Download Wizard elements
+  const wizardBackdrop = document.getElementById('downloadWizardBackdrop');
+  const dlWizardSubtitle = document.getElementById('dlWizardSubtitle');
+  const dlMirrorSelect = document.getElementById('dlMirrorSelect');
+  const dlSingleThreadToggle = document.getElementById('dlSingleThreadToggle');
+  const dlDiskFree = document.getElementById('dlDiskFree');
+  const dlMirrorChips = document.getElementById('dlMirrorChips');
+  const dlErrorBanner = document.getElementById('dlErrorBanner');
+  const dlPackList = document.getElementById('dlPackList');
+  const btnDlStart = document.getElementById('btnDlStart');
+  const btnDlPause = document.getElementById('btnDlPause');
+  const btnDlResume = document.getElementById('btnDlResume');
+  const btnDlCancel = document.getElementById('btnDlCancel');
+
   let latestSnapshot = null;
   let overlayWindow = null;
+  let autoOpenedWizardOnce = false;
+  const selectedForDownload = new Set();
 
-  function formatGiB(bytes) {
+  function formatSize(bytes) {
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '--';
     if (bytes >= 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GiB';
     if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
     return (bytes / 1024).toFixed(0) + ' KiB';
   }
 
+  function formatSpeed(bps) {
+    if (!bps || bps <= 0) return '';
+    if (bps >= 1024 * 1024) return (bps / (1024 * 1024)).toFixed(2) + ' MB/s';
+    return (bps / 1024).toFixed(0) + ' KB/s';
+  }
+
   function applySnapshotToOverlay() {
     if (!latestSnapshot || !overlayWindow || !overlayWindow.MagiaOfflineOverlay) return;
     overlayWindow.MagiaOfflineOverlay.apply(latestSnapshot.overlayState);
+  }
+
+  async function sendDownloadAction(payload) {
+    try {
+      let snap;
+      if (window.magiaDesktop && typeof window.magiaDesktop.downloadAction === 'function') {
+        snap = await window.magiaDesktop.downloadAction(payload);
+      } else {
+        snap = await apiPost('/_launcher/api/download', payload);
+      }
+      if (snap) renderDesktopChrome(snap);
+    } catch (err) {
+      dlErrorBanner.hidden = false;
+      dlErrorBanner.textContent = String(err && err.message ? err.message : err);
+    }
+  }
+
+  function renderDownloadWizard(snap) {
+    const packs = snap.packs;
+    const dl = snap.downloader;
+    if (!dl) return;
+
+    const requiredTotal = packs.items.filter((i) => i.required).length;
+    const requiredPresent = requiredTotal - packs.missingRequired.length;
+    const manifestHint = dl.manifestConfigured
+      ? `清单版本 ${dl.manifestVersion || 'custom'}`
+      : '未配置在线清单（可使用本地 ZIP / 信封导入，或加载签名清单）';
+    dlWizardSubtitle.textContent =
+      `基础可玩层：${requiredPresent}/${requiredTotal} · 全部资源包：${packs.presentCount}/${packs.totalCount} · ${manifestHint}`;
+
+    dlDiskFree.textContent =
+      dl.diskFreeBytes != null ? `可用磁盘：${formatSize(dl.diskFreeBytes)}` : '可用磁盘：未知';
+    dlSingleThreadToggle.checked = Boolean(dl.singleThreadReliable);
+
+    // Mirror selector
+    dlMirrorSelect.innerHTML = '';
+    const autoOpt = document.createElement('option');
+    autoOpt.value = '';
+    autoOpt.textContent = dl.activeMirrorId ? `自动选线（当前：${dl.activeMirrorId}）` : '自动选线';
+    dlMirrorSelect.appendChild(autoOpt);
+    for (const m of dl.mirrors || []) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.label;
+      dlMirrorSelect.appendChild(opt);
+    }
+    dlMirrorSelect.value = dl.preferredMirrorId || '';
+
+    // Mirror health chips
+    dlMirrorChips.innerHTML = '';
+    const now = Date.now();
+    for (const m of dl.mirrors || []) {
+      const span = document.createElement('span');
+      const cooling = m.cooldownUntilMs && m.cooldownUntilMs > now;
+      span.className = 'pill ' + (cooling ? 'err' : m.speedBytesPerSec ? 'ok' : '');
+      const stats = [];
+      if (m.latencyMs != null) stats.push(`${m.latencyMs}ms`);
+      if (m.speedBytesPerSec != null) stats.push(formatSpeed(m.speedBytesPerSec));
+      if (cooling) stats.push(`冷却 ${Math.ceil((m.cooldownUntilMs - now) / 1000)}s`);
+      span.textContent = `${m.label}${stats.length ? ' · ' + stats.join(' / ') : ''}`;
+      dlMirrorChips.appendChild(span);
+    }
+
+    if (dl.lastError) {
+      dlErrorBanner.hidden = false;
+      dlErrorBanner.textContent = dl.lastError;
+    } else {
+      dlErrorBanner.hidden = true;
+    }
+
+    btnDlPause.disabled = !dl.running;
+    btnDlResume.disabled = !dl.paused;
+    btnDlCancel.disabled = !dl.running && !dl.paused;
+
+    const taskMap = new Map((dl.tasks || []).map((t) => [t.fileName, t]));
+    dlPackList.innerHTML = '';
+    for (const item of packs.items) {
+      const task = taskMap.get(item.fileName);
+      if (!item.present && item.required && selectedForDownload.size === 0) {
+        selectedForDownload.add(item.fileName);
+      }
+
+      const li = document.createElement('li');
+      li.className = 'wizard-pack-row' + (!item.present && item.required ? ' missing' : '');
+
+      const top = document.createElement('div');
+      top.className = 'wizard-pack-top';
+
+      const left = document.createElement('div');
+      left.className = 'wizard-pack-left';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = selectedForDownload.has(item.fileName);
+      cb.addEventListener('change', () => {
+        if (cb.checked) selectedForDownload.add(item.fileName);
+        else selectedForDownload.delete(item.fileName);
+      });
+      const tier = document.createElement('span');
+      tier.className = 'tier-tag' + (item.required ? '' : ' media');
+      tier.textContent = item.required ? '基础' : '媒体';
+
+      const labelWrap = document.createElement('div');
+      labelWrap.innerHTML = `<strong>${item.fileName}</strong> <span class="meta">${item.description}</span>`;
+      left.appendChild(cb);
+      left.appendChild(tier);
+      left.appendChild(labelWrap);
+
+      const right = document.createElement('div');
+      right.className = 'wizard-pack-right';
+      const statusText = document.createElement('span');
+      statusText.className = 'meta';
+      if (task && ['queued', 'downloading', 'verifying', 'paused', 'failed'].includes(task.status)) {
+        const pct = task.totalBytes > 0 ? Math.round((task.downloadedBytes / task.totalBytes) * 100) : 0;
+        const spd = formatSpeed(task.speedBytesPerSec);
+        statusText.textContent =
+          task.status === 'downloading'
+            ? `下载中 ${pct}% (${task.completedChunks}/${task.totalChunks}块${spd ? ' · ' + spd : ''})`
+            : task.status === 'verifying'
+              ? '校验 SHA-256 中…'
+              : task.status === 'paused'
+                ? `已暂停 ${pct}%`
+                : task.status === 'queued'
+                  ? '排队中'
+                  : `失败：${task.error || 'unknown'}`;
+      } else {
+        statusText.textContent = item.present ? `已就绪 (${formatSize(item.bytes)})` : item.required ? '缺失(必需)' : '未安装';
+      }
+
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.textContent = '重下';
+      retryBtn.addEventListener('click', () => {
+        sendDownloadAction({ action: 'retryPack', fileName: item.fileName, clearPart: true });
+      });
+
+      right.appendChild(statusText);
+      right.appendChild(retryBtn);
+      top.appendChild(left);
+      top.appendChild(right);
+      li.appendChild(top);
+
+      if (task && task.totalBytes > 0 && task.status !== 'idle') {
+        const pct = Math.min(100, Math.round((task.downloadedBytes / task.totalBytes) * 100));
+        const bar = document.createElement('div');
+        bar.className = 'progress-bar';
+        const fill = document.createElement('div');
+        fill.className = 'progress-fill';
+        fill.style.width = `${pct}%`;
+        bar.appendChild(fill);
+        li.appendChild(bar);
+      }
+
+      dlPackList.appendChild(li);
+    }
   }
 
   function renderDesktopChrome(snap) {
@@ -35,7 +212,7 @@
     packBadge.className = 'pill ' + (packs.missingRequired.length === 0 ? 'ok' : 'err');
 
     const bindingVer = packs.binding && packs.binding.contentVersion ? ` · 基线 ${packs.binding.contentVersion}` : '';
-    packSummary.textContent = `已挂载 ${packs.presentCount}/${packs.totalCount} 个包，共 ${formatGiB(packs.totalBytes)}${bindingVer}`;
+    packSummary.textContent = `已挂载 ${packs.presentCount}/${packs.totalCount} 个包，共 ${formatSize(packs.totalBytes)}${bindingVer}`;
     if (packs.pairingWarning) {
       packPairingWarn.hidden = false;
       packPairingWarn.textContent = packs.pairingWarning;
@@ -51,7 +228,7 @@
       left.innerHTML = `<strong>${item.fileName}</strong><div class="meta">${item.description}</div>`;
       const right = document.createElement('div');
       right.className = 'meta';
-      right.textContent = item.present ? formatGiB(item.bytes) : item.required ? '缺失(必需)' : '未安装';
+      right.textContent = item.present ? formatSize(item.bytes) : item.required ? '缺失(必需)' : '未安装';
       li.appendChild(left);
       li.appendChild(right);
       packList.appendChild(li);
@@ -79,6 +256,12 @@
       reminderBadge.textContent = `抽卡历史提醒 (${snap.historyReminder.count} 条)`;
     } else {
       reminderBadge.hidden = true;
+    }
+
+    renderDownloadWizard(snap);
+    if (!autoOpenedWizardOnce && packs.missingRequired.length > 0) {
+      autoOpenedWizardOnce = true;
+      wizardBackdrop.hidden = false;
     }
 
     applySnapshotToOverlay();
@@ -155,7 +338,6 @@
   window.__desktopOverlaySend = async function (rawJson) {
     try {
       const parsed = JSON.parse(rawJson);
-      // Intercept prompt-requiring actions in renderer before sending to main/HTTP
       if (parsed.command === 'manageProfile' && ['createNew', 'createProgress', 'createFull', 'fork', 'rename'].includes(parsed.action)) {
         const defaultName =
           parsed.action === 'createNew' ? '新号存档' :
@@ -221,6 +403,46 @@
   });
   document.getElementById('btnImportPack').addEventListener('click', () => importPackPath(''));
   document.getElementById('btnDrawerImportPack').addEventListener('click', () => importPackPath(''));
+  document.getElementById('btnWizardImportPack').addEventListener('click', () => importPackPath(''));
+
+  document.getElementById('btnDownloadWizard').addEventListener('click', () => {
+    wizardBackdrop.hidden = false;
+    if (latestSnapshot) renderDownloadWizard(latestSnapshot);
+  });
+  document.getElementById('btnCloseWizard').addEventListener('click', () => {
+    wizardBackdrop.hidden = true;
+  });
+  dlMirrorSelect.addEventListener('change', () => {
+    sendDownloadAction({ action: 'setMirror', mirrorId: dlMirrorSelect.value || null });
+  });
+  document.getElementById('btnProbeMirrors').addEventListener('click', () => {
+    sendDownloadAction({ action: 'probeMirrors' });
+  });
+  dlSingleThreadToggle.addEventListener('change', () => {
+    sendDownloadAction({ action: 'setSingleThread', enabled: dlSingleThreadToggle.checked });
+  });
+  document.getElementById('btnDlSelectBasic').addEventListener('click', () => {
+    if (!latestSnapshot) return;
+    selectedForDownload.clear();
+    for (const item of latestSnapshot.packs.items) {
+      if (!item.present && item.required) selectedForDownload.add(item.fileName);
+    }
+    renderDownloadWizard(latestSnapshot);
+  });
+  document.getElementById('btnDlSelectAllMissing').addEventListener('click', () => {
+    if (!latestSnapshot) return;
+    selectedForDownload.clear();
+    for (const item of latestSnapshot.packs.items) {
+      if (!item.present) selectedForDownload.add(item.fileName);
+    }
+    renderDownloadWizard(latestSnapshot);
+  });
+  btnDlStart.addEventListener('click', () => {
+    sendDownloadAction({ action: 'start', fileNames: Array.from(selectedForDownload) });
+  });
+  btnDlPause.addEventListener('click', () => sendDownloadAction({ action: 'pause' }));
+  btnDlResume.addEventListener('click', () => sendDownloadAction({ action: 'resume' }));
+  btnDlCancel.addEventListener('click', () => sendDownloadAction({ action: 'cancel' }));
 
   // Drag & drop local ZIP / envelope support
   ['dragenter', 'dragover'].forEach((ev) => {

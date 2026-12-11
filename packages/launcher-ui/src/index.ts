@@ -6,6 +6,7 @@ export {
   type DesktopLauncherSnapshot,
   type LaunchRequest,
   type LauncherControllerOptions,
+  type LauncherDownloadAction,
   type LauncherHostCallbacks,
   type QuestSupportMode,
 } from './controller';
