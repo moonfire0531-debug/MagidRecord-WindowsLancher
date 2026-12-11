@@ -412,18 +412,23 @@
 
       const id = data.id ? String(data.id) : this.currentL2d?.id || '';
       if (id) {
-        this.currentL2d = {
-          id,
-          x: typeof data.x === 'number' ? data.x : this.currentL2d?.x ?? 280,
-          y: typeof data.y === 'number' ? data.y : this.currentL2d?.y ?? 0,
-          scale: typeof data.scale === 'number' ? data.scale : this.currentL2d?.scale ?? 1.0,
-          isPortrait: Boolean(data.isPortrait),
-          subId: data.subId ? String(data.subId) : this.currentL2d?.subId || '',
-          subX: typeof data.subX === 'number' ? data.subX : this.currentL2d?.subX ?? -60,
-          subY: typeof data.subY === 'number' ? data.subY : this.currentL2d?.subY ?? 0,
-        };
+        if (code === 311 || !this.currentL2d || this.currentL2d.id !== id) {
+          // Only 311 (startL2d) positions the character on stage.
+          // 481 (storyMotionL2dVoice) sends click coordinates (pageX, pageY) in data.x/data.y — NEVER move the character!
+          const useCoords = code === 311;
+          this.currentL2d = {
+            id,
+            x: useCoords && typeof data.x === 'number' ? data.x : this.currentL2d?.x ?? 380,
+            y: useCoords && typeof data.y === 'number' ? data.y : this.currentL2d?.y ?? 288,
+            scale: useCoords && typeof data.scale === 'number' ? data.scale : this.currentL2d?.scale ?? 1.0,
+            isPortrait: useCoords ? Boolean(data.isPortrait) : Boolean(this.currentL2d?.isPortrait),
+            subId: data.subId ? String(data.subId) : this.currentL2d?.subId || '',
+            subX: useCoords && typeof data.subX === 'number' ? data.subX : this.currentL2d?.subX ?? -60,
+            subY: useCoords && typeof data.subY === 'number' ? data.subY : this.currentL2d?.subY ?? 0,
+          };
+        }
         this.diagnostics.activeL2dId = id;
-        await this._renderL2d(this.currentL2d, data);
+        await this._renderL2d(this.currentL2d, data, code);
       }
 
       // Render ArchiveCaption if caption text is provided or resolved from voice key
@@ -441,7 +446,7 @@
           txtAdjustX: typeof data.txtAdjustX === 'number' ? data.txtAdjustX : 0,
           txtAdjustY: typeof data.txtAdjustY === 'number' ? data.txtAdjustY : 0,
           fontSize: typeof data.fontSize === 'number' ? data.fontSize : 22,
-          anchorX: typeof data.x === 'number' ? data.x : this.live2dX,
+          anchorX: this.live2dX,
         });
       } else if (!txtVisible) {
         this.hideCaption();
@@ -484,8 +489,10 @@
       return '';
     }
 
-    async _renderL2d(state, cmdData) {
+    async _renderL2d(state, cmdData, code) {
       await this.cubismReadyPromise;
+      const stageX = state.isPortrait ? 512 + (state.x || 0) : (state.x > 0 ? state.x : 380);
+      const stageY = state.isPortrait ? 288 + (state.y || 0) * 0.5 : (state.y > 0 ? state.y + 40 : 320);
       if (this.cubismCoreAvailable && this.pixiApp && root.PIXI?.live2d?.Live2DModel) {
         const modelUrl = `/magica/resource/image_native/live2d_v4/${state.id}/model.model3.json`;
         try {
@@ -515,14 +522,25 @@
           const targetH = 540 * (state.scale || 1.0);
           const scale = targetH / Math.max(1, origH);
           model.scale.set(scale, scale);
-          model.x = state.x || 340;
-          model.y = 300 + (state.y || 0) * 0.5;
+          model.x = stageX;
+          model.y = stageY;
           model.rotation = state.isPortrait ? Math.PI / 2 : 0;
 
           if (cmdData?.face) {
             const expName = String(cmdData.face).replace(/exp\.json/g, 'exp3.json');
             try {
               await model.expression(expName);
+            } catch {}
+          }
+          if (code === 481 || code === 482) {
+            // Trigger character reaction motion on tap (481) without moving stage coordinates
+            try {
+              const motionDefs = model.internalModel?.motionManager?.definitions;
+              const motionGroup = motionDefs && motionDefs.Motion ? 'Motion' : (motionDefs ? Object.keys(motionDefs)[0] : null);
+              if (motionGroup && Array.isArray(motionDefs[motionGroup]) && motionDefs[motionGroup].length > 0) {
+                const idx = Math.floor(Math.random() * motionDefs[motionGroup].length);
+                void model.motion(motionGroup, idx, 3);
+              }
             } catch {}
           }
           if (this.stageFallbackPortrait) this.stageFallbackPortrait.classList.add('hidden');
@@ -540,16 +558,16 @@
       const portraitUrl = await this._resolveFallbackPortraitUrl(state.id);
       if (this.stageFallbackPortrait) {
         this.stageFallbackPortrait.src = portraitUrl;
-        this.stageFallbackPortrait.style.left = `${Math.max(40, Math.min(920, state.x || 280))}px`;
-        this.stageFallbackPortrait.style.top = `${288 + (state.y || 0) * 0.5}px`;
+        this.stageFallbackPortrait.style.left = `${Math.max(40, Math.min(920, stageX))}px`;
+        this.stageFallbackPortrait.style.top = `${stageY}px`;
         this.stageFallbackPortrait.classList.toggle('portrait-rotated', Boolean(state.isPortrait));
         this.stageFallbackPortrait.classList.remove('hidden');
       }
       if (state.subId && this.stageFallbackSubPortrait) {
         const subUrl = await this._resolveFallbackPortraitUrl(state.subId);
         this.stageFallbackSubPortrait.src = subUrl;
-        this.stageFallbackSubPortrait.style.left = `${Math.max(40, Math.min(920, (state.x || 280) + (state.subX || -60)))}px`;
-        this.stageFallbackSubPortrait.style.top = `${288 + ((state.y || 0) + (state.subY || 0)) * 0.5}px`;
+        this.stageFallbackSubPortrait.style.left = `${Math.max(40, Math.min(920, stageX + (state.subX || -60)))}px`;
+        this.stageFallbackSubPortrait.style.top = `${stageY + (state.subY || 0) * 0.5}px`;
         this.stageFallbackSubPortrait.classList.remove('hidden');
       } else if (this.stageFallbackSubPortrait) {
         this.stageFallbackSubPortrait.classList.add('hidden');

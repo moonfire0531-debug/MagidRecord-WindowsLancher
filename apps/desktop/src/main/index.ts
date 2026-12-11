@@ -1068,21 +1068,24 @@ async function runM2FeatureSmoke(ctx: {
     }
     checks.myPageStageMedia = mediaAudioCheck;
 
-    // 3. Live2D (311) + Multi-line Chinese ArchiveCaption (481) without 3-line truncation
+    // 3. Live2D (311) + Multi-line Chinese ArchiveCaption (481) without 3-line truncation & without 481 moving character
     const captionCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
       const longText = '环彩羽：今天神滨市的风吹起来格外温柔呢，大家一起在调整屋整理记忆结晶、回顾主线剧情、准备精神强化盘的时候，再长的中文台词也应该完整换行显示，绝对不会被原版的三行上限截断，末尾校验词【完整保留】！';
       const f = document.getElementById('gameFrame');
-      f.contentWindow.androidCommand.jsCallback('game:311,' + JSON.stringify({ id: '100100', x: 512, y: 288 }));
+      f.contentWindow.androidCommand.jsCallback('game:311,' + JSON.stringify({ id: '100100', x: 380, y: 288 }));
+      await new Promise((r) => setTimeout(r, 150));
+      const posBefore481 = { x: window.__MAGIA_STAGE_RUNTIME__.currentL2d?.x, y: window.__MAGIA_STAGE_RUNTIME__.currentL2d?.y };
       f.contentWindow.androidCommand.jsCallback('game:481,' + JSON.stringify({
         id: '100100',
-        x: 512,
-        y: 288,
+        x: 123,
+        y: 456,
         type: 1,
         voice: 'vo_char_1001_00_01',
         text: longText,
         txtVisible: true,
       }));
       await new Promise((r) => setTimeout(r, 300));
+      const posAfter481 = { x: window.__MAGIA_STAGE_RUNTIME__.currentL2d?.x, y: window.__MAGIA_STAGE_RUNTIME__.currentL2d?.y };
       const sr = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
       const capEl = document.getElementById('stageCaptionText');
       const rendered = capEl ? capEl.textContent : '';
@@ -1090,12 +1093,20 @@ async function runM2FeatureSmoke(ctx: {
       const preservedTail = rendered.replace(/\\n/g, '').includes('【完整保留】');
       return {
         activeL2dId: sr.activeL2dId,
+        posBefore481,
+        posAfter481,
+        posUnchanged: posBefore481.x === 380 && posAfter481.x === 380 && posAfter481.y === 288,
         lineCount,
         preservedTail,
         captionLines: sr.lastCaption && sr.lastCaption.lines,
       };
     })()`);
-    if (captionCheck.activeL2dId !== '100100' || captionCheck.lineCount < 4 || !captionCheck.preservedTail) {
+    if (
+      captionCheck.activeL2dId !== '100100' ||
+      !captionCheck.posUnchanged ||
+      captionCheck.lineCount < 4 ||
+      !captionCheck.preservedTail
+    ) {
       throw new Error(`Live2D/ArchiveCaption check failed: ${JSON.stringify(captionCheck)}`);
     }
     checks.archiveCaption = captionCheck;
