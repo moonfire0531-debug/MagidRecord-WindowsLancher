@@ -62,6 +62,20 @@
   </main>
 
   <div id="shellToast" class="hidden"></div>
+
+  <!-- Desktop EditBox modal for command 90 (DATA_OPEN_EDIT_BOX) -->
+  <div id="editBoxModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-title">文本输入</div>
+      <input id="editBoxInput" type="text" autocomplete="off" />
+      <div id="editBoxHint" class="modal-hint"></div>
+      <div class="modal-actions">
+        <button id="editBoxCancelBtn" type="button" class="secondary">取消</button>
+        <button id="editBoxOkBtn" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/_shell/shell.js"></script>
 </body>
 </html>

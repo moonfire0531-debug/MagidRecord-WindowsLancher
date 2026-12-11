@@ -135,10 +135,22 @@ test('web-middleware full 15-patch pipeline against real 1.7.7 runtime-assets', 
   assert.equal(statsAfter.hits, statsBefore.hits + 1);
   assert.equal(statsAfter.misses, statsBefore.misses);
 
-  // 12. Hot reloadZipVfs resets cache and remounts packs
+  // 12. Hot reloadZipVfs resets cache and remounts all 18 packs (including voice/movie)
   const reloaded = resolver.reloadZipVfs();
-  assert.ok(reloaded.packCount >= 14);
+  assert.equal(reloaded.packCount, 18);
   assert.equal(resolver.getCacheStats().size, 0);
+
+  // 13. Native resource queries & T1 6-prefix Base64 fallback rules
+  assert.equal(resolver.hasNativeResource('resource/sound_native/bgm/bgm00_system01_hca.hca'), true);
+  assert.equal(resolver.hasNativeResource('resource/movie/char/movie_1001_1.usm'), true);
+  assert.equal(resolver.hasNativeResource('resource/image_native/live2d_v4/100100/model.model3.json'), true);
+  assert.equal(resolver.hasNativeResource('resource/sound_native/se/magireco.acb'), true);
+  assert.equal(resolver.hasNativeResource('resource/does_not_exist_12345.bin'), false);
+  assert.equal(
+    resolver.resolveBase64FallbackPath('resource/image_native/art/icon_skill_9999.png'),
+    'resource/image_native/art/icon_skill_xxxx.png'
+  );
+  assert.ok(indexHtml.includes('/magica/css/test/isBrowser.css'));
 });
 
 test('TransformCache deduplicates by (path, sha256) and evicts oldest beyond maxEntries', () => {

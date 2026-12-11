@@ -114,15 +114,26 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
   // Layers 1-4 (high-priority extracted/override roots checked BEFORE external pack ZIPs)
   const highPriorityRoots = [
     options.overridesDir ? path.join(path.resolve(options.overridesDir), 'magica') : null,
+    options.overridesDir ? path.join(path.resolve(options.overridesDir), 'madomagi') : null,
     path.join(apkMagia, 'shared-localization', 'files', 'magica'),
     path.join(supplements, 'frontend-supplement', 'files'),
     path.join(apkOffline, 'frontend'),
+    // High-priority targeted native repairs shipped with v1.7.7 APK (e.g. matsuri-motion0, font-char-repair)
+    path.join(apkOffline, 'matsuri-motion0', 'files', 'madomagi'),
+    path.join(apkOffline, 'font-char-repair', 'files', 'madomagi'),
+    path.join(apkOffline, 'atlas-repair', 'files', 'madomagi'),
+    path.join(apkOffline, 'card10052', 'files', 'madomagi'),
   ].filter((p): p is string => Boolean(p));
 
   // Layers 6-7 (recovery & APK raw assets checked AFTER external pack ZIPs)
   const fallbackRoots = [
     path.join(apkOffline, 'recovered-resources', 'files', 'magica'),
+    path.join(apkOffline, 'recovered-resources', 'files', 'madomagi'),
+    path.join(apkOffline, 'nanoha-native', 'files', 'madomagi'),
+    path.join(apkOffline, 'prologue-repair', 'files', 'madomagi'),
+    path.join(apkOffline, 'spfx-repair', 'files', 'madomagi'),
     path.join(supplements, 'recovered-resources', 'files', 'magica'),
+    path.join(supplements, 'recovered-resources', 'files', 'madomagi'),
     apkAssets,
   ];
 
@@ -159,6 +170,73 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
 
   function resolveFileInRoots(rel: string): string | null {
     return resolveFileInList(lookupRoots, rel);
+  }
+
+  function normalizeNativeRel(relPath: string): string | null {
+    const cleaned = safeRelative(relPath);
+    if (!cleaned) return null;
+    if (cleaned.startsWith('madomagi/')) return cleaned.slice('madomagi/'.length);
+    if (cleaned.startsWith('magica/')) return cleaned.slice('magica/'.length);
+    return cleaned;
+  }
+
+  function hasRawLayer(rel: string): boolean {
+    if (resolveFileInList(highPriorityRoots, rel)) return true;
+    if (zipVfs.has(rel)) return true;
+    if (resolveFileInList(fallbackRoots, rel)) return true;
+    return false;
+  }
+
+  function hasNativeResource(relPath: string): boolean {
+    const rel = normalizeNativeRel(relPath);
+    if (!rel) return false;
+    if (hasRawLayer(rel)) return true;
+    if (!rel.startsWith('resource/') && hasRawLayer(`resource/${rel}`)) return true;
+    return false;
+  }
+
+  function readNativeResource(relPath: string): { body: Buffer; sourceLayer: string } | null {
+    const rel = normalizeNativeRel(relPath);
+    if (!rel) return null;
+    const direct = readRawLayer(rel);
+    if (direct) return direct;
+    if (!rel.startsWith('resource/')) {
+      return readRawLayer(`resource/${rel}`);
+    }
+    return null;
+  }
+
+  /**
+   * Exact 6-prefix missing placeholder fallback from `web::DataCommand::getBase64` (0xd0f8dc, T1 §3.7).
+   */
+  const BASE64_FALLBACK_RULES: ReadonlyArray<{
+    readonly prefix: string;
+    readonly tailOffset: number;
+    readonly count: number;
+    readonly mask: string;
+  }> = [
+    { prefix: 'resource/image_native/art/', tailOffset: 8, count: 4, mask: 'xxxx' },
+    { prefix: 'resource/image_native/card/image/', tailOffset: 11, count: 5, mask: 'xxxxx' },
+    { prefix: 'resource/image_native/card/frame/', tailOffset: 5, count: 1, mask: 'x' },
+    { prefix: 'resource/image_native/chara/', tailOffset: 10, count: 4, mask: 'xxxx' },
+    { prefix: 'resource/image_native/gift/', tailOffset: 7, count: 3, mask: 'xxx' },
+    { prefix: 'resource/image_native/memoria/', tailOffset: 12, count: 6, mask: 'xxxxxx' },
+  ];
+
+  function resolveBase64FallbackPath(relPath: string): string {
+    const rel = normalizeNativeRel(relPath);
+    if (!rel) return relPath;
+    if (hasRawLayer(rel)) return rel;
+    if (resolveSaveEditorIconFallback(rel)) return rel;
+
+    for (const rule of BASE64_FALLBACK_RULES) {
+      if (rel.startsWith(rule.prefix) && rel.length >= rule.tailOffset) {
+        const start = rel.length - rule.tailOffset;
+        const masked = rel.slice(0, start) + rule.mask + rel.slice(start + rule.count);
+        if (hasRawLayer(masked)) return masked;
+      }
+    }
+    return rel;
   }
 
   function readRawLayer(rel: string): { body: Buffer; sourceLayer: string } | null {
@@ -513,6 +591,7 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
       }
       let html = fs.readFileSync(indexFile, 'utf8');
       const injection =
+        '<link rel="stylesheet" href="/magica/css/test/isBrowser.css" />' +
         '<script>window.__MAGIA_OFFLINE_DOCUMENT__=true;</script>' +
         `<script>${getRemainingDisplayBootstrapScript()}</script>` +
         `<script src="${bridgeScriptUrl}"></script>` +
@@ -613,6 +692,9 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
   return {
     resolveMagica,
     resolveLicenseHtml,
+    hasNativeResource,
+    readNativeResource,
+    resolveBase64FallbackPath,
     getCatalogPath: () => path.join(apkOffline, 'catalog.json'),
     getCalendarPath: () => path.join(apkOffline, 'calendar.json'),
     lookupRoots,

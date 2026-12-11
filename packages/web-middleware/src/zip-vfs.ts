@@ -40,6 +40,10 @@ export const DEFAULT_PACK_PRIORITY: readonly string[] = [
   'cn_base_02.zip',
   'cn_base_01_json.zip',
   'cn_base_00_db.zip',
+  'cn_voice_02_done.zip',
+  'cn_voice_01.zip',
+  'movie2.zip',
+  'movie.zip',
 ];
 
 function normalizePackEntryKeys(rawName: string): string[] {
@@ -114,8 +118,25 @@ export class ZipVfs {
       }
       if (eocdOffset < 0) return;
 
-      const cdSize = tail.readUInt32LE(eocdOffset + 12);
-      const cdOffset = tail.readUInt32LE(eocdOffset + 16);
+      let cdSize = tail.readUInt32LE(eocdOffset + 12);
+      let cdOffset = tail.readUInt32LE(eocdOffset + 16);
+
+      // ZIP64 EOCD fallback when 32-bit fields overflow (0xffffffff)
+      if ((cdSize === 0xffffffff || cdOffset === 0xffffffff) && eocdOffset >= 20) {
+        const locOffset = eocdOffset - 20;
+        if (tail.readUInt32LE(locOffset) === 0x07064b50) {
+          const zip64EocdOffset = Number(tail.readBigUInt64LE(locOffset + 8));
+          if (zip64EocdOffset >= 0 && zip64EocdOffset + 56 <= fileSize) {
+            const z64 = Buffer.allocUnsafe(56);
+            fs.readSync(fd, z64, 0, 56, zip64EocdOffset);
+            if (z64.readUInt32LE(0) === 0x06064b50) {
+              cdSize = Number(z64.readBigUInt64LE(40));
+              cdOffset = Number(z64.readBigUInt64LE(48));
+            }
+          }
+        }
+      }
+
       if (cdOffset + cdSize > fileSize) return;
 
       const cd = Buffer.allocUnsafe(cdSize);

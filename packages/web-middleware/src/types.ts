@@ -27,6 +27,12 @@ export interface TransformCacheStats {
 export interface AssetResolver {
   resolveMagica(relPath: string): AssetResponse;
   resolveLicenseHtml(): AssetResponse | null;
+  /** Checks whether a native resource exists in any VFS layer (disk or 18-pack ZipVfs) */
+  hasNativeResource(relPath: string): boolean;
+  /** Reads raw bytes of a native resource from VFS without running web JS/HTML patches */
+  readNativeResource(relPath: string): { body: Buffer; sourceLayer: string } | null;
+  /** Resolves a `60 DATA_GET_BASE64` relative path with T1 6-prefix missing placeholder fallback */
+  resolveBase64FallbackPath(relPath: string): string;
   getCatalogPath(): string;
   getCalendarPath(): string;
   readonly lookupRoots: readonly string[];

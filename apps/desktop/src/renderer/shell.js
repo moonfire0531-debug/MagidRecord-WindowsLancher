@@ -17,9 +17,89 @@
   const devToolsBtn = document.getElementById('devToolsBtn');
   const statusBadge = document.getElementById('statusBadge');
   const shellToast = document.getElementById('shellToast');
+  const editBoxModal = document.getElementById('editBoxModal');
+  const editBoxInput = document.getElementById('editBoxInput');
+  const editBoxHint = document.getElementById('editBoxHint');
+  const editBoxOkBtn = document.getElementById('editBoxOkBtn');
+  const editBoxCancelBtn = document.getElementById('editBoxCancelBtn');
 
   let activeBgSlot = 'A';
   let toastTimer = null;
+  let fontCharSet = null;
+
+  function ensureFontCharSet() {
+    if (fontCharSet !== null) return fontCharSet;
+    const raw =
+      window.MagiaDesktop && typeof window.MagiaDesktop.getFontCharWhitelist === 'function'
+        ? window.MagiaDesktop.getFontCharWhitelist()
+        : '';
+    if (!raw) {
+      fontCharSet = new Set();
+      return fontCharSet;
+    }
+    const set = new Set();
+    for (const ch of raw) {
+      set.add(ch.codePointAt(0));
+    }
+    fontCharSet = set;
+    return fontCharSet;
+  }
+
+  function validateEditBoxText(text) {
+    const whitelist = ensureFontCharSet();
+    if (!whitelist || whitelist.size === 0) return true;
+    for (const ch of String(text || '')) {
+      const cp = ch.codePointAt(0);
+      if (cp !== undefined && cp !== 0x0a && cp !== 0x0d && !whitelist.has(cp)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function openDesktopEditBox(opts, done) {
+    const initText = typeof opts?.text === 'string' ? opts.text : '';
+    const maxLength = Number(opts?.maxLength) > 0 ? Number(opts.maxLength) : 256;
+    editBoxInput.value = initText;
+    editBoxInput.maxLength = maxLength;
+    editBoxHint.textContent = maxLength < 256 ? `最多 ${maxLength} 个字符` : '';
+    editBoxModal.classList.remove('hidden');
+    setTimeout(() => {
+      editBoxInput.focus();
+      editBoxInput.select();
+    }, 10);
+
+    const cleanup = () => {
+      editBoxModal.classList.add('hidden');
+      editBoxOkBtn.onclick = null;
+      editBoxCancelBtn.onclick = null;
+      editBoxInput.onkeydown = null;
+    };
+
+    editBoxOkBtn.onclick = () => {
+      const value = editBoxInput.value;
+      cleanup();
+      if (!validateEditBoxText(value)) {
+        done({
+          resultCode: 'error',
+          title: 'エラー',
+          errorTxt: '使用禁止文字列が含まれています。',
+        });
+      } else {
+        done({ resultCode: 'success', text: value });
+      }
+    };
+
+    editBoxCancelBtn.onclick = () => {
+      cleanup();
+      done({ resultCode: 'cancel', text: initText });
+    };
+
+    editBoxInput.onkeydown = (e) => {
+      if (e.key === 'Enter') editBoxOkBtn.click();
+      if (e.key === 'Escape') editBoxCancelBtn.click();
+    };
+  }
 
   function updateStageScale() {
     const rect = viewportHost.getBoundingClientRect();
@@ -100,6 +180,71 @@
     },
     clipboardGet() {
       return window.MagiaDesktop ? window.MagiaDesktop.clipboardGet() : '';
+    },
+    assetExists(paths) {
+      return window.MagiaDesktop && typeof window.MagiaDesktop.assetExists === 'function'
+        ? window.MagiaDesktop.assetExists(paths)
+        : false;
+    },
+    resolveBase64Paths(map) {
+      return window.MagiaDesktop && typeof window.MagiaDesktop.resolveBase64Paths === 'function'
+        ? window.MagiaDesktop.resolveBase64Paths(map)
+        : null;
+    },
+    getDownloadConfig() {
+      return window.MagiaDesktop && typeof window.MagiaDesktop.getDownloadConfig === 'function'
+        ? window.MagiaDesktop.getDownloadConfig()
+        : { voice: 1, movie: 1 };
+    },
+    setDownloadConfig(patch) {
+      return window.MagiaDesktop && typeof window.MagiaDesktop.setDownloadConfig === 'function'
+        ? window.MagiaDesktop.setDownloadConfig(patch)
+        : { voice: 1, movie: 1 };
+    },
+    openEditBox(opts, done) {
+      openDesktopEditBox(opts, done);
+    },
+    stageL2dCommand(code, payload, callbacks) {
+      if (code === 312) {
+        stageL2dInfo.classList.add('hidden');
+        stageCaptionBox.classList.add('hidden');
+        return;
+      }
+      if (payload) {
+        if (payload.id) {
+          stageL2dInfo.textContent = `Live2D: ${payload.id}`;
+          stageL2dInfo.classList.remove('hidden');
+        }
+        if (payload.text) {
+          stageCaptionBox.textContent = String(payload.text).replace(/@/g, '\n');
+          stageCaptionBox.classList.remove('hidden');
+        }
+      }
+      if (code === 481 && callbacks) {
+        const voice = payload && typeof payload.voice === 'string' ? payload.voice : '';
+        callbacks.emitWithArg('nativeCallback', voice);
+      }
+    },
+    audioCommand(code, payloadRaw, callbacks) {
+      const conf =
+        window.MagiaDesktop && typeof window.MagiaDesktop.getSoundConfig === 'function'
+          ? window.MagiaDesktop.getSoundConfig()
+          : { bgm: 0.8, se: 0.8, voice: 1.0 };
+      if (code === 104 && window.MagiaDesktop) {
+        window.MagiaDesktop.setSoundConfig({ bgm: Number(payloadRaw) });
+      } else if (code === 114 && window.MagiaDesktop) {
+        window.MagiaDesktop.setSoundConfig({ se: Number(payloadRaw) });
+      } else if (code === 124 && window.MagiaDesktop) {
+        window.MagiaDesktop.setSoundConfig({ voice: Number(payloadRaw) });
+      } else if (code === 105 && callbacks) {
+        callbacks.emitWithArg(payloadRaw.trim() || 'nativeCallback', { bgm: conf.bgm });
+      } else if (code === 115 && callbacks) {
+        callbacks.emitWithArg(payloadRaw.trim() || 'nativeCallback', { se: conf.se });
+      } else if (code === 125 && callbacks) {
+        callbacks.emitWithArg(payloadRaw.trim() || 'nativeCallback', { vo: conf.voice });
+      } else if (code === 120 && callbacks) {
+        callbacks.emitNoArg('nativeCallback');
+      }
     },
   };
 

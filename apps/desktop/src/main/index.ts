@@ -277,6 +277,54 @@ async function bootstrap(): Promise<void> {
 
   const commandBus = new CommandBus(300);
   let dayControlHidden = false;
+  const userSettingsPath = path.join(userDataDir, 'desktop-settings.json');
+  interface DesktopUserSettings {
+    downloadConfig: { voice: number; movie: number };
+    soundConfig: { bgm: number; se: number; voice: number };
+  }
+  function loadUserSettings(): DesktopUserSettings {
+    const defaults: DesktopUserSettings = {
+      downloadConfig: { voice: 1, movie: 1 },
+      soundConfig: { bgm: 0.8, se: 0.8, voice: 1.0 },
+    };
+    try {
+      if (fs.existsSync(userSettingsPath)) {
+        const raw = JSON.parse(fs.readFileSync(userSettingsPath, 'utf8')) as Partial<DesktopUserSettings>;
+        return {
+          downloadConfig: {
+            voice: raw.downloadConfig?.voice === 0 ? 0 : 1,
+            movie: raw.downloadConfig?.movie === 0 ? 0 : 1,
+          },
+          soundConfig: {
+            bgm: typeof raw.soundConfig?.bgm === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.bgm)) : 0.8,
+            se: typeof raw.soundConfig?.se === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.se)) : 0.8,
+            voice: typeof raw.soundConfig?.voice === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.voice)) : 1.0,
+          },
+        };
+      }
+    } catch {
+      // ignore corrupted settings
+    }
+    return defaults;
+  }
+  const userSettings = loadUserSettings();
+  function saveUserSettings(): void {
+    try {
+      fs.mkdirSync(path.dirname(userSettingsPath), { recursive: true });
+      const tmp = `${userSettingsPath}.tmp.${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify(userSettings, null, 2), 'utf8');
+      fs.renameSync(tmp, userSettingsPath);
+    } catch (err) {
+      console.warn('[Desktop] Failed to save user settings:', err);
+    }
+  }
+  let cachedFontCharWhitelist: string | null = null;
+  function getFontCharWhitelist(): string {
+    if (cachedFontCharWhitelist !== null) return cachedFontCharWhitelist;
+    const hit = resolver.readNativeResource('resource/image_native/scene/input/font_char.txt');
+    cachedFontCharWhitelist = hit ? hit.body.toString('utf8') : '';
+    return cachedFontCharWhitelist;
+  }
 
   const rendererDir = path.resolve(__dirname, '..', 'renderer');
   runningServer = await startDesktopAssetServer({
@@ -341,6 +389,65 @@ async function bootstrap(): Promise<void> {
       }
       if (op === 'clipboardGet') {
         event.returnValue = clipboard.readText();
+        return;
+      }
+      if (op === 'assetExists') {
+        const list = Array.isArray(msg.payload?.paths) ? (msg.payload?.paths as unknown[]) : [];
+        let isExist = false;
+        for (const item of list) {
+          if (typeof item === 'string' && resolver.hasNativeResource(item)) {
+            isExist = true;
+            break;
+          }
+        }
+        event.returnValue = isExist;
+        return;
+      }
+      if (op === 'resolveBase64Paths') {
+        const input = (msg.payload?.map || {}) as Record<string, unknown>;
+        const resolved: Record<string, string> = {};
+        for (const [key, val] of Object.entries(input)) {
+          if (typeof val === 'string') {
+            const rel = resolver.resolveBase64FallbackPath(val);
+            resolved[key] = `/magica/${rel.replace(/^\/+/, '')}`;
+          }
+        }
+        event.returnValue = JSON.stringify(resolved);
+        return;
+      }
+      if (op === 'getDownloadConfig') {
+        event.returnValue = JSON.stringify(userSettings.downloadConfig);
+        return;
+      }
+      if (op === 'setDownloadConfig') {
+        const p = (msg.payload || {}) as { movie?: unknown; voice?: unknown };
+        if (p.movie !== undefined) userSettings.downloadConfig.movie = Number(p.movie) ? 1 : 0;
+        if (p.voice !== undefined) userSettings.downloadConfig.voice = Number(p.voice) ? 1 : 0;
+        saveUserSettings();
+        event.returnValue = JSON.stringify(userSettings.downloadConfig);
+        return;
+      }
+      if (op === 'getSoundConfig') {
+        event.returnValue = JSON.stringify(userSettings.soundConfig);
+        return;
+      }
+      if (op === 'setSoundConfig') {
+        const p = (msg.payload || {}) as { bgm?: unknown; se?: unknown; voice?: unknown };
+        if (typeof p.bgm === 'number' && Number.isFinite(p.bgm)) {
+          userSettings.soundConfig.bgm = Math.max(0, Math.min(1, p.bgm));
+        }
+        if (typeof p.se === 'number' && Number.isFinite(p.se)) {
+          userSettings.soundConfig.se = Math.max(0, Math.min(1, p.se));
+        }
+        if (typeof p.voice === 'number' && Number.isFinite(p.voice)) {
+          userSettings.soundConfig.voice = Math.max(0, Math.min(1, p.voice));
+        }
+        saveUserSettings();
+        event.returnValue = JSON.stringify(userSettings.soundConfig);
+        return;
+      }
+      if (op === 'getFontCharWhitelist') {
+        event.returnValue = getFontCharWhitelist();
         return;
       }
       event.returnValue = JSON.stringify({ status: 400, body: { errorCode: 'unknown_sync_op' } });

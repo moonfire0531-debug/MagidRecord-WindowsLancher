@@ -54,6 +54,57 @@ const desktopHostApi = {
   toggleDevTools: () => ipcRenderer.invoke('magia:toggleDevTools'),
   clipboardSet: (text: string) => Boolean(syncCall('clipboardSet', { text })),
   clipboardGet: () => String(syncCall('clipboardGet') ?? ''),
+  assetExists: (paths: readonly string[]) => Boolean(syncCall('assetExists', { paths })),
+  resolveBase64Paths: (map: Record<string, string>) => {
+    try {
+      return JSON.parse(String(syncCall('resolveBase64Paths', { map }) || '{}')) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  },
+  getDownloadConfig: () => {
+    try {
+      return JSON.parse(String(syncCall('getDownloadConfig') || '{"voice":1,"movie":1}')) as {
+        voice: number;
+        movie: number;
+      };
+    } catch {
+      return { voice: 1, movie: 1 };
+    }
+  },
+  setDownloadConfig: (patch: { movie?: number; voice?: number }) => {
+    try {
+      return JSON.parse(String(syncCall('setDownloadConfig', patch) || '{"voice":1,"movie":1}')) as {
+        voice: number;
+        movie: number;
+      };
+    } catch {
+      return { voice: 1, movie: 1 };
+    }
+  },
+  getSoundConfig: () => {
+    try {
+      return JSON.parse(String(syncCall('getSoundConfig') || '{"bgm":0.8,"se":0.8,"voice":1.0}')) as {
+        bgm: number;
+        se: number;
+        voice: number;
+      };
+    } catch {
+      return { bgm: 0.8, se: 0.8, voice: 1.0 };
+    }
+  },
+  setSoundConfig: (patch: { bgm?: number; se?: number; voice?: number }) => {
+    try {
+      return JSON.parse(String(syncCall('setSoundConfig', patch) || '{"bgm":0.8,"se":0.8,"voice":1.0}')) as {
+        bgm: number;
+        se: number;
+        voice: number;
+      };
+    } catch {
+      return { bgm: 0.8, se: 0.8, voice: 1.0 };
+    }
+  },
+  getFontCharWhitelist: () => String(syncCall('getFontCharWhitelist') ?? ''),
   logCommand: (rawCmd: string) => ipcRenderer.send('magia:logCommand', rawCmd),
   notifySmokeResult: (result: unknown) => ipcRenderer.send('magia:smokeResult', result),
 };
