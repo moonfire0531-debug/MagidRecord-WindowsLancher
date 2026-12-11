@@ -58,6 +58,7 @@
       this.activeVoices = new Map(); // voiceName -> { source, onEndedCallbacks: [] }
 
       // Movie state machine
+      this.movieSeq = 0;
       this.movieState = {
         active: false,
         state: 0, // 0=IDLE, 1=PREPARING, 3=PLAYING
@@ -135,19 +136,30 @@
 
     _bindMovieUi() {
       if (!this.movieOverlay) return;
-      const onTap = (e) => {
+      this.movieOverlay.addEventListener('pointerup', (e) => {
+        if (e && e.target === this.movieSkipBtn) return;
         if (e) e.stopPropagation();
-        this._handleMovieTap();
-      };
-      this.movieOverlay.addEventListener('pointerup', onTap);
+        this._handleMovieTap(false);
+      });
       if (this.movieSkipBtn) {
-        this.movieSkipBtn.addEventListener('click', onTap);
+        this.movieSkipBtn.addEventListener('click', (e) => {
+          if (e) e.stopPropagation();
+          this._handleMovieTap(true);
+        });
       }
       if (this.movieVideo) {
         this.movieVideo.addEventListener('playing', () => {
           if (!this.movieState.active) return;
           this.movieState.state = 3;
           if (this.movieFreezeCanvas) this.movieFreezeCanvas.classList.add('hidden');
+          if (this.movieTouchPrompt) {
+            if (this.movieState.hasCuePoint) {
+              this.movieTouchPrompt.textContent = '点击屏幕继续';
+              this.movieTouchPrompt.classList.remove('hidden');
+            } else {
+              this.movieTouchPrompt.classList.add('hidden');
+            }
+          }
         });
         this.movieVideo.addEventListener('ended', () => {
           if (!this.movieState.active) return;
@@ -612,6 +624,24 @@
         }
       }
 
+      const mySeq = ++this.movieSeq;
+      // Show overlay immediately with subtle decoding notice during first-time USM->WebM conversion
+      this.movieState = {
+        active: true,
+        state: 1,
+        enableSkip,
+        hasCuePoint: false,
+        isSkipping: false,
+        queue: [],
+        onFinish: onFinish || null,
+      };
+      if (this.movieOverlay) this.movieOverlay.classList.remove('hidden');
+      if (this.movieSkipBtn) this.movieSkipBtn.classList.toggle('hidden', !enableSkip);
+      if (this.movieTouchPrompt) {
+        this.movieTouchPrompt.textContent = '影片加载中…';
+        this.movieTouchPrompt.classList.remove('hidden');
+      }
+
       // Resolve parts via main process media server
       const mode = code === 361 ? 'char' : 'direct';
       let resolved = null;
@@ -625,28 +655,17 @@
         resolved = null;
       }
 
+      if (mySeq !== this.movieSeq || !this.movieState.active) return;
+
       if (!resolved || !resolved.ok || !Array.isArray(resolved.parts) || resolved.parts.length === 0) {
-        // Missing movie -> immediate callback so WebView never hangs
-        if (onFinish) onFinish();
+        // Missing movie -> hide overlay & immediate callback so WebView never hangs
+        this.stopMovie(true);
         return;
       }
 
       this.diagnostics.lastMovie = { code, rawPath, parts: resolved.parts.length };
       this.diagnostics.moviePlays += 1;
-
-      this.movieState = {
-        active: true,
-        state: 1,
-        enableSkip,
-        hasCuePoint: false,
-        isSkipping: false,
-        queue: resolved.parts.slice(),
-        onFinish: onFinish || null,
-      };
-
-      if (this.movieOverlay) this.movieOverlay.classList.remove('hidden');
-      if (this.movieSkipBtn) this.movieSkipBtn.classList.toggle('hidden', !enableSkip);
-      if (this.movieTouchPrompt) this.movieTouchPrompt.classList.add('hidden');
+      this.movieState.queue = resolved.parts.slice();
 
       await this._playNextMoviePart();
     }
@@ -700,9 +719,13 @@
       }
     }
 
-    _handleMovieTap() {
+    _handleMovieTap(fromSkipBtn) {
       const st = this.movieState;
       if (!st.active) return;
+      if (fromSkipBtn && st.enableSkip) {
+        this.stopMovie(true);
+        return;
+      }
       // Exact T3 skip condition: !isSkipping && state != 1 (PREPARING) && (enableSkip || hasCuePoint)
       if (!st.isSkipping && st.state !== 1 && (st.enableSkip || st.hasCuePoint)) {
         st.isSkipping = true;
@@ -716,6 +739,7 @@
     }
 
     stopMovie(fireCallback) {
+      this.movieSeq += 1;
       const cb = this.movieState.onFinish;
       this.movieState.active = false;
       this.movieState.state = 0;

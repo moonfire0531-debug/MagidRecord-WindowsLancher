@@ -1235,31 +1235,43 @@ async function runM2FeatureSmoke(ctx: {
     }
     checks.emotionBoard = emotionCheck;
 
-    // 5. Video (351) + Gacha (231) exact callback contracts
+    // 5. Video (361 chara movie + 351 OP movie real WebM frame decode) + Gacha (231) exact callback contracts
     const videoAndGachaCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
       const f = document.getElementById('gameFrame');
-      // 351 playMovie -> skip -> 0-arg nativeCallback
-      let videoCbCount = 0;
-      let videoCbArgsLen = -1;
+      const vid = document.getElementById('movieVideo');
+      const ov = document.getElementById('movieOverlay');
       const origCb = f.contentWindow.nativeCallback;
-      f.contentWindow.nativeCallback = function () {
-        videoCbCount += 1;
-        videoCbArgsLen = arguments.length;
-      };
-      f.contentWindow.androidCommand.jsCallback('game:361,movie_1001.usm');
-      const vDeadline = Date.now() + 10000;
-      while (document.getElementById('movieOverlay').classList.contains('hidden') && Date.now() < vDeadline) {
-        await new Promise((r) => setTimeout(r, 80));
+
+      async function verifyMovieCmd(cmdStr) {
+        let cbCount = 0;
+        let cbArgsLen = -1;
+        f.contentWindow.nativeCallback = function () {
+          cbCount += 1;
+          cbArgsLen = arguments.length;
+        };
+        f.contentWindow.androidCommand.jsCallback(cmdStr);
+        const rDeadline = Date.now() + 20000;
+        while ((ov.classList.contains('hidden') || vid.readyState < 2 || vid.videoWidth === 0) && Date.now() < rDeadline) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const info = {
+          shown: !ov.classList.contains('hidden'),
+          readyState: vid.readyState,
+          videoWidth: vid.videoWidth,
+          videoHeight: vid.videoHeight,
+          duration: Number.isFinite(vid.duration) ? Math.round(vid.duration * 10) / 10 : 0,
+          errorCode: vid.error ? vid.error.code : null,
+        };
+        document.getElementById('movieSkipBtn').click();
+        await new Promise((r) => setTimeout(r, 150));
+        info.hiddenAfterSkip = ov.classList.contains('hidden');
+        info.cbCount = cbCount;
+        info.cbArgsLen = cbArgsLen;
+        return info;
       }
-      const movieShown = !document.getElementById('movieOverlay').classList.contains('hidden');
-      // Wait briefly for video readyState >= 2 or force-skip if needed
-      const rDeadline = Date.now() + 3000;
-      while (document.getElementById('movieVideo').readyState < 2 && Date.now() < rDeadline) {
-        await new Promise((r) => setTimeout(r, 80));
-      }
-      document.getElementById('movieSkipBtn').click();
-      await new Promise((r) => setTimeout(r, 150));
-      const movieHiddenAfterSkip = document.getElementById('movieOverlay').classList.contains('hidden');
+
+      const charaMovie = await verifyMovieCmd('game:361,movie_1001.usm');
+      const opMovie = await verifyMovieCmd('game:351,resource/movie/other/op_movie2.usm');
 
       // 231 Gacha -> skip -> exact "GachaResult" callback
       let gachaCbArg = null;
@@ -1279,19 +1291,29 @@ async function runM2FeatureSmoke(ctx: {
       f.contentWindow.nativeCallback = origCb;
 
       return {
-        movieShown,
-        movieHiddenAfterSkip,
-        videoCbCount,
-        videoCbArgsLen,
+        charaMovie,
+        opMovie,
         gachaSceneShown,
         gachaCbArg,
       };
     })()`);
     if (
-      !videoAndGachaCheck.movieShown ||
-      !videoAndGachaCheck.movieHiddenAfterSkip ||
-      videoAndGachaCheck.videoCbCount < 1 ||
-      videoAndGachaCheck.videoCbArgsLen !== 0 ||
+      !videoAndGachaCheck.charaMovie.shown ||
+      videoAndGachaCheck.charaMovie.videoWidth < 1280 ||
+      videoAndGachaCheck.charaMovie.readyState < 2 ||
+      videoAndGachaCheck.charaMovie.errorCode !== null ||
+      videoAndGachaCheck.charaMovie.duration < 10 ||
+      !videoAndGachaCheck.charaMovie.hiddenAfterSkip ||
+      videoAndGachaCheck.charaMovie.cbCount < 1 ||
+      videoAndGachaCheck.charaMovie.cbArgsLen !== 0 ||
+      !videoAndGachaCheck.opMovie.shown ||
+      videoAndGachaCheck.opMovie.videoWidth < 1280 ||
+      videoAndGachaCheck.opMovie.readyState < 2 ||
+      videoAndGachaCheck.opMovie.errorCode !== null ||
+      videoAndGachaCheck.opMovie.duration < 80 ||
+      !videoAndGachaCheck.opMovie.hiddenAfterSkip ||
+      videoAndGachaCheck.opMovie.cbCount < 1 ||
+      videoAndGachaCheck.opMovie.cbArgsLen !== 0 ||
       !videoAndGachaCheck.gachaSceneShown ||
       videoAndGachaCheck.gachaCbArg !== 'GachaResult'
     ) {

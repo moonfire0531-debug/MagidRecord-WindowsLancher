@@ -86,11 +86,11 @@ function decryptVideoChunkInPlace(buf: Buffer, masks: ManaMasks): void {
   if (payloadLen < 0x200) return;
 
   const vm2 = new Uint8Array(masks.videoMask2);
-  // Reverse pass from 0x100 to end
+  // Reverse pass from 0x100 to end (XOR feedback uses original videoMask2)
   for (let i = 0x100; i < payloadLen; i++) {
     const idx = i & 0x1f;
     buf[dataOffset + i] ^= vm2[idx];
-    vm2[idx] = (buf[dataOffset + i] ^ vm2[idx]) & 0xff;
+    vm2[idx] = (buf[dataOffset + i] ^ masks.videoMask2[idx]) & 0xff;
   }
 
   // Forward pass over first 0x100 bytes using rolling videoMask1
@@ -108,23 +108,6 @@ function decryptAudioChunkInPlace(buf: Buffer, masks: ManaMasks): void {
   for (let i = 0x140; i < size; i++) {
     buf[i] ^= masks.audioMask[i & 0x1f];
   }
-}
-
-function isPlaintextVideoStream(chunk: Buffer): boolean {
-  if (chunk.length < 4) return true;
-  // H.264 Annex-B start code 00 00 00 01 or 00 00 01
-  if (chunk[0] === 0 && chunk[1] === 0 && ((chunk[2] === 0 && chunk[3] === 1) || chunk[2] === 1)) {
-    return true;
-  }
-  // VP9 IVF header "DKIF"
-  if (chunk[0] === 0x44 && chunk[1] === 0x4b && chunk[2] === 0x49 && chunk[3] === 0x46) {
-    return true;
-  }
-  // MPEG-1/2 start code 00 00 01 B3 / BA
-  if (chunk[0] === 0 && chunk[1] === 0 && chunk[2] === 1 && (chunk[3] === 0xb3 || chunk[3] === 0xba)) {
-    return true;
-  }
-  return false;
 }
 
 function detectVideoExt(buf: Buffer): '.h264' | '.ivf' | '.m2v' {
@@ -173,7 +156,9 @@ export function demuxUsmBuffer(usm: Buffer, manaKey: bigint = MAGIA_CRI_MANA_KEY
   const videoChunks: Buffer[] = [];
   const audioChunks: Buffer[] = [];
   let hasCuePoint = false;
-  let detectedEncrypted: boolean | null = null;
+  // CRI Mana encryption intentionally leaves bytes 0x00..0x3F of @SFV plaintext (start codes / "DKIF"),
+  // so header inspection cannot distinguish encrypted vs plaintext. Whenever manaKey != 0n, decrypt!
+  const shouldDecrypt = manaKey !== 0n;
   const masks = buildCriManaMasks(manaKey);
 
   let off = 0;
@@ -198,16 +183,13 @@ export function demuxUsmBuffer(usm: Buffer, manaKey: bigint = MAGIA_CRI_MANA_KEY
     } else if (dataType === 0 && payloadLen > 0) {
       if (sig === '@SFV') {
         const chunk = Buffer.from(usm.subarray(start, start + payloadLen));
-        if (detectedEncrypted === null) {
-          detectedEncrypted = !isPlaintextVideoStream(chunk);
-        }
-        if (detectedEncrypted) {
+        if (shouldDecrypt) {
           decryptVideoChunkInPlace(chunk, masks);
         }
         videoChunks.push(chunk);
       } else if (sig === '@SFA') {
         const chunk = Buffer.from(usm.subarray(start, start + payloadLen));
-        if (detectedEncrypted) {
+        if (shouldDecrypt) {
           decryptAudioChunkInPlace(chunk, masks);
         }
         audioChunks.push(chunk);
@@ -226,6 +208,6 @@ export function demuxUsmBuffer(usm: Buffer, manaKey: bigint = MAGIA_CRI_MANA_KEY
     audioData,
     audioExt: detectAudioExt(audioData),
     hasCuePoint,
-    encrypted: Boolean(detectedEncrypted),
+    encrypted: shouldDecrypt,
   };
 }

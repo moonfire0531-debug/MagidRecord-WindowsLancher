@@ -100,16 +100,29 @@ export class MediaDecoderService {
   }
 
   /**
-   * Discovers character movie multipart sequence (`<stem>_1.usm`, `<stem>_2.usm`, ...) per T3 `361`
-   * (`MovieSceneLayer::RegistCharaMovieList` `0xb786dc`). Falls back to direct path if no `_1` part exists.
+   * Discovers character movie sequence per T3 `361` (`web::SceneCommand::pushSceneMovieChar` +
+   * `MovieSceneLayer::RegistCharaMovieList`):
+   * 1. First pushes the primary clip `<prefixed>` (e.g. `resource/movie/char/movie_1001.usm`),
+   * 2. Then appends sequential continuation parts `<stem>_1.usm`, `<stem>_2.usm`, ...
    */
   public discoverCharaMovieParts(rawInput: string): string[] {
     const clean = sanitizeKey(rawInput);
     if (!clean) return [];
     const prefixed = clean.startsWith('resource/') ? clean : `resource/movie/char/${clean}`;
     const stem = prefixed.endsWith('.usm') ? prefixed.slice(0, -4) : prefixed;
+    const primaryUsm = prefixed.endsWith('.usm') ? prefixed : `${stem}.usm`;
+
+    // Allow generic .webm/.mp4 override for expansion packs
+    for (const g of GENERIC_VIDEO_EXTS) {
+      if (this.resolver.hasNativeResource(`${stem}${g.ext}`)) {
+        return [`${stem}${g.ext}`];
+      }
+    }
 
     const parts: string[] = [];
+    if (this.resolver.hasNativeResource(primaryUsm)) {
+      parts.push(primaryUsm);
+    }
     for (let i = 1; i <= 32; i++) {
       const candidate = `${stem}_${i}.usm`;
       if (this.resolver.hasNativeResource(candidate)) {
@@ -118,18 +131,7 @@ export class MediaDecoderService {
         break;
       }
     }
-    if (parts.length > 0) return parts;
-
-    // Also allow generic .mp4/.webm override or single unsplit .usm
-    for (const g of GENERIC_VIDEO_EXTS) {
-      if (this.resolver.hasNativeResource(`${stem}${g.ext}`)) {
-        return [`${stem}${g.ext}`];
-      }
-    }
-    if (this.resolver.hasNativeResource(prefixed)) {
-      return [prefixed];
-    }
-    return [];
+    return parts;
   }
 
   public hasMovie(rawPath: string): boolean {
@@ -511,7 +513,9 @@ export class MediaDecoderService {
     }
     if (!usmHit) return null;
 
-    const cacheKey = `movie:usm:${sourcePath}`;
+    // Output Electron-native WebM (VP9 copy for .ivf / VP8 transcode for .h264 + Opus audio),
+    // because official prebuilt Electron ships open-source Chromium codecs without H.264/AAC.
+    const cacheKey = `movie:usm:webm2:${sourcePath}`;
     const cached = this.cache.get(cacheKey);
     if (cached) {
       return {
@@ -519,7 +523,7 @@ export class MediaDecoderService {
         sourcePath,
         cacheRelPath: cached.relPath,
         filePath: cached.filePath,
-        mime: 'video/mp4',
+        mime: 'video/webm',
         hasCuePoint: Boolean(cached.meta.hasCuePoint),
         encrypted: Boolean(cached.meta.encrypted),
         fromCache: true,
@@ -534,9 +538,9 @@ export class MediaDecoderService {
     const videoTmp = path.join(workDir, `video${demuxed.videoExt}`);
     const audioRawTmp = path.join(workDir, `audio${demuxed.audioExt || '.adx'}`);
     const audioWavTmp = path.join(workDir, 'audio.wav');
-    const relPath = `video/mov_${sha1Short(sourcePath)}.mp4`;
+    const relPath = `video/mov_${sha1Short(sourcePath)}_v2.webm`;
     const outPath = path.join(this.cacheDir, relPath);
-    const tmpMp4 = `${outPath}.tmp.${process.pid}.mp4`;
+    const tmpWebm = `${outPath}.tmp.${process.pid}.webm`;
 
     try {
       fs.writeFileSync(videoTmp, demuxed.videoData);
@@ -562,20 +566,37 @@ export class MediaDecoderService {
         ffArgs.push('-i', audioWavTmp);
       }
 
-      if (demuxed.videoExt === '.h264') {
+      if (demuxed.videoExt === '.ivf') {
+        // VP9 IVF streams (OP/ED/story movies) remux losslessly into WebM in <1s
         ffArgs.push('-c:v', 'copy');
       } else {
-        ffArgs.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p');
+        // H.264 / MPEG streams transcode quickly to Electron-native VP8 WebM
+        ffArgs.push(
+          '-c:v',
+          'libvpx',
+          '-deadline',
+          'realtime',
+          '-cpu-used',
+          '8',
+          '-threads',
+          '8',
+          '-crf',
+          '10',
+          '-b:v',
+          '4M',
+          '-pix_fmt',
+          'yuv420p'
+        );
       }
       if (hasDecodedAudio) {
-        ffArgs.push('-c:a', 'aac', '-b:a', '160k', '-shortest');
+        ffArgs.push('-c:a', 'libopus', '-b:a', '160k', '-shortest');
       } else {
         ffArgs.push('-an');
       }
-      ffArgs.push('-movflags', '+faststart', tmpMp4);
+      ffArgs.push(tmpWebm);
 
       await execFileAsync(this.ffmpegPath, ffArgs, { windowsHide: true });
-      fs.renameSync(tmpMp4, outPath);
+      fs.renameSync(tmpWebm, outPath);
 
       this.cache.put(cacheKey, relPath, {
         hasCuePoint: demuxed.hasCuePoint,
@@ -587,7 +608,7 @@ export class MediaDecoderService {
         sourcePath,
         cacheRelPath: relPath,
         filePath: outPath,
-        mime: 'video/mp4',
+        mime: 'video/webm',
         hasCuePoint: demuxed.hasCuePoint,
         encrypted: demuxed.encrypted,
         fromCache: false,
@@ -598,7 +619,7 @@ export class MediaDecoderService {
         fs.rmSync(workDir, { recursive: true, force: true });
       } catch {}
       try {
-        if (fs.existsSync(tmpMp4)) fs.unlinkSync(tmpMp4);
+        if (fs.existsSync(tmpWebm)) fs.unlinkSync(tmpWebm);
       } catch {}
     }
   }

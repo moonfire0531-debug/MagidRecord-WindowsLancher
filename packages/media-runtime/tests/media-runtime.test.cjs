@@ -98,17 +98,25 @@ test('MediaDecoderService decodes real BGM HCA (with sample loop points), ACB SE
   assert.ok(vo && vo.ok, 'Voice decode should succeed');
   assert.ok(vo.durationSeconds > 0.2);
 
-  // 4. Real character USM multipart discovery + demux + MP4 transcode
+  // 4. Real character USM multipart discovery (primary first, then _1) + CRI Mana decrypt + WebM transcode
   const parts = svc.discoverCharaMovieParts('movie_1001.usm');
-  assert.ok(parts.length >= 1, `expected >=1 chara movie parts for movie_1001.usm, got ${parts.length}`);
-  const usmRaw = resolver.readNativeResource(parts[0]);
+  assert.equal(parts[0], 'resource/movie/char/movie_1001.usm');
+  assert.equal(parts[1], 'resource/movie/char/movie_1001_1.usm');
+  const usmRaw = resolver.readNativeResource(parts[1]);
   assert.ok(usmRaw);
   const demuxed = demuxUsmBuffer(usmRaw.body);
   assert.ok(demuxed.videoData.length > 1024);
   assert.equal(demuxed.videoExt, '.h264');
+  assert.equal(demuxed.encrypted, true);
 
-  const movie = await svc.decodeMovie(parts[0]);
-  assert.ok(movie && movie.ok, 'USM movie decode should succeed');
-  assert.equal(movie.mime, 'video/mp4');
-  assert.ok(fs.statSync(movie.filePath).size > 10000);
+  const movie = await svc.decodeMovie(parts[1]);
+  assert.ok(movie && movie.ok, 'USM chara movie decode should succeed');
+  assert.equal(movie.mime, 'video/webm');
+  assert.ok(fs.statSync(movie.filePath).size > 50000);
+
+  // 5. Real VP9 OP USM (op_movie2.usm) lossless copy to Electron-native WebM
+  const opMovie = await svc.decodeMovie('resource/movie/other/op_movie2.usm');
+  assert.ok(opMovie && opMovie.ok, 'USM OP movie decode should succeed');
+  assert.equal(opMovie.mime, 'video/webm');
+  assert.ok(fs.statSync(opMovie.filePath).size > 1000000);
 });
