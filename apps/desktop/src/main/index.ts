@@ -1352,6 +1352,7 @@ async function runM2FeatureSmoke(ctx: {
       let vWheelMid = 0;
       let vWheelAfter = 0;
       let vDragAfter = 0;
+      let vDragInertiaAfter = 0;
       let vClickSuppressed = false;
       if (vTarget && vCand) {
         vTarget.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
@@ -1360,8 +1361,13 @@ async function runM2FeatureSmoke(ctx: {
         vWheelMid = vCand.entry.scrollCount;
         await new Promise((r) => setTimeout(r, 320));
         vWheelAfter = vCand.entry.scrollCount;
-        // Drag upward (clientY decreases) -> scrolls further down (scrollCount more negative)
+        // Timed flick-drag upward (clientY decreases over ~60ms) -> scrolls further down + natural release inertia
         vTarget.dispatchEvent(new w.PointerEvent('pointerdown', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 320, bubbles: true }));
+        await new Promise((r) => setTimeout(r, 20));
+        vTarget.dispatchEvent(new w.PointerEvent('pointermove', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 285, bubbles: true }));
+        await new Promise((r) => setTimeout(r, 20));
+        vTarget.dispatchEvent(new w.PointerEvent('pointermove', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 250, bubbles: true }));
+        await new Promise((r) => setTimeout(r, 20));
         vTarget.dispatchEvent(new w.PointerEvent('pointermove', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 220, bubbles: true }));
         vTarget.dispatchEvent(new w.PointerEvent('pointerup', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 0, clientX: 600, clientY: 220, bubbles: true }));
         vDragAfter = vCand.entry.scrollCount;
@@ -1371,6 +1377,8 @@ async function runM2FeatureSmoke(ctx: {
         vTarget.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
         vTarget.removeEventListener('click', onClick);
         vClickSuppressed = !sawBubbleClick;
+        await new Promise((r) => setTimeout(r, 420));
+        vDragInertiaAfter = vCand.entry.scrollCount;
       }
 
       // Find horizontal tab strip (#btnWrap)
@@ -1409,6 +1417,8 @@ async function runM2FeatureSmoke(ctx: {
         vWheelAfter,
         vSmoothContinuous: vWheelSync === 0 && vWheelMid < 0 && vWheelAfter < vWheelMid,
         vDragAfter,
+        vDragInertiaAfter,
+        vDragHasInertia: vDragInertiaAfter < vDragAfter,
         vClickSuppressed,
         hFound: Boolean(hCand && hCand.kind === 'horizontal'),
         hTargetId: hCand && hCand.entry ? hCand.entry.targetId : null,
@@ -1423,6 +1433,7 @@ async function runM2FeatureSmoke(ctx: {
       !shopScrollCheck.vSmoothContinuous ||
       !(shopScrollCheck.vWheelAfter < 0) ||
       !(shopScrollCheck.vDragAfter < shopScrollCheck.vWheelAfter) ||
+      !shopScrollCheck.vDragHasInertia ||
       !shopScrollCheck.vClickSuppressed ||
       !shopScrollCheck.hFound ||
       shopScrollCheck.hWheelDownSync !== 0 ||

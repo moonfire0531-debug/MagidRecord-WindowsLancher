@@ -1125,9 +1125,18 @@
     return intNext;
   }
 
-  // Smooth rAF-driven exponential ease-out wheel animator (per scroll container)
+  // Smooth rAF-driven exponential ease-out animator (shared by wheel & drag-release inertia)
   var smoothWheelMap = new WeakMap();
-  var SMOOTH_WHEEL_RATE = 18; // per-second decay rate (~90% in 128ms, settles in ~220ms)
+  var SMOOTH_WHEEL_RATE = 18; // per-second decay rate for wheel (~90% in 128ms, settles in ~220ms)
+  var DRAG_INERTIA_RATE = 12; // slightly gentler decay for drag-release coasting (~90% in 190ms)
+  var DRAG_MIN_VELOCITY = 160; // px/s threshold below which drag stops immediately on release
+  var DRAG_MAX_VELOCITY = 2800; // px/s cap so fast flicks stay controlled
+
+  function getMonotonicNow() {
+    return root.performance && typeof root.performance.now === 'function'
+      ? root.performance.now()
+      : Date.now();
+  }
 
   function getSmoothKey(cand) {
     return cand ? cand.inner || cand.outer : null;
@@ -1221,9 +1230,10 @@
     st.lastApplied = live;
   }
 
-  function scheduleSmoothWheel(cand, axis, delta) {
+  function scheduleSmoothWheel(cand, axis, delta, customRate) {
     var key = getSmoothKey(cand);
     if (!key) return;
+    var rate = typeof customRate === 'number' && customRate > 0 ? customRate : SMOOTH_WHEEL_RATE;
     var live = getSmoothLivePos(cand, axis);
     var bounds = getSmoothBounds(cand, axis);
     var st = smoothWheelMap.get(key);
@@ -1234,6 +1244,7 @@
         running: false,
         lastTime: 0,
         axis: axis,
+        rate: rate,
         current: live,
         target: live,
         lastApplied: live,
@@ -1243,6 +1254,7 @@
     }
     st.cand = cand;
     st.axis = axis;
+    st.rate = rate;
     // Re-sync if idle or externally mutated (e.g. scrollRefresh / tab switch / drag)
     if (!st.running || Math.abs(live - st.lastApplied) > 2) {
       st.current = live;
@@ -1257,16 +1269,8 @@
     }
     if (st.running) return;
 
-    var nowFn =
-      root.performance && typeof root.performance.now === 'function'
-        ? function () {
-            return root.performance.now();
-          }
-        : function () {
-            return Date.now();
-          };
     st.running = true;
-    st.lastTime = nowFn();
+    st.lastTime = getMonotonicNow();
 
     function scheduleNextFrame() {
       if (typeof root.requestAnimationFrame === 'function') {
@@ -1307,7 +1311,7 @@
       var curBounds = getSmoothBounds(c, st.axis);
       st.target = Math.max(curBounds.min, Math.min(curBounds.max, st.target));
 
-      var now = nowFn();
+      var now = getMonotonicNow();
       var dt = Math.min(0.05, Math.max(0.008, (now - st.lastTime) / 1000));
       st.lastTime = now;
 
@@ -1321,7 +1325,7 @@
         return;
       }
 
-      var alpha = 1 - Math.exp(-SMOOTH_WHEEL_RATE * dt);
+      var alpha = 1 - Math.exp(-(st.rate || SMOOTH_WHEEL_RATE) * dt);
       st.current += diff * alpha;
       st.lastApplied = applySmoothValue(c, st.axis, st.current, false);
       scheduleNextFrame();
@@ -1438,6 +1442,7 @@
         startY: e.clientY,
         startScroll: startScroll,
         moved: false,
+        samples: [{ t: getMonotonicNow(), pos: startScroll }],
       };
     },
     true
@@ -1463,6 +1468,7 @@
       }
 
       e.preventDefault();
+      var appliedPos = activeListDrag.startScroll;
       if (cand.kind === 'vertical') {
         var vDelta = dy;
         if (cand.isThumb) {
@@ -1471,7 +1477,7 @@
           var vRatio = (cand.entry.limit - domH) / Math.max(1, domH - barH);
           vDelta = -dy * vRatio;
         }
-        applyVerticalScroll(cand, activeListDrag.startScroll + vDelta, true);
+        appliedPos = applyVerticalScroll(cand, activeListDrag.startScroll + vDelta, true);
       } else if (cand.kind === 'horizontal') {
         var hDelta = dx;
         if (cand.isThumb) {
@@ -1480,11 +1486,24 @@
           var hRatio = (cand.entry.limit - domW) / Math.max(1, domW - barW);
           hDelta = -dx * hRatio;
         }
-        applyHorizontalScroll(cand, activeListDrag.startScroll + hDelta, true);
+        appliedPos = applyHorizontalScroll(cand, activeListDrag.startScroll + hDelta, true);
       } else if (cand.kind === 'native-y') {
         cand.outer.scrollTop = activeListDrag.startScroll - dy;
+        appliedPos = cand.outer.scrollTop;
       } else if (cand.kind === 'native-x') {
         cand.outer.scrollLeft = activeListDrag.startScroll - dx;
+        appliedPos = cand.outer.scrollLeft;
+      }
+
+      // Record recent drag velocity samples (~100ms sliding window) for release inertia
+      var sampleNow = getMonotonicNow();
+      var samples = activeListDrag.samples;
+      samples.push({ t: sampleNow, pos: appliedPos });
+      while (samples.length > 2 && sampleNow - samples[0].t > 100) {
+        samples.shift();
+      }
+      if (samples.length > 10) {
+        samples.shift();
       }
     },
     true
@@ -1492,10 +1511,42 @@
 
   function finishListDrag(e) {
     if (!activeListDrag || (e && e.pointerId !== activeListDrag.pointerId)) return;
-    if (activeListDrag.moved) {
+    var drag = activeListDrag;
+    activeListDrag = null;
+    if (drag.moved) {
       suppressClickUntilMs = Date.now() + 120;
     }
-    activeListDrag = null;
+
+    // Apply gentle C1-continuous inertial deceleration on mouse release (skip scrollbar thumb)
+    if (
+      drag.moved &&
+      !drag.cand.isThumb &&
+      (!e || e.type === 'pointerup') &&
+      drag.samples &&
+      drag.samples.length >= 2
+    ) {
+      var now = getMonotonicNow();
+      var newest = drag.samples[drag.samples.length - 1];
+      // If user held cursor stationary > 55ms before releasing, stop cleanly without drifting
+      if (now - newest.t <= 55) {
+        var oldest = drag.samples[0];
+        for (var i = drag.samples.length - 2; i >= 0; i--) {
+          oldest = drag.samples[i];
+          if (newest.t - oldest.t >= 45) break;
+        }
+        var spanMs = newest.t - oldest.t;
+        if (spanMs >= 12) {
+          var velocity = ((newest.pos - oldest.pos) / spanMs) * 1000; // px/s
+          if (Math.abs(velocity) >= DRAG_MIN_VELOCITY) {
+            var clampedV = Math.max(-DRAG_MAX_VELOCITY, Math.min(DRAG_MAX_VELOCITY, velocity));
+            var inertiaDelta = clampedV / DRAG_INERTIA_RATE;
+            var axis =
+              drag.cand.kind === 'horizontal' || drag.cand.kind === 'native-x' ? 'x' : 'y';
+            scheduleSmoothWheel(drag.cand, axis, inertiaDelta, DRAG_INERTIA_RATE);
+          }
+        }
+      }
+    }
   }
 
   root.addEventListener('pointerup', finishListDrag, true);
