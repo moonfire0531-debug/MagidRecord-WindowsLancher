@@ -34,18 +34,22 @@ html, body {
 }
 #baseContainer,
 #popupArea,
-#overlapContainer,
 #loading,
 #tapBlock,
 #forceTapBlock,
-#ready,
-#toastPushArea {
+#ready {
   position: fixed !important;
   top: 0 !important;
   left: 0 !important;
   width: 1024px !important;
   height: 576px !important;
   overflow: hidden !important;
+}
+#overlapContainer {
+  pointer-events: none !important;
+}
+#overlapContainer > * {
+  pointer-events: auto;
 }
 `;
 

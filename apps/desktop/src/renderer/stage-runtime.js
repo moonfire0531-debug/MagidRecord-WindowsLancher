@@ -231,9 +231,25 @@
             return false;
           }
           await this._loadScript('/_vendor/live2dcubismcore.min.js');
+          // Cubism 5 Core compatibility shim: Core 5.x moved `renderOrders` from `model.drawables`
+          // onto `model` directly, whereas pixi-live2d-display/cubism4 reads `model.drawables.renderOrders`.
+          if (root.Live2DCubismCore?.Model?.fromMoc && !root.Live2DCubismCore.Model.__magiaShim) {
+            const origFromMoc = root.Live2DCubismCore.Model.fromMoc;
+            root.Live2DCubismCore.Model.fromMoc = function (moc) {
+              const m = origFromMoc.call(this, moc);
+              if (m && m.drawables && !m.drawables.renderOrders && m.renderOrders) {
+                m.drawables.renderOrders = m.renderOrders;
+              }
+              return m;
+            };
+            root.Live2DCubismCore.Model.__magiaShim = true;
+          }
           await this._loadScript('/_vendor/pixi.min.js');
           await this._loadScript('/_vendor/pixi-live2d-cubism4.min.js');
           if (root.Live2DCubismCore && root.PIXI && root.PIXI.live2d && this.stageL2dCanvas) {
+            if (typeof root.PIXI.live2d.Live2DModel?.registerTicker === 'function' && root.PIXI.Ticker) {
+              root.PIXI.live2d.Live2DModel.registerTicker(root.PIXI.Ticker);
+            }
             this.pixiApp = new root.PIXI.Application({
               view: this.stageL2dCanvas,
               width: 1024,
@@ -315,21 +331,33 @@
 
       let imgUrl = `/magica/${filedir}/${filename}`;
       if (filename.endsWith('.ExportJson')) {
-        // Resolve first texture from ExportJson via main process helper (fixes T3-BUG-06)
-        try {
-          const res = await fetch(`/_stage/api/export-json-bg?path=${encodeURIComponent(`${filedir}/${filename}`)}`);
-          if (res.ok) {
-            const info = await res.json();
-            if (info && Array.isArray(info.textures) && info.textures.length > 0) {
-              imgUrl = info.textures[0];
+        // CocoStudio animated BGs pack layered sprites into .plist atlases (rendering the raw atlas PNG
+        // directly shows white silhouettes/clouds on transparent tiles). Use clean full-bleed static JPG
+        // equivalents for known animated web BGs until M5 CocoStudio armature playback lands.
+        const STATIC_BG_FALLBACKS = {
+          'web_0011.ExportJson': '/magica/resource/image_native/bg/web/web_0021.jpg',
+          'web_common.ExportJson': '/magica/resource/image_native/bg/web/web_0010.jpg',
+          'web_0015.ExportJson': '/magica/resource/image_native/bg/web/web_0010.jpg',
+          'web_0020.ExportJson': '/magica/resource/image_native/bg/web/web_0021.jpg',
+        };
+        if (STATIC_BG_FALLBACKS[filename]) {
+          imgUrl = STATIC_BG_FALLBACKS[filename];
+        } else {
+          try {
+            const res = await fetch(`/_stage/api/export-json-bg?path=${encodeURIComponent(`${filedir}/${filename}`)}`);
+            if (res.ok) {
+              const info = await res.json();
+              if (info && Array.isArray(info.textures) && info.textures.length > 0) {
+                imgUrl = info.textures[0];
+              } else {
+                imgUrl = '/magica/resource/image_native/bg/web/web_0021.jpg';
+              }
             } else {
-              imgUrl = '/magica/resource/image_native/bg/web/web_0011.jpg';
+              imgUrl = '/magica/resource/image_native/bg/web/web_0021.jpg';
             }
-          } else {
-            imgUrl = '/magica/resource/image_native/bg/web/web_0011.jpg';
+          } catch {
+            imgUrl = '/magica/resource/image_native/bg/web/web_0021.jpg';
           }
-        } catch {
-          imgUrl = '/magica/resource/image_native/bg/web/web_0011.jpg';
         }
       }
 
@@ -483,10 +511,12 @@
           if (!model.parent) this.pixiApp.stage.addChild(model);
           model.visible = true;
           model.anchor.set(0.5, 0.5);
-          const scale = (state.scale || 1.0) * 0.28;
+          const origH = model.internalModel?.originalHeight || 1024;
+          const targetH = 540 * (state.scale || 1.0);
+          const scale = targetH / Math.max(1, origH);
           model.scale.set(scale, scale);
-          model.x = state.x || 300;
-          model.y = 288 + (state.y || 0) * 0.5;
+          model.x = state.x || 340;
+          model.y = 300 + (state.y || 0) * 0.5;
           model.rotation = state.isPortrait ? Math.PI / 2 : 0;
 
           if (cmdData?.face) {

@@ -975,11 +975,67 @@ async function runM2FeatureSmoke(ctx: {
       throw err;
     });
 
+    // Wait for MyPage startup sequence (login stories / announcement popup / tapBlock release) to become interactive
+    await waitForCondition(
+      async () => {
+        const interactive = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          if (!d || !d.getElementById('MyPage')) return false;
+          const tb = getComputedStyle(d.getElementById('tapBlock')).display;
+          const ftb = getComputedStyle(d.getElementById('forceTapBlock')).display;
+          return tb === 'none' && ftb === 'none';
+        })()`);
+        return Boolean(interactive);
+      },
+      15000,
+      'MyPage tapBlock release'
+    ).catch(async (err) => {
+      const diag = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const f = document.getElementById('gameFrame');
+        const d = f && f.contentWindow && f.contentWindow.document;
+        return {
+          tapBlock: d && getComputedStyle(d.getElementById('tapBlock')).display,
+          forceTapBlock: d && getComputedStyle(d.getElementById('forceTapBlock')).display,
+          loading: d && getComputedStyle(d.getElementById('loading')).display,
+          readyClass: d && d.getElementById('ready').className,
+          popupChildren: d && d.getElementById('popupArea').children.length,
+          popupText: d && d.getElementById('popupArea').textContent.slice(0, 120),
+          cmds: f && f.contentWindow && f.contentWindow.__MAGIA_COMMAND_LOG__ ? f.contentWindow.__MAGIA_COMMAND_LOG__.slice(-15) : [],
+        };
+      })()`).catch(() => null);
+      checks.tapBlockStuckDiag = diag;
+      throw err;
+    });
+
     const mediaAudioCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
       const seRes = await fetch('/_media/audio/resolve?track=se&key=1002_decision_s').then((r) => r.json());
       const voRes = await fetch('/_media/audio/resolve?track=voice&key=vo_char_1001_00_01').then((r) => r.json());
       const sr = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
       const mr = window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics();
+      const f = document.getElementById('gameFrame');
+      const d = f.contentWindow.document;
+      const common = f.contentWindow.require('backboneCommon');
+      // If AnnouncePopup or another startup popup is open, close it by clicking its close button!
+      const closeBtn = d.querySelector('#popupArea .popupCloseBtn, #popupArea .cancelBtn, #popupArea .decideBtn');
+      let closedStartupPopup = false;
+      if (closeBtn) {
+        const cr = closeBtn.getBoundingClientRect();
+        const hitClose = d.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2);
+        if (hitClose && closeBtn.contains(hitClose)) {
+          closeBtn.click();
+          closedStartupPopup = true;
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+      const menuBtn = d.querySelector('#menu .gacha, #menu .chara, #gacha, #config, .linkBtn');
+      const rect = menuBtn ? menuBtn.getBoundingClientRect() : null;
+      const hitEl = rect ? d.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
+      const hitId = hitEl ? (hitEl.id || hitEl.className || hitEl.tagName) : null;
+      const blockedByOverlay = Boolean(hitEl && ['overlapContainer', 'tapBlock', 'forceTapBlock', 'ready', 'loading', 'popupArea'].includes(hitEl.id));
+      const tapBlockDisp = getComputedStyle(d.getElementById('tapBlock')).display;
+      const forceTapBlockDisp = getComputedStyle(d.getElementById('forceTapBlock')).display;
+      const overlapPE = getComputedStyle(d.getElementById('overlapContainer')).pointerEvents;
       return {
         bgCount: sr.bgHistory.length,
         bgUrl: sr.bgHistory[sr.bgHistory.length - 1]?.imgUrl || null,
@@ -988,10 +1044,24 @@ async function runM2FeatureSmoke(ctx: {
         bgmLoopValid: Boolean(mr.lastBgm && mr.lastBgm.loop && mr.lastBgm.loop.endSample > mr.lastBgm.loop.startSample),
         seDecoded: Boolean(seRes.ok && seRes.url),
         voiceDecoded: Boolean(voRes.ok && voRes.url),
+        cgti: common && common.cgti,
+        closedStartupPopup,
+        hitId,
+        blockedByOverlay,
+        tapBlockDisp,
+        forceTapBlockDisp,
+        overlapPE,
       };
     })()`);
-    if (!mediaAudioCheck.bgmLoopValid || !mediaAudioCheck.seDecoded || !mediaAudioCheck.voiceDecoded) {
-      throw new Error(`MyPage stage/audio check failed: ${JSON.stringify(mediaAudioCheck)}`);
+    if (
+      !mediaAudioCheck.bgmLoopValid ||
+      !mediaAudioCheck.seDecoded ||
+      !mediaAudioCheck.voiceDecoded ||
+      mediaAudioCheck.cgti !== 'click' ||
+      mediaAudioCheck.blockedByOverlay ||
+      mediaAudioCheck.overlapPE !== 'none'
+    ) {
+      throw new Error(`MyPage stage/audio/clickability check failed: ${JSON.stringify(mediaAudioCheck)}`);
     }
     checks.myPageStageMedia = mediaAudioCheck;
 

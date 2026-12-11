@@ -104,8 +104,14 @@ export async function startDesktopAssetServer(
       const searchPaths = [path.join(repoRoot, 'packages', 'stage-live2d'), repoRoot];
       if (kind === 'pixi') {
         const entry = require.resolve('pixi.js', { paths: searchPaths });
-        const candidate = path.join(path.dirname(path.dirname(entry)), 'dist', 'pixi.min.js');
-        return fs.existsSync(candidate) ? candidate : null;
+        const candidates = [
+          path.resolve(path.dirname(entry), '..', 'browser', 'pixi.min.js'),
+          path.resolve(path.dirname(entry), '..', 'pixi.min.js'),
+        ];
+        for (const c of candidates) {
+          if (fs.existsSync(c)) return c;
+        }
+        return null;
       }
       const entry = require.resolve('pixi-live2d-display/cubism4', { paths: searchPaths });
       const candidate = path.join(path.dirname(entry), 'cubism4.min.js');
