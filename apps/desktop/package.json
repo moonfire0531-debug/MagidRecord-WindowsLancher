@@ -15,6 +15,7 @@
     "@magia/command-bus": "workspace:*",
     "@magia/expansion-loader": "workspace:*",
     "@magia/launcher-ui": "workspace:*",
+    "@magia/media-runtime": "workspace:*",
     "@magia/offline-core": "workspace:*",
     "@magia/resource-downloader": "workspace:*",
     "@magia/save-editor": "workspace:*",

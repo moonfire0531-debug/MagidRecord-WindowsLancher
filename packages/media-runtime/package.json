@@ -1,0 +1,17 @@
+{
+  "name": "@magia/media-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "CRIWARE ACB/AWB/HCA audio and USM Sofdec2 video on-demand decoder with LRU disk cache",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/media-runtime.test.cjs"
+  },
+  "dependencies": {
+    "@magia/web-middleware": "workspace:*"
+  }
+}

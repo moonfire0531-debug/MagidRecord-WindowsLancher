@@ -8,6 +8,7 @@ import {
   getVendorOverlayDir,
   type LauncherController,
 } from '@magia/launcher-ui';
+import type { MediaDecoderService } from '@magia/media-runtime';
 import type { OfflineRuntimeManager } from '@magia/offline-core';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 
@@ -18,6 +19,7 @@ export interface DesktopServerOptions {
   resolver: AssetResolver;
   runtime: OfflineRuntimeManager;
   launcher?: LauncherController;
+  mediaDecoder?: MediaDecoderService;
 }
 
 export interface RunningDesktopServer {
@@ -162,6 +164,108 @@ export async function startDesktopAssetServer(
         }
         sendJson(res, 404, { errorCode: 'launcher_asset_not_found', pathname });
         return;
+      }
+
+      // Media runtime decoding & cached audio/video streaming (with HTTP Range support)
+      if (pathname.startsWith('/_media/') && options.mediaDecoder) {
+        if (pathname === '/_media/audio/resolve') {
+          const track = (parsed.searchParams.get('track') || 'bgm') as
+            | 'bgm'
+            | 'se'
+            | 'voice'
+            | 'jingle'
+            | 'surround';
+          const key = parsed.searchParams.get('key') || '';
+          const decoded = await options.mediaDecoder.decodeAudio(track, key);
+          if (!decoded) {
+            sendJson(res, 404, { ok: false, errorCode: 'media_audio_not_found', track, key });
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            track: decoded.track,
+            key: decoded.key,
+            url: `/_media/file/${decoded.cacheRelPath}`,
+            mime: decoded.mime,
+            sampleRate: decoded.sampleRate,
+            channels: decoded.channels,
+            durationSeconds: decoded.durationSeconds,
+            loop: decoded.loop,
+            fromCache: decoded.fromCache,
+          });
+          return;
+        }
+        if (pathname === '/_media/movie/resolve') {
+          const mode = parsed.searchParams.get('mode') || 'direct';
+          const rawPath = parsed.searchParams.get('path') || '';
+          const partPaths =
+            mode === 'char'
+              ? options.mediaDecoder.discoverCharaMovieParts(rawPath)
+              : options.mediaDecoder.hasMovie(rawPath)
+                ? [rawPath]
+                : [];
+          const parts: Array<{ url: string; mime: string; hasCuePoint: boolean; sourcePath: string }> = [];
+          for (const p of partPaths) {
+            const dec = await options.mediaDecoder.decodeMovie(p);
+            if (dec && dec.ok) {
+              parts.push({
+                url: `/_media/file/${dec.cacheRelPath}`,
+                mime: dec.mime,
+                hasCuePoint: dec.hasCuePoint,
+                sourcePath: dec.sourcePath,
+              });
+            }
+          }
+          if (parts.length === 0) {
+            sendJson(res, 404, { ok: false, errorCode: 'media_movie_not_found', path: rawPath });
+            return;
+          }
+          sendJson(res, 200, { ok: true, parts });
+          return;
+        }
+        if (pathname.startsWith('/_media/file/')) {
+          const rel = pathname.slice('/_media/file/'.length);
+          const full = options.mediaDecoder.resolveCachedFilePath(rel);
+          if (!full) {
+            sendJson(res, 404, { errorCode: 'media_file_not_found', rel });
+            return;
+          }
+          const stat = fs.statSync(full);
+          const total = stat.size;
+          const mime = getMimeType(full);
+          const rangeHeader = req.headers.range;
+          if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+            const [sStr, eStr] = rangeHeader.slice(6).split('-');
+            const start = sStr ? Number.parseInt(sStr, 10) : 0;
+            const end = eStr ? Math.min(total - 1, Number.parseInt(eStr, 10)) : total - 1;
+            if (start >= total || start > end) {
+              res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+              res.end();
+              return;
+            }
+            res.writeHead(206, {
+              'Content-Type': mime,
+              'Content-Range': `bytes ${start}-${end}/${total}`,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': end - start + 1,
+              'Cache-Control': 'public, max-age=3600',
+            });
+            fs.createReadStream(full, { start, end }).pipe(res);
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': req.method === 'HEAD' ? 0 : total,
+            'Cache-Control': 'public, max-age=3600',
+          });
+          if (req.method === 'HEAD') {
+            res.end();
+          } else {
+            fs.createReadStream(full).pipe(res);
+          }
+          return;
+        }
       }
 
       // Dual-layer shell & game bridge static files (same origin as /magica/*)

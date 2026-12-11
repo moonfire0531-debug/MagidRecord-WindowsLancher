@@ -22,6 +22,32 @@
   const editBoxHint = document.getElementById('editBoxHint');
   const editBoxOkBtn = document.getElementById('editBoxOkBtn');
   const editBoxCancelBtn = document.getElementById('editBoxCancelBtn');
+  const movieOverlay = document.getElementById('movieOverlay');
+  const movieVideo = document.getElementById('movieVideo');
+  const movieFreezeCanvas = document.getElementById('movieFreezeCanvas');
+  const movieTouchPrompt = document.getElementById('movieTouchPrompt');
+  const movieSkipBtn = document.getElementById('movieSkipBtn');
+
+  const mediaRuntime = new window.DesktopMediaRuntime({
+    movieOverlay,
+    movieVideo,
+    movieFreezeCanvas,
+    movieTouchPrompt,
+    movieSkipBtn,
+    getDownloadConfig: () =>
+      window.MagiaDesktop && typeof window.MagiaDesktop.getDownloadConfig === 'function'
+        ? window.MagiaDesktop.getDownloadConfig()
+        : { voice: 1, movie: 1 },
+    getSoundConfig: () =>
+      window.MagiaDesktop && typeof window.MagiaDesktop.getSoundConfig === 'function'
+        ? window.MagiaDesktop.getSoundConfig()
+        : { bgm: 0.8, se: 0.8, voice: 1.0 },
+    setSoundConfig: (patch) =>
+      window.MagiaDesktop && typeof window.MagiaDesktop.setSoundConfig === 'function'
+        ? window.MagiaDesktop.setSoundConfig(patch)
+        : patch,
+  });
+  window.__MAGIA_MEDIA_RUNTIME__ = mediaRuntime;
 
   let activeBgSlot = 'A';
   let toastTimer = null;
@@ -226,25 +252,28 @@
       }
     },
     audioCommand(code, payloadRaw, callbacks) {
-      const conf =
-        window.MagiaDesktop && typeof window.MagiaDesktop.getSoundConfig === 'function'
-          ? window.MagiaDesktop.getSoundConfig()
-          : { bgm: 0.8, se: 0.8, voice: 1.0 };
-      if (code === 104 && window.MagiaDesktop) {
-        window.MagiaDesktop.setSoundConfig({ bgm: Number(payloadRaw) });
-      } else if (code === 114 && window.MagiaDesktop) {
-        window.MagiaDesktop.setSoundConfig({ se: Number(payloadRaw) });
-      } else if (code === 124 && window.MagiaDesktop) {
-        window.MagiaDesktop.setSoundConfig({ voice: Number(payloadRaw) });
-      } else if (code === 105 && callbacks) {
-        callbacks.emitWithArg(payloadRaw.trim() || 'nativeCallback', { bgm: conf.bgm });
-      } else if (code === 115 && callbacks) {
-        callbacks.emitWithArg(payloadRaw.trim() || 'nativeCallback', { se: conf.se });
-      } else if (code === 125 && callbacks) {
-        callbacks.emitWithArg(payloadRaw.trim() || 'nativeCallback', { vo: conf.voice });
-      } else if (code === 120 && callbacks) {
-        callbacks.emitNoArg('nativeCallback');
-      }
+      mediaRuntime.handleAudioCommand(code, payloadRaw, callbacks);
+    },
+    movieCommand(code, payloadRaw, onFinish) {
+      void mediaRuntime.handleMovieCommand(code, payloadRaw, onFinish);
+    },
+    getVoiceRms() {
+      return mediaRuntime.getVoiceRms();
+    },
+    isVoicePlaying(name) {
+      return mediaRuntime.isVoicePlaying(name);
+    },
+    playVoice(voiceName, onComplete) {
+      void mediaRuntime.playVoice(voiceName, onComplete);
+    },
+    playSe(seInput) {
+      void mediaRuntime.playSe(seInput);
+    },
+    playSurround(name, loop) {
+      void mediaRuntime.playSurround(name, loop);
+    },
+    stopSurround() {
+      mediaRuntime.stopSurround();
     },
   };
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import { CommandBus } from '@magia/command-bus';
 import { LauncherController, type LaunchRequest } from '@magia/launcher-ui';
+import { MediaDecoderService } from '@magia/media-runtime';
 import { buildContentClock, OfflineRuntimeManager } from '@magia/offline-core';
 import { SaveEditorHost } from '@magia/save-editor';
 import { SlotLibrary, type SlotWriterLease } from '@magia/slot-store';
@@ -326,6 +327,12 @@ async function bootstrap(): Promise<void> {
     return cachedFontCharWhitelist;
   }
 
+  const mediaDecoder = new MediaDecoderService({
+    resolver,
+    cacheDir: path.join(userDataDir, 'media-cache'),
+    vgmstreamPath: path.join(repoRoot, 'tools', 'bin', 'vgmstream', 'vgmstream-cli.exe'),
+  });
+
   const rendererDir = path.resolve(__dirname, '..', 'renderer');
   runningServer = await startDesktopAssetServer({
     host: '127.0.0.1',
@@ -334,6 +341,7 @@ async function bootstrap(): Promise<void> {
     resolver,
     runtime,
     launcher,
+    mediaDecoder,
   });
   console.log(`[Desktop] Local asset server listening on ${runningServer.origin}`);
 

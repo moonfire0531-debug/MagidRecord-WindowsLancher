@@ -184,6 +184,9 @@ importers:
       '@magia/launcher-ui':
         specifier: workspace:*
         version: link:../../packages/launcher-ui
+      '@magia/media-runtime':
+        specifier: workspace:*
+        version: link:../../packages/media-runtime
       '@magia/offline-core':
         specifier: workspace:*
         version: link:../../packages/offline-core
@@ -222,6 +225,12 @@ importers:
       '@magia/slot-store':
         specifier: workspace:*
         version: link:../slot-store
+
+  packages/media-runtime:
+    dependencies:
+      '@magia/web-middleware':
+        specifier: workspace:*
+        version: link:../web-middleware
 
   packages/offline-core: {}
 
