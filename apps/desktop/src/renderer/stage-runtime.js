@@ -192,6 +192,11 @@
       this.cubismReadyPromise = null;
       this.pixiApp = null;
       this.pixiModels = new Map(); // 3-model LRU
+      this.paramsCache = new Map(); // l2dId -> params.json
+      this.generalScenarioCache = new Map(); // scenarioId -> parsed general/<id>.json
+      this.captionEpoch = 0;
+      this.captionHideTimer = null;
+      this.turnTimers = [];
       this.activePixiModel = null;
       this.activeScene = null;
       this.miniCharMotion = 'wait';
@@ -411,6 +416,13 @@
       }
 
       const id = data.id ? String(data.id) : this.currentL2d?.id || '';
+      const is311GreetingVoice = code === 311 && Number(data.type) === 0 && typeof data.key === 'string' && /^vo_char_/.test(data.key);
+      const voiceName = typeof data.voice === 'string' && data.voice ? data.voice : (is311GreetingVoice ? data.key : '');
+      const scriptPromise =
+        voiceName && (code === 481 || is311GreetingVoice)
+          ? this._lookupVoiceScriptEntry(voiceName, id)
+          : Promise.resolve(null);
+
       if (id) {
         if (code === 311 || !this.currentL2d || this.currentL2d.id !== id) {
           // Only 311 (startL2d) positions the character on stage.
@@ -431,14 +443,25 @@
         await this._renderL2d(this.currentL2d, data, code);
       }
 
-      // Render ArchiveCaption if caption text is provided or resolved from voice key
+      // Render ArchiveCaption & play voice/motion/face for both 481 tap and 311 greeting (type === 0, key === vo_char_*)
       const txtVisible = data.txtVisible === undefined ? true : data.txtVisible === true || data.txtVisible === 'true';
       let captionText = typeof data.text === 'string' ? data.text : '';
-      const voiceName = typeof data.voice === 'string' ? data.voice : '';
-
-      if (!captionText && voiceName && code === 481) {
-        captionText = await this._lookupVoiceCaptionText(voiceName, id);
+      const scriptEntry = await scriptPromise;
+      if (!captionText && scriptEntry && scriptEntry.text) {
+        captionText = scriptEntry.text;
       }
+
+      // Apply exact motion & expression timeline from general/<id>.json if available
+      if (scriptEntry && this.activePixiModel) {
+        this._playScriptTurns(this.activePixiModel, scriptEntry.turns);
+      }
+
+      const myEpoch = ++this.captionEpoch;
+      if (this.captionHideTimer) {
+        clearTimeout(this.captionHideTimer);
+        this.captionHideTimer = null;
+      }
+
       if (txtVisible && captionText) {
         this.renderCaption(captionText, {
           textFieldSizeX: typeof data.textFieldSizeX === 'number' ? data.textFieldSizeX : 550,
@@ -452,47 +475,181 @@
         this.hideCaption();
       }
 
-      if (code === 481) {
+      const scheduleCaptionFade = () => {
+        if (this.captionEpoch !== myEpoch) return;
+        this.captionHideTimer = setTimeout(() => {
+          if (this.captionEpoch === myEpoch) {
+            this.hideCaption();
+          }
+        }, 1400);
+      };
+
+      if (code === 481 || is311GreetingVoice) {
         this.lipActive = true;
         if (this.mediaRuntime && voiceName) {
           this.mediaRuntime.playVoice(voiceName, () => {
-            this.lipActive = false;
-            callbacks?.emitWithArg('nativeCallback', voiceName, 0);
+            if (this.captionEpoch === myEpoch) {
+              this.lipActive = false;
+              scheduleCaptionFade();
+            }
+            if (code === 481) {
+              callbacks?.emitWithArg('nativeCallback', voiceName, 0);
+            }
           });
         } else {
           this.lipActive = false;
-          callbacks?.emitWithArg('nativeCallback', voiceName);
+          scheduleCaptionFade();
+          if (code === 481) {
+            callbacks?.emitWithArg('nativeCallback', voiceName);
+          }
         }
       }
     }
 
-    async _lookupVoiceCaptionText(voiceName, l2dId) {
-      // Check oneShot scenario JSON or chara voice JSON in VFS (e.g. vo_char_1001_00_33)
-      const m = /^vo_char_(\d{4})_(\d{2})_(\d{2})$/.exec(voiceName);
-      if (!m) return '';
-      const charaId = m[1];
-      const prefix = m[2];
-      const candidates = [
-        `/magica/resource/scenario/json/general/${l2dId || `${charaId}00`}/${voiceName}.json`,
-        `/magica/resource/scenario/json/adv/oneShot/${voiceName}.json`,
-      ];
-      for (const url of candidates) {
+    _clearTurnTimers() {
+      for (const t of this.turnTimers) clearTimeout(t);
+      this.turnTimers.length = 0;
+    }
+
+    _applyModelFaceAndMotion(model, step) {
+      if (!model || !step) return;
+      if (step.face) {
+        const expName = String(step.face).replace(/exp\.json/g, 'exp3.json');
         try {
-          const res = await fetch(url);
-          if (!res.ok) continue;
-          const json = await res.json();
-          const text = findFirstDialogueText(json);
-          if (text) return text;
+          void model.expression(expName);
         } catch {}
       }
-      void prefix;
-      return '';
+      if (typeof step.motion === 'number' && Number.isFinite(step.motion)) {
+        try {
+          const targetName = `motion_${String(step.motion).padStart(3, '0')}`;
+          const motionDefs = model.internalModel?.motionManager?.definitions;
+          const groupName = motionDefs && motionDefs.Motion ? 'Motion' : (motionDefs ? Object.keys(motionDefs)[0] : null);
+          const list = groupName ? motionDefs[groupName] : null;
+          if (Array.isArray(list) && list.length > 0) {
+            let idx = list.findIndex(
+              (m) => m && (m.Name === targetName || (typeof m.File === 'string' && m.File.includes(targetName)))
+            );
+            if (idx < 0) idx = 0;
+            void model.motion(groupName, idx, 3);
+          }
+        } catch {}
+      }
+    }
+
+    _playScriptTurns(model, turns) {
+      this._clearTurnTimers();
+      if (!Array.isArray(turns) || turns.length === 0) return;
+      let delayMs = 0;
+      for (let i = 0; i < turns.length; i++) {
+        const turn = turns[i];
+        const step = turn && Array.isArray(turn.chara) ? turn.chara[0] : null;
+        if (i === 0) {
+          this._applyModelFaceAndMotion(model, step);
+        } else {
+          const runAt = delayMs;
+          const timer = setTimeout(() => {
+            if (this.activePixiModel === model) {
+              this._applyModelFaceAndMotion(model, step);
+            }
+          }, runAt);
+          this.turnTimers.push(timer);
+        }
+        const sec = typeof turn?.autoTurnFirst === 'number' && turn.autoTurnFirst > 0 ? turn.autoTurnFirst : 1.5;
+        delayMs += Math.round(sec * 1000);
+      }
+    }
+
+    async _loadModelParams(l2dId) {
+      if (this.paramsCache.has(l2dId)) return this.paramsCache.get(l2dId);
+      const fallback = { textureWidth: 512, height: -80, modelScale: 1.3 };
+      try {
+        const res = await fetch(`/magica/resource/image_native/live2d_v4/${l2dId}/params.json`);
+        if (res.ok) {
+          const parsed = await res.json();
+          const merged = {
+            textureWidth: typeof parsed.textureWidth === 'number' ? parsed.textureWidth : 512,
+            height: typeof parsed.height === 'number' ? parsed.height : -80,
+            modelScale: typeof parsed.modelScale === 'number' && parsed.modelScale > 0 ? parsed.modelScale : 1.3,
+          };
+          this.paramsCache.set(l2dId, merged);
+          return merged;
+        }
+      } catch {}
+      this.paramsCache.set(l2dId, fallback);
+      return fallback;
+    }
+
+    async _loadGeneralScenario(scenarioId) {
+      if (this.generalScenarioCache.has(scenarioId)) {
+        return this.generalScenarioCache.get(scenarioId);
+      }
+      try {
+        const res = await fetch(`/magica/resource/scenario/json/general/${scenarioId}.json`);
+        if (res.ok) {
+          const json = await res.json();
+          this.generalScenarioCache.set(scenarioId, json);
+          return json;
+        }
+      } catch {}
+      this.generalScenarioCache.set(scenarioId, null);
+      return null;
+    }
+
+    async _lookupVoiceScriptEntry(voiceName, l2dId) {
+      const m = /^vo_char_(\d{4})_(\d{2})_(\d{2})$/.exec(voiceName);
+      if (!m) return null;
+      const charaId = m[1];
+      const prefix = m[2];
+      // Check general/<charaId><prefix>.json first (e.g. 100100.json covers 100101/100102 costumes sharing prefix 00)
+      const ids = [];
+      const addUnique = (v) => {
+        if (v && !ids.includes(v)) ids.push(v);
+      };
+      addUnique(`${charaId}${prefix}`);
+      addUnique(l2dId);
+      addUnique(`${charaId}00`);
+
+      for (const sid of ids) {
+        const json = await this._loadGeneralScenario(sid);
+        const story = json && json.story && typeof json.story === 'object' ? json.story : null;
+        if (!story) continue;
+        for (const turns of Object.values(story)) {
+          if (!Array.isArray(turns)) continue;
+          for (const turn of turns) {
+            if (!turn || !Array.isArray(turn.chara)) continue;
+            for (const c of turn.chara) {
+              if (c && c.voice === voiceName) {
+                const text =
+                  (typeof c.textHome === 'string' && c.textHome) ||
+                  (typeof c.textCenter === 'string' && c.textCenter) ||
+                  (typeof c.textLeft === 'string' && c.textLeft) ||
+                  (typeof c.textRight === 'string' && c.textRight) ||
+                  '';
+                return {
+                  text,
+                  face: c.face || '',
+                  motion: typeof c.motion === 'number' ? c.motion : null,
+                  turns,
+                };
+              }
+            }
+          }
+        }
+      }
+      return null;
     }
 
     async _renderL2d(state, cmdData, code) {
       await this.cubismReadyPromise;
+      const params = await this._loadModelParams(state.id);
+      const modelScale = params.modelScale || 1.3;
+      const heightAdj = typeof params.height === 'number' ? params.height : -80;
       const stageX = state.isPortrait ? 512 + (state.x || 0) : (state.x > 0 ? state.x : 380);
-      const stageY = state.isPortrait ? 288 + (state.y || 0) * 0.5 : (state.y > 0 ? state.y + 40 : 320);
+      // Match Android LAppViewCustom bust-to-waist framing in landscape:
+      // head sits just below the top Rank bar (~95px) and waist/hips meet the bottom edge (576px).
+      const stageY = state.isPortrait
+        ? 288 + (state.y || 0) * 0.5
+        : (state.y > 0 ? state.y : 288) + 145 - heightAdj * 0.45;
       if (this.cubismCoreAvailable && this.pixiApp && root.PIXI?.live2d?.Live2DModel) {
         const modelUrl = `/magica/resource/image_native/live2d_v4/${state.id}/model.model3.json`;
         try {
@@ -519,7 +676,9 @@
           model.visible = true;
           model.anchor.set(0.5, 0.5);
           const origH = model.internalModel?.originalHeight || 1024;
-          const targetH = 540 * (state.scale || 1.0);
+          const targetH = state.isPortrait
+            ? 560 * (state.scale || 1.0)
+            : 576 * 1.18 * modelScale * (state.scale || 1.0);
           const scale = targetH / Math.max(1, origH);
           model.scale.set(scale, scale);
           model.x = stageX;
@@ -532,8 +691,7 @@
               await model.expression(expName);
             } catch {}
           }
-          if (code === 481 || code === 482) {
-            // Trigger character reaction motion on tap (481) without moving stage coordinates
+          if (code === 482) {
             try {
               const motionDefs = model.internalModel?.motionManager?.definitions;
               const motionGroup = motionDefs && motionDefs.Motion ? 'Motion' : (motionDefs ? Object.keys(motionDefs)[0] : null);
@@ -633,6 +791,12 @@
     }
 
     clearL2d() {
+      this._clearTurnTimers();
+      this.captionEpoch += 1;
+      if (this.captionHideTimer) {
+        clearTimeout(this.captionHideTimer);
+        this.captionHideTimer = null;
+      }
       this.currentL2d = null;
       this.lipActive = false;
       this.diagnostics.activeL2dId = null;

@@ -1091,21 +1091,41 @@ async function runM2FeatureSmoke(ctx: {
       const rendered = capEl ? capEl.textContent : '';
       const lineCount = rendered ? rendered.split('\\n').length : 0;
       const preservedTail = rendered.replace(/\\n/g, '').includes('【完整保留】');
+      // Also verify real home-voice subtitle auto-lookup from general/<charaId><prefix>.json (even for costume 100101!)
+      f.contentWindow.androidCommand.jsCallback('game:481,' + JSON.stringify({
+        id: '100101',
+        x: 200,
+        y: 300,
+        voice: 'vo_char_1001_00_41',
+      }));
+      let autoLookupMatched = false;
+      const capDeadline = Date.now() + 3000;
+      while (Date.now() < capDeadline) {
+        const txt = capEl ? capEl.textContent : '';
+        if (txt.replace(/\\n/g, '').includes('妈妈教给我的料理')) {
+          autoLookupMatched = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const srFinal = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
       return {
-        activeL2dId: sr.activeL2dId,
+        activeL2dId: srFinal.activeL2dId,
         posBefore481,
         posAfter481,
         posUnchanged: posBefore481.x === 380 && posAfter481.x === 380 && posAfter481.y === 288,
         lineCount,
         preservedTail,
+        autoLookupMatched,
         captionLines: sr.lastCaption && sr.lastCaption.lines,
       };
     })()`);
     if (
-      captionCheck.activeL2dId !== '100100' ||
+      captionCheck.activeL2dId !== '100101' ||
       !captionCheck.posUnchanged ||
       captionCheck.lineCount < 4 ||
-      !captionCheck.preservedTail
+      !captionCheck.preservedTail ||
+      !captionCheck.autoLookupMatched
     ) {
       throw new Error(`Live2D/ArchiveCaption check failed: ${JSON.stringify(captionCheck)}`);
     }
