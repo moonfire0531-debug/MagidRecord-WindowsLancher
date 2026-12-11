@@ -445,13 +445,24 @@ export async function startDesktopAssetServer(
     }
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(requestedPort, host, () => {
-      server.removeListener('error', reject);
-      resolve();
+  const listenOnce = (portToTry: number): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(portToTry, host, () => {
+        server.removeListener('error', reject);
+        resolve();
+      });
     });
-  });
+
+  try {
+    await listenOnce(requestedPort);
+  } catch (err) {
+    if (requestedPort !== 0 && (err as NodeJS.ErrnoException)?.code === 'EADDRINUSE') {
+      await listenOnce(0);
+    } else {
+      throw err;
+    }
+  }
 
   const addr = server.address();
   if (!addr || typeof addr === 'string') {

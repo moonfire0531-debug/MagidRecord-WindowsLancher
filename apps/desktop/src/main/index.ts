@@ -338,10 +338,13 @@ async function bootstrap(): Promise<void> {
     vgmstreamPath: path.join(repoRoot, 'tools', 'bin', 'vgmstream', 'vgmstream-cli.exe'),
   });
 
+  const DEFAULT_DESKTOP_PORT = 47831;
+  const preferredPort = opts.port > 0 ? opts.port : isAutomatedSmoke ? 0 : DEFAULT_DESKTOP_PORT;
+
   const rendererDir = path.resolve(__dirname, '..', 'renderer');
   runningServer = await startDesktopAssetServer({
     host: '127.0.0.1',
-    port: opts.port,
+    port: preferredPort,
     repoRoot,
     rendererDir,
     resolver,
