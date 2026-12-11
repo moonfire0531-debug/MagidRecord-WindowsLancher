@@ -1,4 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+@font-face {
+  font-family: "MagiaStageRound";
+  src: url("/magica/fonts/mbm_20160902.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -218,6 +226,7 @@ button.secondary {
 }
 
 .emotion-cutin {
+  font-family: "MagiaStageRound", "Microsoft YaHei", sans-serif;
   position: absolute;
   left: 50%;
   top: 50%;
@@ -262,6 +271,7 @@ button.secondary {
 }
 
 .stage-caption {
+  font-family: "MagiaStageRound", "Microsoft YaHei", sans-serif;
   position: absolute;
   transform: translateX(-50%);
   padding: 6px 12px;
@@ -269,7 +279,7 @@ button.secondary {
   background: transparent;
   border: none;
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 400;
   text-align: center;
   line-height: 1.42;
   letter-spacing: 0.4px;

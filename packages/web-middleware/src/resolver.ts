@@ -561,11 +561,20 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
       };
     }
 
-    // 5. Fonts fallback (TTZhiHeiGB3-W4.ttf -> APK bundled full CJK font mbm_20160902.ttf)
+    // 5. Fonts resolution: check local roots -> ZipVfs (e.g. cn_js_delta_v2.zip TTZhiHeiGB3-W4.ttf) -> APK bundled mbm_20160902.ttf
     if (rel.startsWith('fonts/') && rel.endsWith('.ttf')) {
       const direct = resolveFileInRoots(rel);
       if (direct) {
         return { status: 200, mime: 'font/ttf', body: fs.readFileSync(direct), sourceLayer: 'vfs-font' };
+      }
+      const zipFont = zipVfs.read(rel);
+      if (zipFont) {
+        return {
+          status: 200,
+          mime: 'font/ttf',
+          body: zipFont.data,
+          sourceLayer: `zip:${zipFont.packName}`,
+        };
       }
       for (const fallback of [
         path.join(apkAssets, 'fonts', 'mbm_20160902.ttf'),

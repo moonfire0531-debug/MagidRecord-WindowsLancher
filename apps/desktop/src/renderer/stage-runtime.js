@@ -77,7 +77,7 @@
     const fs = Math.max(12, Number(fontSize) || 22);
     const lh = fs * 1.4;
     if (ctx) {
-      ctx.font = `${fs}px "Microsoft YaHei", "Segoe UI", sans-serif`;
+      ctx.font = `${fs}px "MagiaStageRound", "Microsoft YaHei", "Segoe UI", sans-serif`;
     }
     const measureLine = (str) => {
       if (!ctx) return str.length * fs * 0.8;
@@ -213,6 +213,9 @@
 
       this._initCubismLoader();
       this._startAnimationLoop();
+      if (document.fonts && typeof document.fonts.load === 'function') {
+        void document.fonts.load('22px "MagiaStageRound"').catch(() => {});
+      }
     }
 
     _loadScript(src) {
