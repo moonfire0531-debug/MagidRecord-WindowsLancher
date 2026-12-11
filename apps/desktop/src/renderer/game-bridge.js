@@ -751,6 +751,72 @@
   var activeListDrag = null;
   var suppressClickUntilMs = 0;
 
+  // Hook AMD IScroll (used by MainQuest / SubQuest chapter lists etc.) so every IScroll wrapper
+  // registers its instance on wrapper.__magiaIScroll for desktop mouse-wheel scrolling.
+  function patchIScroll(IScroll) {
+    if (!IScroll || !IScroll.prototype || IScroll.prototype.__magiaPatched) return;
+    IScroll.prototype.__magiaPatched = true;
+    var origInit = IScroll.prototype._init;
+    IScroll.prototype._init = function () {
+      if (this && this.wrapper) {
+        this.wrapper.__magiaIScroll = this;
+      }
+      return origInit.apply(this, arguments);
+    };
+    var origDestroy = IScroll.prototype.destroy;
+    IScroll.prototype.destroy = function () {
+      if (this && this.wrapper && this.wrapper.__magiaIScroll === this) {
+        try {
+          delete this.wrapper.__magiaIScroll;
+        } catch (_) {
+          this.wrapper.__magiaIScroll = null;
+        }
+      }
+      return origDestroy.apply(this, arguments);
+    };
+  }
+
+  var iscrollHookInstalled = false;
+  function installIScrollHook() {
+    if (iscrollHookInstalled) return;
+    var reqjs = root.requirejs || root.require;
+    if (typeof reqjs !== 'function') return;
+    iscrollHookInstalled = true;
+    try {
+      var prevOnLoad = reqjs.onResourceLoad;
+      reqjs.onResourceLoad = function (context, map, depArray) {
+        if (typeof prevOnLoad === 'function') {
+          prevOnLoad.apply(this, arguments);
+        }
+        if (map && (map.id === 'iscroll' || map.id === 'js/libs/iscroll5')) {
+          try {
+            patchIScroll(root.require(map.id));
+          } catch (_) {}
+        }
+      };
+    } catch (_) {}
+    try {
+      if (typeof reqjs.defined === 'function') {
+        if (reqjs.defined('iscroll')) patchIScroll(root.require('iscroll'));
+        if (reqjs.defined('js/libs/iscroll5')) patchIScroll(root.require('js/libs/iscroll5'));
+      }
+    } catch (_) {}
+    try {
+      root.require(['iscroll'], function (IScroll) {
+        patchIScroll(IScroll);
+      });
+    } catch (_) {}
+  }
+
+  installIScrollHook();
+  if (root.document) {
+    if (root.document.readyState === 'loading') {
+      root.document.addEventListener('DOMContentLoaded', installIScrollHook, true);
+    } else {
+      installIScrollHook();
+    }
+  }
+
   function getBackboneCommon() {
     if (typeof root.require !== 'function') return null;
     try {
@@ -922,6 +988,14 @@
         hitThumb = true;
       }
 
+      // 0) IScroll container (MainQuest / SubQuest chapter lists, etc.)
+      if (node.__magiaIScroll && isElementVisible(node)) {
+        var isc = node.__magiaIScroll;
+        if (isc.enabled !== false) {
+          return { kind: 'iscroll', iscroll: isc, outer: node, isThumb: false };
+        }
+      }
+
       // 1) Exact inner element match first (handles multiple tabbed inners inside one shared outer)
       var hInHit = tryHorizontal(horizByInner.get(node), hitThumb);
       if (hInHit) return hInHit;
@@ -958,6 +1032,19 @@
           }
         }
       } catch (_) {}
+
+      // 4) Fallback when hovering left artwork/background area on MainQuest / SubQuest
+      if (node.id === 'QuestMap' || node.id === 'SubQuest') {
+        var qWraps = [doc.getElementById('questListWrap'), doc.getElementById('questListWrapSeason2')];
+        for (var qi = 0; qi < qWraps.length; qi++) {
+          var qw = qWraps[qi];
+          if (qw && qw.__magiaIScroll && !qw.classList.contains('hide') && isElementVisible(qw)) {
+            if (qw.__magiaIScroll.enabled !== false) {
+              return { kind: 'iscroll', iscroll: qw.__magiaIScroll, outer: qw, isThumb: false };
+            }
+          }
+        }
+      }
 
       node = node.parentElement;
     }
@@ -1043,7 +1130,51 @@
       var dy = (e.deltaY || 0) * mult;
       var dx = (e.deltaX || 0) * mult;
 
-      if (cand.kind === 'vertical') {
+      if (cand.kind === 'iscroll') {
+        var inst = cand.iscroll;
+        if (!inst || inst.enabled === false) return;
+        if (inst.maxScrollY >= 0 && inst.maxScrollX >= 0 && typeof inst.refresh === 'function') {
+          try {
+            inst.refresh();
+          } catch (_) {}
+        }
+        if (inst.options && inst.options.scrollFit) {
+          if (Math.abs(dy) < 0.01) return;
+          var maxY = inst.maxScrollY || 0;
+          if (maxY >= 0) return;
+          e.preventDefault();
+          var curY = typeof inst.y === 'number' ? inst.y : 0;
+          var curIdx = Math.max(0, Math.round(-curY / 114));
+          var dir = dy > 0 ? 1 : -1;
+          var steps = Math.max(1, Math.round(Math.abs(e.deltaY || 0) / 120));
+          var r = 0 | -(maxY / 114);
+          var maxIdx = 60 > -(maxY % 114) ? r : r + 1;
+          var nextIdx = Math.max(0, Math.min(maxIdx, curIdx + dir * steps));
+          var nextY = -nextIdx * 114;
+          if (nextY < maxY) nextY = maxY;
+          if (nextY === curY && inst.listIndex === nextIdx) return;
+          inst.newX = inst.x || 0;
+          inst.newY = nextY;
+          inst.listIndex = nextIdx;
+          if (typeof inst._execEvent === 'function') {
+            inst._execEvent('setNewPosition');
+          }
+          if (typeof inst.scrollTo === 'function') {
+            inst.scrollTo(inst.x || 0, nextY, 180);
+          }
+        } else if (inst.hasVerticalScroll) {
+          if (Math.abs(dy) < 0.01) return;
+          e.preventDefault();
+          var vNext = Math.max(inst.maxScrollY || 0, Math.min(0, (inst.y || 0) - dy));
+          if (typeof inst.scrollTo === 'function') inst.scrollTo(inst.x || 0, vNext, 0);
+        } else if (inst.hasHorizontalScroll) {
+          var idelta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+          if (Math.abs(idelta) < 0.01) return;
+          e.preventDefault();
+          var hNext = Math.max(inst.maxScrollX || 0, Math.min(0, (inst.x || 0) - idelta));
+          if (typeof inst.scrollTo === 'function') inst.scrollTo(hNext, inst.y || 0, 0);
+        }
+      } else if (cand.kind === 'vertical') {
         if (Math.abs(dy) < 0.01) return;
         e.preventDefault();
         applyVerticalScroll(cand, (cand.entry.scrollCount || 0) - dy);
@@ -1078,7 +1209,7 @@
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') return;
 
       var cand = findScrollCandidate(target);
-      if (!cand) return;
+      if (!cand || cand.kind === 'iscroll') return;
 
       var startScroll =
         cand.kind === 'vertical' || cand.kind === 'horizontal'

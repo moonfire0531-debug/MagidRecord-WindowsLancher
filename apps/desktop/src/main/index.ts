@@ -1470,7 +1470,86 @@ async function runM2FeatureSmoke(ctx: {
     ) {
       throw new Error(`CharaListTop desktop scroll check failed: ${JSON.stringify(charaScrollCheck)}`);
     }
-    checks.desktopScroll = { shop: shopScrollCheck, charaList: charaScrollCheck };
+
+    // Verify IScroll-backed MainQuest and SubQuest wheel scrolling (with scrollFit + setNewPosition)
+    const questWheelChecks: Record<string, unknown> = {};
+    for (const [qHash, rootId] of [
+      ['#/MainQuest', 'QuestMap'],
+      ['#/SubQuest', 'SubQuest'],
+    ] as const) {
+      await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const f = document.getElementById('gameFrame');
+        f.contentWindow.location.hash = ${JSON.stringify(qHash)};
+      })()`);
+      await waitForCondition(
+        async () => {
+          const ready = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+            const f = document.getElementById('gameFrame');
+            const d = f && f.contentWindow && f.contentWindow.document;
+            if (!d || !d.getElementById(${JSON.stringify(rootId)})) return false;
+            const w1 = d.getElementById('questListWrap');
+            const w2 = d.getElementById('questListWrapSeason2');
+            const active =
+              (w1 && !w1.classList.contains('hide') && w1.__magiaIScroll ? w1 : null) ||
+              (w2 && !w2.classList.contains('hide') && w2.__magiaIScroll ? w2 : null);
+            return Boolean(active && active.querySelectorAll('.scrollElm').length > 2);
+          })()`);
+          return Boolean(ready);
+        },
+        12000,
+        `${qHash} IScroll ready`
+      );
+      const qRes = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+        const f = document.getElementById('gameFrame');
+        const w = f.contentWindow;
+        const d = w.document;
+        await new Promise((r) => setTimeout(r, 350));
+        const w1 = d.getElementById('questListWrap');
+        const w2 = d.getElementById('questListWrapSeason2');
+        const wrap =
+          (w1 && !w1.classList.contains('hide') && w1.__magiaIScroll ? w1 : null) ||
+          (w2 && !w2.classList.contains('hide') && w2.__magiaIScroll ? w2 : null);
+        const item = wrap && wrap.querySelector('.scrollElm');
+        const cand = item ? w.__MAGIA_FIND_SCROLL__(item) : null;
+        const inst = cand && cand.iscroll;
+        let yAfterDown = 0;
+        let idxAfterDown = 0;
+        let yAfterUp = 0;
+        let idxAfterUp = 0;
+        if (item && inst) {
+          item.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+          yAfterDown = inst.y;
+          idxAfterDown = inst.listIndex;
+          item.dispatchEvent(new w.WheelEvent('wheel', { deltaY: -120, deltaMode: 0, bubbles: true, cancelable: true }));
+          yAfterUp = inst.y;
+          idxAfterUp = inst.listIndex;
+        }
+        return {
+          wrapperId: wrap ? wrap.id : null,
+          kind: cand ? cand.kind : null,
+          maxScrollY: inst ? inst.maxScrollY : 0,
+          yAfterDown,
+          idxAfterDown,
+          yAfterUp,
+          idxAfterUp,
+        };
+      })()`);
+      if (
+        qRes.kind !== 'iscroll' ||
+        !(qRes.yAfterDown < 0) ||
+        !(qRes.idxAfterDown >= 1) ||
+        !(qRes.yAfterUp > qRes.yAfterDown)
+      ) {
+        throw new Error(`${qHash} IScroll wheel check failed: ${JSON.stringify(qRes)}`);
+      }
+      questWheelChecks[qHash] = qRes;
+    }
+
+    checks.desktopScroll = {
+      shop: shopScrollCheck,
+      charaList: charaScrollCheck,
+      questIScroll: questWheelChecks,
+    };
 
     const ok = ctx.pageErrors.length === 0;
     console.log(
