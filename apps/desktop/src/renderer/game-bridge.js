@@ -1051,7 +1051,7 @@
     return null;
   }
 
-  function applyVerticalScroll(cand, rawNext) {
+  function applyVerticalScroll(cand, rawNext, exactInt) {
     var e = cand.entry;
     var outer = cand.outer;
     var inner = cand.inner;
@@ -1061,28 +1061,32 @@
     e.domHeight = domH;
     e.limit = lim;
     var minCount = Math.min(0, -(lim - domH));
-    var next = Math.round(Math.max(minCount, Math.min(0, rawNext)));
+    var clamped = Math.max(minCount, Math.min(0, rawNext));
+    var intNext = Math.round(clamped);
+    var cssNext = exactInt ? intNext : Math.round(clamped * 10) / 10;
 
     e.stopVelocity = true;
-    e.scrollCount = next;
-    e.touchStartNum = next;
-    e.scrollbarPositionBase = next;
+    e.scrollCount = intNext;
+    e.touchStartNum = intNext;
+    e.scrollbarPositionBase = intNext;
     e.scrollBarHeight = Math.max(16, Math.round((domH * domH) / Math.max(1, lim)));
 
     var baseCss = ensureCssSemicolon(e.defaultCss);
-    inner.style.cssText = baseCss + '-webkit-transform:translate3d(0,' + next + 'px,0);';
+    inner.style.cssText = baseCss + '-webkit-transform:translate3d(0,' + cssNext + 'px,0);';
 
     var ind = outer.getElementsByClassName('scrollIndicatorInner')[0];
     if (ind) {
-      var indY = Math.round((next / Math.max(1, lim)) * -domH);
+      var indY = exactInt
+        ? Math.round((intNext / Math.max(1, lim)) * -domH)
+        : Math.round(((clamped / Math.max(1, lim)) * -domH) * 10) / 10;
       ind.style.cssText =
         'height:' + e.scrollBarHeight + 'px;-webkit-transform:translate3d(0,' + indY + 'px,0);';
       flashScrollIndicator(ind);
     }
-    return next;
+    return intNext;
   }
 
-  function applyHorizontalScroll(cand, rawNext) {
+  function applyHorizontalScroll(cand, rawNext, exactInt) {
     var e = cand.entry;
     var outer = cand.outer;
     var inner = cand.inner;
@@ -1092,32 +1096,241 @@
     e.scrollDomWidth = domW;
     e.limit = lim;
     var minCount = Math.min(0, -(lim - domW));
-    var next = Math.round(Math.max(minCount, Math.min(0, rawNext)));
+    var clamped = Math.max(minCount, Math.min(0, rawNext));
+    var intNext = Math.round(clamped);
+    var cssNext = exactInt ? intNext : Math.round(clamped * 10) / 10;
 
-    e.scrollCount = next;
-    e.touchStartNum = next;
-    e.scrollbarPositionBase = next;
+    e.scrollCount = intNext;
+    e.touchStartNum = intNext;
+    e.scrollbarPositionBase = intNext;
     e.scrollBarWidth = Math.max(16, Math.round((domW * domW) / Math.max(1, lim)));
     if (e.targetId === 'charaListScrollWrap' && cand.common) {
-      cand.common.lastScrollCountX = next;
+      cand.common.lastScrollCountX = intNext;
     }
 
     var baseCss = ensureCssSemicolon(e.defaultCss);
-    inner.style.cssText = baseCss + '-webkit-transform:translate3d(' + next + 'px,0,0);';
+    inner.style.cssText = baseCss + '-webkit-transform:translate3d(' + cssNext + 'px,0,0);';
 
     var ind =
       outer.getElementsByClassName('scrollIndicatorInnerX')[0] ||
       outer.getElementsByClassName('scrollIndicatorInner')[0];
     if (ind) {
-      var indX = Math.round((next / Math.max(1, lim)) * -domW);
+      var indX = exactInt
+        ? Math.round((intNext / Math.max(1, lim)) * -domW)
+        : Math.round(((clamped / Math.max(1, lim)) * -domW) * 10) / 10;
       ind.style.cssText =
         'width:' + e.scrollBarWidth + 'px;-webkit-transform:translate3d(' + indX + 'px,0,0);';
       flashScrollIndicator(ind);
     }
-    return next;
+    return intNext;
   }
 
-  // Wheel scrolling for ALL vertical & horizontal lists
+  // Smooth rAF-driven exponential ease-out wheel animator (per scroll container)
+  var smoothWheelMap = new WeakMap();
+  var SMOOTH_WHEEL_RATE = 18; // per-second decay rate (~90% in 128ms, settles in ~220ms)
+
+  function getSmoothKey(cand) {
+    return cand ? cand.inner || cand.outer : null;
+  }
+
+  function getSmoothLivePos(cand, axis) {
+    if (cand.kind === 'vertical' || cand.kind === 'horizontal') {
+      return cand.entry.scrollCount || 0;
+    }
+    if (cand.kind === 'native-y') return cand.outer.scrollTop || 0;
+    if (cand.kind === 'native-x') return cand.outer.scrollLeft || 0;
+    if (cand.kind === 'iscroll') {
+      return axis === 'x' ? cand.iscroll.x || 0 : cand.iscroll.y || 0;
+    }
+    return 0;
+  }
+
+  function getSmoothBounds(cand, axis) {
+    if (cand.kind === 'vertical') {
+      var domH = cand.outer.offsetHeight || cand.entry.domHeight || 1;
+      var mH = Math.max(cand.inner.offsetHeight || 0, cand.inner.scrollHeight || 0);
+      var limH = mH > 0 ? mH : cand.entry.limit || domH;
+      return { min: Math.min(0, -(limH - domH)), max: 0 };
+    }
+    if (cand.kind === 'horizontal') {
+      var domW = cand.outer.offsetWidth || cand.entry.scrollDomWidth || 1;
+      var mW = measureHorizontalLimit(cand.inner);
+      var limW = mW > 0 ? mW : cand.entry.limit || domW;
+      return { min: Math.min(0, -(limW - domW)), max: 0 };
+    }
+    if (cand.kind === 'native-y') {
+      return { min: 0, max: Math.max(0, (cand.outer.scrollHeight || 0) - (cand.outer.clientHeight || 0)) };
+    }
+    if (cand.kind === 'native-x') {
+      return { min: 0, max: Math.max(0, (cand.outer.scrollWidth || 0) - (cand.outer.clientWidth || 0)) };
+    }
+    if (cand.kind === 'iscroll') {
+      return axis === 'x'
+        ? { min: Math.min(0, cand.iscroll.maxScrollX || 0), max: 0 }
+        : { min: Math.min(0, cand.iscroll.maxScrollY || 0), max: 0 };
+    }
+    return { min: 0, max: 0 };
+  }
+
+  function applySmoothValue(cand, axis, val, isFinal) {
+    if (cand.kind === 'vertical') {
+      return applyVerticalScroll(cand, val, isFinal);
+    }
+    if (cand.kind === 'horizontal') {
+      return applyHorizontalScroll(cand, val, isFinal);
+    }
+    if (cand.kind === 'native-y') {
+      var ny = isFinal ? Math.round(val) : val;
+      cand.outer.scrollTop = ny;
+      return cand.outer.scrollTop;
+    }
+    if (cand.kind === 'native-x') {
+      var nx = isFinal ? Math.round(val) : val;
+      cand.outer.scrollLeft = nx;
+      return cand.outer.scrollLeft;
+    }
+    if (cand.kind === 'iscroll' && cand.iscroll && typeof cand.iscroll.scrollTo === 'function') {
+      var iv = isFinal ? Math.round(val) : val;
+      if (axis === 'x') {
+        cand.iscroll.scrollTo(iv, cand.iscroll.y || 0, 0);
+        return cand.iscroll.x || 0;
+      }
+      cand.iscroll.scrollTo(cand.iscroll.x || 0, iv, 0);
+      return cand.iscroll.y || 0;
+    }
+    return val;
+  }
+
+  function cancelSmoothWheel(cand) {
+    var key = getSmoothKey(cand);
+    if (!key) return;
+    var st = smoothWheelMap.get(key);
+    if (!st) return;
+    if (st.rafId && typeof root.cancelAnimationFrame === 'function') {
+      root.cancelAnimationFrame(st.rafId);
+    }
+    if (st.timerId) {
+      root.clearTimeout(st.timerId);
+    }
+    st.rafId = 0;
+    st.timerId = 0;
+    st.running = false;
+    var live = getSmoothLivePos(cand, st.axis);
+    st.current = live;
+    st.target = live;
+    st.lastApplied = live;
+  }
+
+  function scheduleSmoothWheel(cand, axis, delta) {
+    var key = getSmoothKey(cand);
+    if (!key) return;
+    var live = getSmoothLivePos(cand, axis);
+    var bounds = getSmoothBounds(cand, axis);
+    var st = smoothWheelMap.get(key);
+    if (!st) {
+      st = {
+        rafId: 0,
+        timerId: 0,
+        running: false,
+        lastTime: 0,
+        axis: axis,
+        current: live,
+        target: live,
+        lastApplied: live,
+        cand: cand,
+      };
+      smoothWheelMap.set(key, st);
+    }
+    st.cand = cand;
+    st.axis = axis;
+    // Re-sync if idle or externally mutated (e.g. scrollRefresh / tab switch / drag)
+    if (!st.running || Math.abs(live - st.lastApplied) > 2) {
+      st.current = live;
+      st.target = live;
+      st.lastApplied = live;
+    }
+    st.target = Math.max(bounds.min, Math.min(bounds.max, st.target + delta));
+    if (Math.abs(st.target - st.current) < 0.25) {
+      st.lastApplied = applySmoothValue(cand, axis, st.target, true);
+      st.current = st.lastApplied;
+      return;
+    }
+    if (st.running) return;
+
+    var nowFn =
+      root.performance && typeof root.performance.now === 'function'
+        ? function () {
+            return root.performance.now();
+          }
+        : function () {
+            return Date.now();
+          };
+    st.running = true;
+    st.lastTime = nowFn();
+
+    function scheduleNextFrame() {
+      if (typeof root.requestAnimationFrame === 'function') {
+        st.rafId = root.requestAnimationFrame(step);
+      }
+      // Fallback watchdog if Chromium pauses VSync rAF (e.g. hidden/occluded window)
+      st.timerId = root.setTimeout(step, 34);
+    }
+
+    function step() {
+      if (!st.running) return;
+      if (st.rafId && typeof root.cancelAnimationFrame === 'function') {
+        root.cancelAnimationFrame(st.rafId);
+      }
+      if (st.timerId) {
+        root.clearTimeout(st.timerId);
+      }
+      st.rafId = 0;
+      st.timerId = 0;
+
+      var c = st.cand;
+      if (!c || !c.outer || !c.outer.isConnected || (c.inner && !c.inner.isConnected)) {
+        st.running = false;
+        return;
+      }
+      if (activeListDrag && getSmoothKey(activeListDrag.cand) === key) {
+        st.running = false;
+        return;
+      }
+      var liveNow = getSmoothLivePos(c, st.axis);
+      if (Math.abs(liveNow - st.lastApplied) > 2) {
+        st.current = liveNow;
+        st.target = liveNow;
+        st.lastApplied = liveNow;
+        st.running = false;
+        return;
+      }
+      var curBounds = getSmoothBounds(c, st.axis);
+      st.target = Math.max(curBounds.min, Math.min(curBounds.max, st.target));
+
+      var now = nowFn();
+      var dt = Math.min(0.05, Math.max(0.008, (now - st.lastTime) / 1000));
+      st.lastTime = now;
+
+      var diff = st.target - st.current;
+      if (Math.abs(diff) <= 0.5) {
+        var finalTarget = Math.round(st.target);
+        st.current = finalTarget;
+        st.target = finalTarget;
+        st.lastApplied = applySmoothValue(c, st.axis, finalTarget, true);
+        st.running = false;
+        return;
+      }
+
+      var alpha = 1 - Math.exp(-SMOOTH_WHEEL_RATE * dt);
+      st.current += diff * alpha;
+      st.lastApplied = applySmoothValue(c, st.axis, st.current, false);
+      scheduleNextFrame();
+    }
+
+    scheduleNextFrame();
+  }
+
+  // Wheel scrolling for ALL vertical & horizontal lists (continuous smooth animation)
   root.addEventListener(
     'wheel',
     function (e) {
@@ -1165,34 +1378,32 @@
         } else if (inst.hasVerticalScroll) {
           if (Math.abs(dy) < 0.01) return;
           e.preventDefault();
-          var vNext = Math.max(inst.maxScrollY || 0, Math.min(0, (inst.y || 0) - dy));
-          if (typeof inst.scrollTo === 'function') inst.scrollTo(inst.x || 0, vNext, 0);
+          scheduleSmoothWheel(cand, 'y', -dy);
         } else if (inst.hasHorizontalScroll) {
           var idelta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
           if (Math.abs(idelta) < 0.01) return;
           e.preventDefault();
-          var hNext = Math.max(inst.maxScrollX || 0, Math.min(0, (inst.x || 0) - idelta));
-          if (typeof inst.scrollTo === 'function') inst.scrollTo(hNext, inst.y || 0, 0);
+          scheduleSmoothWheel(cand, 'x', -idelta);
         }
       } else if (cand.kind === 'vertical') {
         if (Math.abs(dy) < 0.01) return;
         e.preventDefault();
-        applyVerticalScroll(cand, (cand.entry.scrollCount || 0) - dy);
+        scheduleSmoothWheel(cand, 'y', -dy);
       } else if (cand.kind === 'horizontal') {
         // Wheel DOWN (dy > 0) slides horizontal list right-to-left (scrollCount decreases)
         var delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
         if (Math.abs(delta) < 0.01) return;
         e.preventDefault();
-        applyHorizontalScroll(cand, (cand.entry.scrollCount || 0) - delta);
+        scheduleSmoothWheel(cand, 'x', -delta);
       } else if (cand.kind === 'native-y') {
         if (Math.abs(dy) < 0.01) return;
         e.preventDefault();
-        cand.outer.scrollTop += dy;
+        scheduleSmoothWheel(cand, 'y', dy);
       } else if (cand.kind === 'native-x') {
         var nd = Math.abs(dx) > Math.abs(dy) ? dx : dy;
         if (Math.abs(nd) < 0.01) return;
         e.preventDefault();
-        cand.outer.scrollLeft += nd;
+        scheduleSmoothWheel(cand, 'x', nd);
       }
     },
     { capture: true, passive: false }
@@ -1209,7 +1420,9 @@
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') return;
 
       var cand = findScrollCandidate(target);
-      if (!cand || cand.kind === 'iscroll') return;
+      if (!cand) return;
+      cancelSmoothWheel(cand);
+      if (cand.kind === 'iscroll') return;
 
       var startScroll =
         cand.kind === 'vertical' || cand.kind === 'horizontal'
@@ -1258,7 +1471,7 @@
           var vRatio = (cand.entry.limit - domH) / Math.max(1, domH - barH);
           vDelta = -dy * vRatio;
         }
-        applyVerticalScroll(cand, activeListDrag.startScroll + vDelta);
+        applyVerticalScroll(cand, activeListDrag.startScroll + vDelta, true);
       } else if (cand.kind === 'horizontal') {
         var hDelta = dx;
         if (cand.isThumb) {
@@ -1267,7 +1480,7 @@
           var hRatio = (cand.entry.limit - domW) / Math.max(1, domW - barW);
           hDelta = -dx * hRatio;
         }
-        applyHorizontalScroll(cand, activeListDrag.startScroll + hDelta);
+        applyHorizontalScroll(cand, activeListDrag.startScroll + hDelta, true);
       } else if (cand.kind === 'native-y') {
         cand.outer.scrollTop = activeListDrag.startScroll - dy;
       } else if (cand.kind === 'native-x') {

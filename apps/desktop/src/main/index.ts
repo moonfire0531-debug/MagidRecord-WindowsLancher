@@ -1348,11 +1348,17 @@ async function runM2FeatureSmoke(ctx: {
         }
       }
 
+      let vWheelSync = 0;
+      let vWheelMid = 0;
       let vWheelAfter = 0;
       let vDragAfter = 0;
       let vClickSuppressed = false;
       if (vTarget && vCand) {
         vTarget.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+        vWheelSync = vCand.entry.scrollCount;
+        await new Promise((r) => setTimeout(r, 45));
+        vWheelMid = vCand.entry.scrollCount;
+        await new Promise((r) => setTimeout(r, 320));
         vWheelAfter = vCand.entry.scrollCount;
         // Drag upward (clientY decreases) -> scrolls further down (scrollCount more negative)
         vTarget.dispatchEvent(new w.PointerEvent('pointerdown', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 320, bubbles: true }));
@@ -1372,15 +1378,19 @@ async function runM2FeatureSmoke(ctx: {
       const hInner = btnWrap && btnWrap.getElementsByClassName('btnScrollInner')[0];
       const hTarget = (hInner && hInner.firstElementChild) || hInner;
       const hCand = hTarget ? w.__MAGIA_FIND_SCROLL__(hTarget) : null;
+      let hWheelDownSync = 0;
       let hWheelDownAfter = 0;
       let hWheelUpAfter = 0;
       let hDragAfter = 0;
       if (hTarget && hCand && hCand.kind === 'horizontal') {
-        // Wheel DOWN (deltaY > 0) must slide horizontal list right-to-left (scrollCount < 0)
+        // Wheel DOWN (deltaY > 0) must smoothly slide horizontal list right-to-left (scrollCount < 0)
         hTarget.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+        hWheelDownSync = hCand.entry.scrollCount;
+        await new Promise((r) => setTimeout(r, 350));
         hWheelDownAfter = hCand.entry.scrollCount;
-        // Wheel UP (deltaY < 0) slides left-to-right (scrollCount increases toward 0)
+        // Wheel UP (deltaY < 0) smoothly slides left-to-right (scrollCount increases toward 0)
         hTarget.dispatchEvent(new w.WheelEvent('wheel', { deltaY: -60, deltaMode: 0, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 350));
         hWheelUpAfter = hCand.entry.scrollCount;
         // Mouse hold-and-drag right-to-left (clientX decreases) -> scrollCount decreases further
         hTarget.dispatchEvent(new w.PointerEvent('pointerdown', { pointerId: 12, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 530, bubbles: true }));
@@ -1394,11 +1404,15 @@ async function runM2FeatureSmoke(ctx: {
         hKeys,
         vFound: Boolean(vCand),
         vTargetId: vCand ? vCand.entry.targetId : null,
+        vWheelSync,
+        vWheelMid,
         vWheelAfter,
+        vSmoothContinuous: vWheelSync === 0 && vWheelMid < 0 && vWheelAfter < vWheelMid,
         vDragAfter,
         vClickSuppressed,
         hFound: Boolean(hCand && hCand.kind === 'horizontal'),
         hTargetId: hCand && hCand.entry ? hCand.entry.targetId : null,
+        hWheelDownSync,
         hWheelDownAfter,
         hWheelUpAfter,
         hDragAfter,
@@ -1406,10 +1420,12 @@ async function runM2FeatureSmoke(ctx: {
     })()`);
     if (
       !shopScrollCheck.vFound ||
+      !shopScrollCheck.vSmoothContinuous ||
       !(shopScrollCheck.vWheelAfter < 0) ||
       !(shopScrollCheck.vDragAfter < shopScrollCheck.vWheelAfter) ||
       !shopScrollCheck.vClickSuppressed ||
       !shopScrollCheck.hFound ||
+      shopScrollCheck.hWheelDownSync !== 0 ||
       !(shopScrollCheck.hWheelDownAfter < 0) ||
       !(shopScrollCheck.hWheelUpAfter > shopScrollCheck.hWheelDownAfter) ||
       !(shopScrollCheck.hDragAfter < shopScrollCheck.hWheelUpAfter)
@@ -1449,6 +1465,7 @@ async function runM2FeatureSmoke(ctx: {
       let dragAfter = 0;
       if (item && cand && cand.kind === 'horizontal') {
         item.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 350));
         wheelDownAfter = cand.entry.scrollCount;
         item.dispatchEvent(new w.PointerEvent('pointerdown', { pointerId: 13, pointerType: 'mouse', button: 0, buttons: 1, clientX: 500, clientY: 520, bubbles: true }));
         item.dispatchEvent(new w.PointerEvent('pointermove', { pointerId: 13, pointerType: 'mouse', button: 0, buttons: 1, clientX: 400, clientY: 520, bubbles: true }));
