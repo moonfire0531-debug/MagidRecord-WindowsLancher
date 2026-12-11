@@ -1299,6 +1299,179 @@ async function runM2FeatureSmoke(ctx: {
     }
     checks.videoAndGacha = videoAndGachaCheck;
 
+    // 6. Universal desktop scroll check: ShopTop vertical + horizontal tabs & CharaListTop horizontal strip
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      f.contentWindow.location.hash = '#/ShopTop';
+    })()`);
+    await waitForCondition(
+      async () => {
+        const ready = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          if (!d) return false;
+          const btnWrap = d.getElementById('btnWrap');
+          const lists = d.getElementById('lists');
+          return Boolean(btnWrap && btnWrap.querySelectorAll('li').length > 0 && lists && lists.children.length > 0);
+        })()`);
+        return Boolean(ready);
+      },
+      12000,
+      'ShopTop list ready'
+    );
+
+    const shopScrollCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const d = w.document;
+      await new Promise((r) => setTimeout(r, 250));
+
+      const common = w.require('backboneCommon');
+      const vKeys = Object.keys(common.scrollArr || {});
+      const hKeys = Object.keys(common.scrollArrX || {});
+
+      // Find vertical list target inside ShopTop
+      let vTarget = null;
+      let vCand = null;
+      for (const k of vKeys) {
+        const e = common.scrollArr[k];
+        if (!e || e.thisPage !== common.location) continue;
+        const outer = d.getElementById(e.targetId);
+        if (!outer) continue;
+        const inner = outer.getElementsByClassName(e.innerClass)[0];
+        if (!inner) continue;
+        const cand = w.__MAGIA_FIND_SCROLL__(inner.firstElementChild || inner);
+        if (cand && cand.kind === 'vertical') {
+          vTarget = inner.firstElementChild || inner;
+          vCand = cand;
+          break;
+        }
+      }
+
+      let vWheelAfter = 0;
+      let vDragAfter = 0;
+      let vClickSuppressed = false;
+      if (vTarget && vCand) {
+        vTarget.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+        vWheelAfter = vCand.entry.scrollCount;
+        // Drag upward (clientY decreases) -> scrolls further down (scrollCount more negative)
+        vTarget.dispatchEvent(new w.PointerEvent('pointerdown', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 320, bubbles: true }));
+        vTarget.dispatchEvent(new w.PointerEvent('pointermove', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 220, bubbles: true }));
+        vTarget.dispatchEvent(new w.PointerEvent('pointerup', { pointerId: 11, pointerType: 'mouse', button: 0, buttons: 0, clientX: 600, clientY: 220, bubbles: true }));
+        vDragAfter = vCand.entry.scrollCount;
+        let sawBubbleClick = false;
+        const onClick = () => { sawBubbleClick = true; };
+        vTarget.addEventListener('click', onClick);
+        vTarget.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+        vTarget.removeEventListener('click', onClick);
+        vClickSuppressed = !sawBubbleClick;
+      }
+
+      // Find horizontal tab strip (#btnWrap)
+      const btnWrap = d.getElementById('btnWrap');
+      const hInner = btnWrap && btnWrap.getElementsByClassName('btnScrollInner')[0];
+      const hTarget = (hInner && hInner.firstElementChild) || hInner;
+      const hCand = hTarget ? w.__MAGIA_FIND_SCROLL__(hTarget) : null;
+      let hWheelDownAfter = 0;
+      let hWheelUpAfter = 0;
+      let hDragAfter = 0;
+      if (hTarget && hCand && hCand.kind === 'horizontal') {
+        // Wheel DOWN (deltaY > 0) must slide horizontal list right-to-left (scrollCount < 0)
+        hTarget.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+        hWheelDownAfter = hCand.entry.scrollCount;
+        // Wheel UP (deltaY < 0) slides left-to-right (scrollCount increases toward 0)
+        hTarget.dispatchEvent(new w.WheelEvent('wheel', { deltaY: -60, deltaMode: 0, bubbles: true, cancelable: true }));
+        hWheelUpAfter = hCand.entry.scrollCount;
+        // Mouse hold-and-drag right-to-left (clientX decreases) -> scrollCount decreases further
+        hTarget.dispatchEvent(new w.PointerEvent('pointerdown', { pointerId: 12, pointerType: 'mouse', button: 0, buttons: 1, clientX: 600, clientY: 530, bubbles: true }));
+        hTarget.dispatchEvent(new w.PointerEvent('pointermove', { pointerId: 12, pointerType: 'mouse', button: 0, buttons: 1, clientX: 500, clientY: 530, bubbles: true }));
+        hTarget.dispatchEvent(new w.PointerEvent('pointerup', { pointerId: 12, pointerType: 'mouse', button: 0, buttons: 0, clientX: 500, clientY: 530, bubbles: true }));
+        hDragAfter = hCand.entry.scrollCount;
+      }
+
+      return {
+        vKeys,
+        hKeys,
+        vFound: Boolean(vCand),
+        vTargetId: vCand ? vCand.entry.targetId : null,
+        vWheelAfter,
+        vDragAfter,
+        vClickSuppressed,
+        hFound: Boolean(hCand && hCand.kind === 'horizontal'),
+        hTargetId: hCand && hCand.entry ? hCand.entry.targetId : null,
+        hWheelDownAfter,
+        hWheelUpAfter,
+        hDragAfter,
+      };
+    })()`);
+    if (
+      !shopScrollCheck.vFound ||
+      !(shopScrollCheck.vWheelAfter < 0) ||
+      !(shopScrollCheck.vDragAfter < shopScrollCheck.vWheelAfter) ||
+      !shopScrollCheck.vClickSuppressed ||
+      !shopScrollCheck.hFound ||
+      !(shopScrollCheck.hWheelDownAfter < 0) ||
+      !(shopScrollCheck.hWheelUpAfter > shopScrollCheck.hWheelDownAfter) ||
+      !(shopScrollCheck.hDragAfter < shopScrollCheck.hWheelUpAfter)
+    ) {
+      throw new Error(`ShopTop desktop scroll check failed: ${JSON.stringify(shopScrollCheck)}`);
+    }
+
+    // Also verify CharaListTop bottom horizontal character carousel
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      f.contentWindow.location.hash = '#/CharaListTop';
+    })()`);
+    await waitForCondition(
+      async () => {
+        const ready = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          if (!d) return false;
+          const wrap = d.getElementById('charaListScrollWrap');
+          return Boolean(wrap && wrap.querySelectorAll('li').length > 5);
+        })()`);
+        return Boolean(ready);
+      },
+      12000,
+      'CharaListTop strip ready'
+    );
+    const charaScrollCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const d = w.document;
+      await new Promise((r) => setTimeout(r, 250));
+      const common = w.require('backboneCommon');
+      const wrap = d.getElementById('charaListScrollWrap');
+      const item = wrap && wrap.querySelector('li');
+      const cand = item ? w.__MAGIA_FIND_SCROLL__(item) : null;
+      let wheelDownAfter = 0;
+      let dragAfter = 0;
+      if (item && cand && cand.kind === 'horizontal') {
+        item.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120, deltaMode: 0, bubbles: true, cancelable: true }));
+        wheelDownAfter = cand.entry.scrollCount;
+        item.dispatchEvent(new w.PointerEvent('pointerdown', { pointerId: 13, pointerType: 'mouse', button: 0, buttons: 1, clientX: 500, clientY: 520, bubbles: true }));
+        item.dispatchEvent(new w.PointerEvent('pointermove', { pointerId: 13, pointerType: 'mouse', button: 0, buttons: 1, clientX: 400, clientY: 520, bubbles: true }));
+        item.dispatchEvent(new w.PointerEvent('pointerup', { pointerId: 13, pointerType: 'mouse', button: 0, buttons: 0, clientX: 400, clientY: 520, bubbles: true }));
+        dragAfter = cand.entry.scrollCount;
+      }
+      return {
+        found: Boolean(cand && cand.kind === 'horizontal'),
+        wheelDownAfter,
+        dragAfter,
+        lastScrollCountX: common.lastScrollCountX,
+      };
+    })()`);
+    if (
+      !charaScrollCheck.found ||
+      !(charaScrollCheck.wheelDownAfter < 0) ||
+      !(charaScrollCheck.dragAfter < charaScrollCheck.wheelDownAfter) ||
+      charaScrollCheck.lastScrollCountX !== charaScrollCheck.dragAfter
+    ) {
+      throw new Error(`CharaListTop desktop scroll check failed: ${JSON.stringify(charaScrollCheck)}`);
+    }
+    checks.desktopScroll = { shop: shopScrollCheck, charaList: charaScrollCheck };
+
     const ok = ctx.pageErrors.length === 0;
     console.log(
       JSON.stringify(

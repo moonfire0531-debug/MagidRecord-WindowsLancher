@@ -668,12 +668,21 @@
     }
   }
 
+  function isEmotionBoardTouchWrap(target) {
+    return Boolean(
+      target &&
+        target.id === 'touchWrap' &&
+        root.document &&
+        root.document.getElementById('scaleChangePlus')
+    );
+  }
+
   root.addEventListener(
     'pointerdown',
     function (e) {
       if (e.pointerType === 'touch' || e.button !== 0) return;
       var target = e.target;
-      if (!target || target.id !== 'touchWrap') return;
+      if (!isEmotionBoardTouchWrap(target)) return;
       e.preventDefault();
       activeMousePointerId = e.pointerId;
       try {
@@ -731,6 +740,451 @@
     },
     { capture: true, passive: false }
   );
+
+  // ================= Universal Desktop Scroll Adapter (Mouse Hold-Drag + Wheel) =================
+  // Original Magia Record lists (backboneCommon.scrollArr vertical & scrollArrX horizontal)
+  // only bind mobile touchstart/touchmove/touchend. Adapt mouse hold-drag & mouse wheel cleanly
+  // without touching any game vendor JS.
+  // Wheel spec: scrolling DOWN (deltaY > 0) scrolls vertical lists downward and slides horizontal
+  // lists right-to-left (revealing items to the right).
+  var scrollHideTimers = new WeakMap();
+  var activeListDrag = null;
+  var suppressClickUntilMs = 0;
+
+  function getBackboneCommon() {
+    if (typeof root.require !== 'function') return null;
+    try {
+      return root.require('backboneCommon');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function flashScrollIndicator(indEl) {
+    if (!indEl) return;
+    indEl.classList.add('onScroll');
+    var prev = scrollHideTimers.get(indEl);
+    if (prev) root.clearTimeout(prev);
+    var t = root.setTimeout(function () {
+      indEl.classList.remove('onScroll');
+      scrollHideTimers.delete(indEl);
+    }, 450);
+    scrollHideTimers.set(indEl, t);
+  }
+
+  function measureHorizontalLimit(inner) {
+    var limit = inner.scrollWidth || 0;
+    var children = inner.children;
+    if (children && children.length > 0) {
+      var maxRight = 0;
+      for (var i = 0; i < children.length; i++) {
+        var ch = children[i];
+        var w = ch.offsetWidth || 0;
+        if (w <= 0) continue;
+        var r = (ch.offsetLeft || 0) + w;
+        if (r > maxRight) maxRight = r;
+      }
+      if (maxRight > 0) {
+        limit = Math.max(limit, maxRight + 10);
+      }
+    }
+    return limit || inner.offsetWidth || 0;
+  }
+
+  function ensureCssSemicolon(css) {
+    if (!css) return '';
+    return /;\s*$/.test(css) ? css : css + ';';
+  }
+
+  function isElementVisible(el) {
+    if (!el || !el.isConnected) return false;
+    try {
+      var cs = root.getComputedStyle(el);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+    } catch (_) {}
+    return (el.offsetWidth || 0) > 0 || (el.offsetHeight || 0) > 0;
+  }
+
+  function findScrollCandidate(startNode) {
+    var doc = root.document;
+    if (!doc || !startNode) return null;
+    var common = getBackboneCommon();
+
+    // Build lookup maps keyed by BOTH inner (exact multi-tab match, e.g. ShopTop #lists > .type793)
+    // and outer -> list of candidates (for scrollbar thumb or outer padding hits).
+    var vertByInner = new Map();
+    var vertByOuter = new Map();
+    var horizByInner = new Map();
+    var horizByOuter = new Map();
+
+    function pushMapList(map, key, item) {
+      var arr = map.get(key);
+      if (!arr) {
+        arr = [];
+        map.set(key, arr);
+      }
+      if (item.exact) arr.unshift(item);
+      else arr.push(item);
+    }
+
+    if (common) {
+      if (common.scrollArr) {
+        var vKeys = Object.keys(common.scrollArr);
+        for (var vi = 0; vi < vKeys.length; vi++) {
+          var ve = common.scrollArr[vKeys[vi]];
+          if (!ve || !ve.targetId || !ve.innerClass) continue;
+          var vo = doc.getElementById(ve.targetId);
+          if (!vo) continue;
+          var vIn = vo.getElementsByClassName(ve.innerClass)[0];
+          if (!vIn) continue;
+          var vExact = !ve.thisPage || !common.location || ve.thisPage === common.location;
+          var vItem = {
+            kind: 'vertical',
+            entry: ve,
+            outer: vo,
+            inner: vIn,
+            common: common,
+            exact: vExact,
+          };
+          if (vExact || !vertByInner.has(vIn)) {
+            vertByInner.set(vIn, vItem);
+          }
+          pushMapList(vertByOuter, vo, vItem);
+        }
+      }
+      if (common.scrollArrX) {
+        var hKeys = Object.keys(common.scrollArrX);
+        for (var hi = 0; hi < hKeys.length; hi++) {
+          var he = common.scrollArrX[hKeys[hi]];
+          if (!he || !he.targetId || !he.innerClass) continue;
+          var ho = doc.getElementById(he.targetId);
+          if (!ho) continue;
+          var hIn = ho.getElementsByClassName(he.innerClass)[0];
+          if (!hIn) continue;
+          var hExact =
+            !he.thisPage ||
+            !common.location ||
+            he.thisPage === common.location ||
+            he.targetId === 'charaListScrollWrap';
+          var hItem = {
+            kind: 'horizontal',
+            entry: he,
+            outer: ho,
+            inner: hIn,
+            common: common,
+            exact: hExact,
+          };
+          if (hExact || !horizByInner.has(hIn)) {
+            horizByInner.set(hIn, hItem);
+          }
+          pushMapList(horizByOuter, ho, hItem);
+        }
+      }
+    }
+
+    function tryVertical(vHit, isThumb) {
+      if (!vHit || !isElementVisible(vHit.inner)) return null;
+      var viewH = vHit.outer.offsetHeight || vHit.entry.domHeight || 0;
+      var measuredH = Math.max(vHit.inner.offsetHeight || 0, vHit.inner.scrollHeight || 0);
+      var limH = measuredH > 0 ? measuredH : vHit.entry.limit || 0;
+      vHit.entry.domHeight = viewH;
+      vHit.entry.limit = limH;
+      if (limH > viewH + 2) {
+        vHit.isThumb = isThumb;
+        return vHit;
+      }
+      return null;
+    }
+
+    function tryHorizontal(hHit, isThumb) {
+      if (!hHit || !isElementVisible(hHit.inner)) return null;
+      var viewW = hHit.outer.offsetWidth || hHit.entry.scrollDomWidth || 0;
+      var measuredW = measureHorizontalLimit(hHit.inner);
+      var limW = measuredW > 0 ? measuredW : hHit.entry.limit || 0;
+      hHit.entry.scrollDomWidth = viewW;
+      hHit.entry.limit = limW;
+      if (limW > viewW + 2) {
+        hHit.isThumb = isThumb;
+        return hHit;
+      }
+      return null;
+    }
+
+    // Walk up from target to find the innermost scrollable container
+    var node = startNode.nodeType === 1 ? startNode : startNode.parentElement;
+    var hitThumb = false;
+    while (node && node !== doc.body && node !== doc.documentElement) {
+      if (isEmotionBoardTouchWrap(node)) return null;
+      if (
+        node.classList &&
+        (node.classList.contains('scrollIndicatorInner') || node.classList.contains('scrollIndicatorInnerX'))
+      ) {
+        hitThumb = true;
+      }
+
+      // 1) Exact inner element match first (handles multiple tabbed inners inside one shared outer)
+      var hInHit = tryHorizontal(horizByInner.get(node), hitThumb);
+      if (hInHit) return hInHit;
+      var vInHit = tryVertical(vertByInner.get(node), hitThumb);
+      if (vInHit) return vInHit;
+
+      // 2) Outer container match (scrollbar thumb / outer padding)
+      var hList = horizByOuter.get(node);
+      if (hList) {
+        for (var i = 0; i < hList.length; i++) {
+          var hm = tryHorizontal(hList[i], hitThumb);
+          if (hm) return hm;
+        }
+      }
+      var vList = vertByOuter.get(node);
+      if (vList) {
+        for (var j = 0; j < vList.length; j++) {
+          var vm = tryVertical(vList[j], hitThumb);
+          if (vm) return vm;
+        }
+      }
+
+      // 3) Fallback for native CSS overflow scrollable areas
+      try {
+        var cs = root.getComputedStyle(node);
+        if (cs) {
+          var oy = cs.overflowY;
+          var ox = cs.overflowX;
+          if ((oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + 2) {
+            return { kind: 'native-y', outer: node, isThumb: false };
+          }
+          if ((ox === 'auto' || ox === 'scroll') && node.scrollWidth > node.clientWidth + 2) {
+            return { kind: 'native-x', outer: node, isThumb: false };
+          }
+        }
+      } catch (_) {}
+
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function applyVerticalScroll(cand, rawNext) {
+    var e = cand.entry;
+    var outer = cand.outer;
+    var inner = cand.inner;
+    var domH = outer.offsetHeight || e.domHeight || 1;
+    var measured = Math.max(inner.offsetHeight || 0, inner.scrollHeight || 0);
+    var lim = measured > 0 ? measured : e.limit || domH;
+    e.domHeight = domH;
+    e.limit = lim;
+    var minCount = Math.min(0, -(lim - domH));
+    var next = Math.round(Math.max(minCount, Math.min(0, rawNext)));
+
+    e.stopVelocity = true;
+    e.scrollCount = next;
+    e.touchStartNum = next;
+    e.scrollbarPositionBase = next;
+    e.scrollBarHeight = Math.max(16, Math.round((domH * domH) / Math.max(1, lim)));
+
+    var baseCss = ensureCssSemicolon(e.defaultCss);
+    inner.style.cssText = baseCss + '-webkit-transform:translate3d(0,' + next + 'px,0);';
+
+    var ind = outer.getElementsByClassName('scrollIndicatorInner')[0];
+    if (ind) {
+      var indY = Math.round((next / Math.max(1, lim)) * -domH);
+      ind.style.cssText =
+        'height:' + e.scrollBarHeight + 'px;-webkit-transform:translate3d(0,' + indY + 'px,0);';
+      flashScrollIndicator(ind);
+    }
+    return next;
+  }
+
+  function applyHorizontalScroll(cand, rawNext) {
+    var e = cand.entry;
+    var outer = cand.outer;
+    var inner = cand.inner;
+    var domW = outer.offsetWidth || e.scrollDomWidth || 1;
+    var measured = measureHorizontalLimit(inner);
+    var lim = measured > 0 ? measured : e.limit || domW;
+    e.scrollDomWidth = domW;
+    e.limit = lim;
+    var minCount = Math.min(0, -(lim - domW));
+    var next = Math.round(Math.max(minCount, Math.min(0, rawNext)));
+
+    e.scrollCount = next;
+    e.touchStartNum = next;
+    e.scrollbarPositionBase = next;
+    e.scrollBarWidth = Math.max(16, Math.round((domW * domW) / Math.max(1, lim)));
+    if (e.targetId === 'charaListScrollWrap' && cand.common) {
+      cand.common.lastScrollCountX = next;
+    }
+
+    var baseCss = ensureCssSemicolon(e.defaultCss);
+    inner.style.cssText = baseCss + '-webkit-transform:translate3d(' + next + 'px,0,0);';
+
+    var ind =
+      outer.getElementsByClassName('scrollIndicatorInnerX')[0] ||
+      outer.getElementsByClassName('scrollIndicatorInner')[0];
+    if (ind) {
+      var indX = Math.round((next / Math.max(1, lim)) * -domW);
+      ind.style.cssText =
+        'width:' + e.scrollBarWidth + 'px;-webkit-transform:translate3d(' + indX + 'px,0,0);';
+      flashScrollIndicator(ind);
+    }
+    return next;
+  }
+
+  // Wheel scrolling for ALL vertical & horizontal lists
+  root.addEventListener(
+    'wheel',
+    function (e) {
+      var target = e.target;
+      if (!target || isEmotionBoardTouchWrap(target)) return;
+      var cand = findScrollCandidate(target);
+      if (!cand) return;
+
+      var mult = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 320 : 0.85;
+      var dy = (e.deltaY || 0) * mult;
+      var dx = (e.deltaX || 0) * mult;
+
+      if (cand.kind === 'vertical') {
+        if (Math.abs(dy) < 0.01) return;
+        e.preventDefault();
+        applyVerticalScroll(cand, (cand.entry.scrollCount || 0) - dy);
+      } else if (cand.kind === 'horizontal') {
+        // Wheel DOWN (dy > 0) slides horizontal list right-to-left (scrollCount decreases)
+        var delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+        if (Math.abs(delta) < 0.01) return;
+        e.preventDefault();
+        applyHorizontalScroll(cand, (cand.entry.scrollCount || 0) - delta);
+      } else if (cand.kind === 'native-y') {
+        if (Math.abs(dy) < 0.01) return;
+        e.preventDefault();
+        cand.outer.scrollTop += dy;
+      } else if (cand.kind === 'native-x') {
+        var nd = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+        if (Math.abs(nd) < 0.01) return;
+        e.preventDefault();
+        cand.outer.scrollLeft += nd;
+      }
+    },
+    { capture: true, passive: false }
+  );
+
+  // Mouse hold-and-drag scrolling for ALL vertical & horizontal lists
+  root.addEventListener(
+    'pointerdown',
+    function (e) {
+      if (e.pointerType === 'touch' || e.button !== 0) return;
+      var target = e.target;
+      if (!target || isEmotionBoardTouchWrap(target)) return;
+      var tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') return;
+
+      var cand = findScrollCandidate(target);
+      if (!cand) return;
+
+      var startScroll =
+        cand.kind === 'vertical' || cand.kind === 'horizontal'
+          ? cand.entry.scrollCount || 0
+          : cand.kind === 'native-y'
+            ? cand.outer.scrollTop
+            : cand.outer.scrollLeft;
+
+      activeListDrag = {
+        pointerId: e.pointerId,
+        cand: cand,
+        startX: e.clientX,
+        startY: e.clientY,
+        startScroll: startScroll,
+        moved: false,
+      };
+    },
+    true
+  );
+
+  root.addEventListener(
+    'pointermove',
+    function (e) {
+      if (!activeListDrag || e.pointerId !== activeListDrag.pointerId) return;
+      if (e.isTrusted && (e.buttons & 1) === 0) {
+        finishListDrag(e);
+        return;
+      }
+      var dx = e.clientX - activeListDrag.startX;
+      var dy = e.clientY - activeListDrag.startY;
+      var cand = activeListDrag.cand;
+
+      if (!activeListDrag.moved) {
+        var primaryDelta =
+          cand.kind === 'horizontal' || cand.kind === 'native-x' ? Math.abs(dx) : Math.abs(dy);
+        if (primaryDelta < 6) return;
+        activeListDrag.moved = true;
+      }
+
+      e.preventDefault();
+      if (cand.kind === 'vertical') {
+        var vDelta = dy;
+        if (cand.isThumb) {
+          var domH = cand.entry.domHeight || cand.outer.offsetHeight || 1;
+          var barH = cand.entry.scrollBarHeight || 30;
+          var vRatio = (cand.entry.limit - domH) / Math.max(1, domH - barH);
+          vDelta = -dy * vRatio;
+        }
+        applyVerticalScroll(cand, activeListDrag.startScroll + vDelta);
+      } else if (cand.kind === 'horizontal') {
+        var hDelta = dx;
+        if (cand.isThumb) {
+          var domW = cand.entry.scrollDomWidth || cand.outer.offsetWidth || 1;
+          var barW = cand.entry.scrollBarWidth || 30;
+          var hRatio = (cand.entry.limit - domW) / Math.max(1, domW - barW);
+          hDelta = -dx * hRatio;
+        }
+        applyHorizontalScroll(cand, activeListDrag.startScroll + hDelta);
+      } else if (cand.kind === 'native-y') {
+        cand.outer.scrollTop = activeListDrag.startScroll - dy;
+      } else if (cand.kind === 'native-x') {
+        cand.outer.scrollLeft = activeListDrag.startScroll - dx;
+      }
+    },
+    true
+  );
+
+  function finishListDrag(e) {
+    if (!activeListDrag || (e && e.pointerId !== activeListDrag.pointerId)) return;
+    if (activeListDrag.moved) {
+      suppressClickUntilMs = Date.now() + 120;
+    }
+    activeListDrag = null;
+  }
+
+  root.addEventListener('pointerup', finishListDrag, true);
+  root.addEventListener('pointercancel', finishListDrag, true);
+  root.addEventListener('blur', function () {
+    activeListDrag = null;
+  });
+
+  // Prevent trailing click from activating a list item after dragging to scroll
+  root.addEventListener(
+    'click',
+    function (e) {
+      if (Date.now() < suppressClickUntilMs) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+
+  // Prevent browser ghost-image dragging inside scrollable lists
+  root.addEventListener(
+    'dragstart',
+    function (e) {
+      if (activeListDrag || (e.target && findScrollCandidate(e.target))) {
+        e.preventDefault();
+      }
+    },
+    true
+  );
+
+  // Expose diagnostic helper for smoke tests
+  root.__MAGIA_FIND_SCROLL__ = findScrollCandidate;
 
   // Escape key -> Android Back Key channel (#androidBackKey)
   root.addEventListener('keydown', function (e) {
