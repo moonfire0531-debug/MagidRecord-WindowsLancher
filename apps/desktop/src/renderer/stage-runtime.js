@@ -367,25 +367,70 @@
             ? info.animation.mov_data[0]
             : null;
         const trackByName = new Map();
+        const trackScaleByName = new Map();
         if (mov && Array.isArray(mov.mov_bone_data)) {
           for (const mb of mov.mov_bone_data) {
             if (mb && mb.name && Array.isArray(mb.frame_data) && mb.frame_data.length > 0) {
               trackByName.set(mb.name, mb.frame_data);
+              if (typeof mb.sc === 'number' && Number.isFinite(mb.sc) && mb.sc > 0 && mb.sc !== 1) {
+                trackScaleByName.set(mb.name, mb.sc);
+              }
             }
           }
         }
+        const rawScale = mov && typeof mov.sc === 'number' && Number.isFinite(mov.sc) && mov.sc > 0 ? mov.sc : 1;
         const scene = {
           bones,
           boneByName,
           trackByName,
+          trackScaleByName,
           frameMap,
           durationFrames: Math.max(1, Number(mov?.dr) || 1),
+          speedScale: rawScale,
           loop: mov ? mov.lp !== false : true,
         };
         this.exportBgCache.set(relPath, scene);
         return scene;
       } catch {
         return null;
+      }
+    }
+
+    _evalCocosTween(t, twE) {
+      if (!twE || twE <= 0 || t <= 0 || t >= 1) return t;
+      const PI = Math.PI;
+      switch (twE) {
+        case 1: return 1 - Math.cos((t * PI) / 2); // Sine_EaseIn
+        case 2: return Math.sin((t * PI) / 2); // Sine_EaseOut
+        case 3: return -0.5 * (Math.cos(PI * t) - 1); // Sine_EaseInOut
+        case 4: return t * t; // Quad_EaseIn
+        case 5: return -t * (t - 2); // Quad_EaseOut
+        case 6: return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t; // Quad_EaseInOut
+        case 7: return t * t * t; // Cubic_EaseIn
+        case 8: { const u = t - 1; return u * u * u + 1; } // Cubic_EaseOut
+        case 9: return t < 0.5 ? 4 * t * t * t : (t - 1) * (2 * t - 2) * (2 * t - 2) + 1; // Cubic_EaseInOut
+        case 10: return t * t * t * t; // Quart_EaseIn
+        case 11: { const u = t - 1; return 1 - u * u * u * u; } // Quart_EaseOut
+        case 12: { const u = t - 1; return t < 0.5 ? 8 * t * t * t * t : 1 - 8 * u * u * u * u; } // Quart_EaseInOut
+        case 13: return t * t * t * t * t; // Quint_EaseIn
+        case 14: { const u = t - 1; return 1 + u * u * u * u * u; } // Quint_EaseOut
+        case 15: { const u = t - 1; return t < 0.5 ? 16 * t * t * t * t * t : 1 + 16 * u * u * u * u * u; } // Quint_EaseInOut
+        case 16: return Math.pow(2, 10 * (t - 1)); // Expo_EaseIn
+        case 17: return 1 - Math.pow(2, -10 * t); // Expo_EaseOut
+        case 18: return t < 0.5 ? 0.5 * Math.pow(2, 20 * t - 10) : 1 - 0.5 * Math.pow(2, -20 * t + 10); // Expo_EaseInOut
+        case 19: return 1 - Math.sqrt(Math.max(0, 1 - t * t)); // Circ_EaseIn
+        case 20: { const u = t - 1; return Math.sqrt(Math.max(0, 1 - u * u)); } // Circ_EaseOut
+        case 21: return t < 0.5
+          ? 0.5 * (1 - Math.sqrt(Math.max(0, 1 - 4 * t * t)))
+          : 0.5 * (Math.sqrt(Math.max(0, 1 - (2 * t - 2) * (2 * t - 2))) + 1); // Circ_EaseInOut
+        case 25: { const s = 1.70158; return t * t * ((s + 1) * t - s); } // Back_EaseIn
+        case 26: { const s = 1.70158; const u = t - 1; return u * u * ((s + 1) * u + s) + 1; } // Back_EaseOut
+        case 27: {
+          const s = 1.70158 * 1.525;
+          const u = t * 2;
+          return u < 1 ? 0.5 * (u * u * ((s + 1) * u - s)) : 0.5 * ((u - 2) * (u - 2) * ((s + 1) * (u - 2) + s) + 2);
+        } // Back_EaseInOut
+        default: return t;
       }
     }
 
@@ -397,11 +442,12 @@
       if (!ctx) return;
 
       const scene = bg.scene;
-      const elapsedFrames = ((nowMs - bg.startMs) / 1000) * 60;
+      // Cocos2d-x ArmatureAnimation advances frames at 60 FPS * MovementData.scale (mov.sc)
+      const baseElapsedFrames = ((nowMs - bg.startMs) / 1000) * 60 * (scene.speedScale || 1);
       const maxFrame = Math.max(1, scene.durationFrames - 1);
       const curFrame = scene.loop
-        ? (scene.durationFrames > 1 ? elapsedFrames % scene.durationFrames : 0)
-        : Math.min(maxFrame, elapsedFrames);
+        ? (scene.durationFrames > 1 ? baseElapsedFrames % scene.durationFrames : 0)
+        : Math.min(maxFrame, baseElapsedFrames);
 
       const lerp = (a, b, t) => a + (b - a) * t;
       const makeMat = (x, y, cX, cY, kX, kY) => ({
@@ -424,6 +470,13 @@
       const localStates = new Map();
       for (const bone of scene.bones) {
         const frames = scene.trackByName.get(bone.name);
+        const boneScale = scene.trackScaleByName ? scene.trackScaleByName.get(bone.name) || 1 : 1;
+        const boneFrame =
+          boneScale === 1
+            ? curFrame
+            : scene.loop
+              ? (scene.durationFrames > 1 ? (baseElapsedFrames * boneScale) % scene.durationFrames : 0)
+              : Math.min(maxFrame, baseElapsedFrames * boneScale);
         let fx = 0, fy = 0, fcX = 1, fcY = 1, fkX = 0, fkY = 0, fz = 0;
         let dI = bone.dI !== undefined ? bone.dI : 0;
         let alpha = 1;
@@ -433,7 +486,7 @@
           let f0 = frames[0];
           let f1 = frames[0];
           for (let i = 0; i < frames.length; i++) {
-            if ((frames[i].fi || 0) <= curFrame) {
+            if ((frames[i].fi || 0) <= boneFrame) {
               f0 = frames[i];
               f1 = frames[Math.min(i + 1, frames.length - 1)];
             } else {
@@ -441,7 +494,8 @@
             }
           }
           const span = (f1.fi || 0) - (f0.fi || 0);
-          const t = f0.tweenFrame !== false && span > 0 ? Math.max(0, Math.min(1, (curFrame - (f0.fi || 0)) / span)) : 0;
+          const rawT = f0.tweenFrame !== false && span > 0 ? Math.max(0, Math.min(1, (boneFrame - (f0.fi || 0)) / span)) : 0;
+          const t = rawT > 0 && rawT < 1 && f0.twE ? this._evalCocosTween(rawT, f0.twE) : rawT;
           fx = lerp(f0.x || 0, f1.x || 0, t);
           fy = lerp(f0.y || 0, f1.y || 0, t);
           fcX = lerp(f0.cX !== undefined ? f0.cX : 1, f1.cX !== undefined ? f1.cX : 1, t);
@@ -569,6 +623,9 @@
             mode: 'exportjson-canvas',
             boneCount: scene.bones.length,
             frameCount: scene.frameMap.size,
+            durationFrames: scene.durationFrames,
+            speedScale: scene.speedScale,
+            effectiveFps: Math.round(60 * scene.speedScale * 100) / 100,
             isPortrait,
             fadeType,
             fadeSec,
@@ -662,6 +719,12 @@
           ? this._lookupVoiceScriptEntry(voiceName, id)
           : Promise.resolve(null);
 
+      const myEpoch = ++this.captionEpoch;
+      if (this.captionHideTimer) {
+        clearTimeout(this.captionHideTimer);
+        this.captionHideTimer = null;
+      }
+
       if (id) {
         if (code === 311 || !this.currentL2d || this.currentL2d.id !== id) {
           // Only 311 (startL2d) positions the character on stage.
@@ -686,6 +749,7 @@
       const txtVisible = data.txtVisible === undefined ? true : data.txtVisible === true || data.txtVisible === 'true';
       let captionText = typeof data.text === 'string' ? data.text : '';
       const scriptEntry = await scriptPromise;
+      if (this.captionEpoch !== myEpoch) return;
       if (!captionText && scriptEntry && scriptEntry.text) {
         captionText = scriptEntry.text;
       }
@@ -693,12 +757,6 @@
       // Apply exact motion & expression timeline from general/<id>.json if available
       if (scriptEntry && this.activePixiModel) {
         this._playScriptTurns(this.activePixiModel, scriptEntry.turns);
-      }
-
-      const myEpoch = ++this.captionEpoch;
-      if (this.captionHideTimer) {
-        clearTimeout(this.captionHideTimer);
-        this.captionHideTimer = null;
       }
 
       if (txtVisible && captionText) {

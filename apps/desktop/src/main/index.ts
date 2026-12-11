@@ -1579,6 +1579,38 @@ async function runM2FeatureSmoke(ctx: {
       questIScroll: questWheelChecks,
     };
 
+    // 7. ExportJson animated background speedScale (mov.sc) check
+    const bgSpeedCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const sr = window.__MAGIA_STAGE_RUNTIME__;
+      await sr.changeBg({ filename: 'web_ev_1015_20111.ExportJson' });
+      const evHist = sr.getDiagnostics().bgHistory.slice(-1)[0] || null;
+      await sr.changeBg({ filename: 'web_0011.ExportJson' });
+      const skyHist = sr.getDiagnostics().bgHistory.slice(-1)[0] || null;
+      return {
+        ev1015: evHist && {
+          filename: evHist.filename,
+          durationFrames: evHist.durationFrames,
+          speedScale: evHist.speedScale,
+          effectiveFps: evHist.effectiveFps,
+        },
+        sky0011: skyHist && {
+          filename: skyHist.filename,
+          durationFrames: skyHist.durationFrames,
+          speedScale: skyHist.speedScale,
+          effectiveFps: skyHist.effectiveFps,
+        },
+      };
+    })()`);
+    if (
+      !bgSpeedCheck.ev1015 ||
+      Math.abs(bgSpeedCheck.ev1015.effectiveFps - 5) > 0.05 ||
+      !bgSpeedCheck.sky0011 ||
+      Math.abs(bgSpeedCheck.sky0011.effectiveFps - 60) > 0.05
+    ) {
+      throw new Error(`ExportJson bg speedScale check failed: ${JSON.stringify(bgSpeedCheck)}`);
+    }
+    checks.animatedBgSpeed = bgSpeedCheck;
+
     const ok = ctx.pageErrors.length === 0;
     console.log(
       JSON.stringify(
