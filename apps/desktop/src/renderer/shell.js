@@ -17,6 +17,9 @@
   const stageCaptionText = document.getElementById('stageCaptionText');
   const stageOverlayScene = document.getElementById('stageOverlayScene');
   const stageDisplayFx = document.getElementById('stageDisplayFx');
+  const stageEmotionLayer = document.getElementById('stageEmotionLayer');
+  const emotionBoardCanvas = document.getElementById('emotionBoardCanvas');
+  const emotionCutinOverlay = document.getElementById('emotionCutinOverlay');
   const openLauncherBtn = document.getElementById('openLauncherBtn');
   const profileSelect = document.getElementById('profileSelect');
   const dateInput = document.getElementById('dateInput');
@@ -73,6 +76,14 @@
     mediaRuntime,
   });
   window.__MAGIA_STAGE_RUNTIME__ = stageRuntime;
+
+  const emotionBoardView = new window.DesktopEmotionBoardView({
+    layerEl: stageEmotionLayer,
+    canvas: emotionBoardCanvas,
+    cutinEl: emotionCutinOverlay,
+    mediaRuntime,
+  });
+  window.__MAGIA_EMOTION_BOARD__ = emotionBoardView;
 
   let toastTimer = null;
   let fontCharSet = null;
@@ -198,6 +209,12 @@
     },
     displayCommand(code, payloadRaw, payloadObj, callbacks) {
       stageRuntime.handleDisplayCommand(code, payloadRaw, payloadObj, callbacks);
+    },
+    emotionBoardCommand(code, payloadObj, callbacks) {
+      void emotionBoardView.handleCommand(code, payloadObj, callbacks);
+    },
+    handleTouches(code, touches) {
+      emotionBoardView.handleTouches(code, touches);
     },
     toast(text, isError) {
       showToast(text, Boolean(isError));
