@@ -19,6 +19,7 @@ interface CliOptions {
   port: number;
   smokeTest: boolean;
   smokeM1: boolean;
+  smokeM2: boolean;
   direct: boolean;
 }
 
@@ -31,6 +32,7 @@ function parseCli(argv: string[]): CliOptions {
     port: 0,
     smokeTest: false,
     smokeM1: false,
+    smokeM2: false,
     direct: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -52,6 +54,8 @@ function parseCli(argv: string[]): CliOptions {
       opts.direct = true;
     } else if (a === '--smoke-m1') {
       opts.smokeM1 = true;
+    } else if (a === '--smoke-m2') {
+      opts.smokeM2 = true;
     } else if (a === '--direct') {
       opts.direct = true;
     }
@@ -73,7 +77,7 @@ let runningServer: RunningDesktopServer | null = null;
 
 async function bootstrap(): Promise<void> {
   const opts = parseCli(process.argv.slice(1));
-  const isAutomatedSmoke = opts.smokeTest || opts.smokeM1;
+  const isAutomatedSmoke = opts.smokeTest || opts.smokeM1 || opts.smokeM2;
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
   const userDataDir = path.join(repoRoot, 'user-data');
@@ -671,6 +675,17 @@ async function bootstrap(): Promise<void> {
       pageErrors,
       consoleLogs,
     });
+  } else if (opts.smokeM2) {
+    void runM2FeatureSmoke({
+      mainWindow,
+      runningServer,
+      runtime,
+      slotLibrary,
+      launchSlotIntoGame,
+      releaseActiveSession,
+      pageErrors,
+      consoleLogs,
+    });
   }
 
   mainWindow.on('closed', () => {
@@ -860,6 +875,361 @@ async function runM1MultiRouteSmoke(ctx: {
     app.exit(1);
   }
 }
+
+async function runM2FeatureSmoke(ctx: {
+  mainWindow: BrowserWindow;
+  runningServer: RunningDesktopServer;
+  runtime: OfflineRuntimeManager;
+  slotLibrary: SlotLibrary;
+  launchSlotIntoGame: (req: LaunchRequest, route?: string) => Promise<void>;
+  releaseActiveSession: () => void;
+  pageErrors: string[];
+  consoleLogs: string[];
+}): Promise<void> {
+  const t0 = Date.now();
+  const checks: Record<string, unknown> = {};
+  try {
+    // 1. Launcher Download Wizard UI & Single-Thread Toggle check
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const badge = document.getElementById('packBadge');
+          const btn = document.getElementById('btnDownloadWizard');
+          return Boolean(badge && badge.textContent.includes('18/18') && btn);
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'launcher download wizard button'
+    );
+
+    const wizardCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      document.getElementById('btnDownloadWizard').click();
+      await new Promise((r) => setTimeout(r, 80));
+      const open = !document.getElementById('downloadWizardBackdrop').hidden;
+      const rows = document.querySelectorAll('#dlPackList li').length;
+      const mirrors = document.querySelectorAll('#dlMirrorSelect option').length;
+      const toggle = document.getElementById('dlSingleThreadToggle');
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event('change'));
+      await new Promise((r) => setTimeout(r, 120));
+      const stateRes = await fetch('/_launcher/api/state', { cache: 'no-store' }).then((r) => r.json());
+      const singleThreadEnabled = Boolean(stateRes.downloader && stateRes.downloader.singleThreadReliable);
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event('change'));
+      document.getElementById('btnCloseWizard').click();
+      return { open, rows, mirrors, singleThreadEnabled };
+    })()`);
+    if (!wizardCheck.open || wizardCheck.rows !== 18 || wizardCheck.mirrors < 3 || !wizardCheck.singleThreadEnabled) {
+      throw new Error(`Launcher download wizard check failed: ${JSON.stringify(wizardCheck)}`);
+    }
+    checks.downloadWizard = wizardCheck;
+
+    // 2. Launch 'full' slot into #/MyPage and verify BG + BGM + Live2D + Multi-line Chinese ArchiveCaption
+    const fullClock = buildContentClock('historical', '2024-06-08');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: fullClock,
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/MyPage'
+    );
+
+    await waitForCondition(
+      async () => {
+        const ready = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          const sr = window.__MAGIA_STAGE_RUNTIME__ && window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
+          const mr = window.__MAGIA_MEDIA_RUNTIME__ && window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics();
+          return Boolean(
+            d &&
+            d.getElementById('MyPage') &&
+            sr &&
+            sr.bgHistory.length > 0 &&
+            mr &&
+            mr.lastBgm &&
+            mr.lastBgm.loop &&
+            mr.lastBgm.loop.enabled
+          );
+        })()`);
+        return Boolean(ready);
+      },
+      12000,
+      'MyPage stage BG + BGM'
+    ).catch(async (err) => {
+      const diag = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const f = document.getElementById('gameFrame');
+        return {
+          sr: window.__MAGIA_STAGE_RUNTIME__ && window.__MAGIA_STAGE_RUNTIME__.getDiagnostics(),
+          mr: window.__MAGIA_MEDIA_RUNTIME__ && window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics(),
+          cmds: f && f.contentWindow && f.contentWindow.__MAGIA_COMMAND_LOG__ ? f.contentWindow.__MAGIA_COMMAND_LOG__.slice(-20) : [],
+          hasMyPage: Boolean(f && f.contentWindow && f.contentWindow.document && f.contentWindow.document.getElementById('MyPage')),
+        };
+      })()`).catch(() => null);
+      checks.myPageTimeoutDiag = diag;
+      throw err;
+    });
+
+    const mediaAudioCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const seRes = await fetch('/_media/audio/resolve?track=se&key=1002_decision_s').then((r) => r.json());
+      const voRes = await fetch('/_media/audio/resolve?track=voice&key=vo_char_1001_00_01').then((r) => r.json());
+      const sr = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
+      const mr = window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics();
+      return {
+        bgCount: sr.bgHistory.length,
+        bgUrl: sr.bgHistory[sr.bgHistory.length - 1]?.imgUrl || null,
+        l2dMode: sr.l2dMode,
+        lastBgmName: mr.lastBgmName,
+        bgmLoopValid: Boolean(mr.lastBgm && mr.lastBgm.loop && mr.lastBgm.loop.endSample > mr.lastBgm.loop.startSample),
+        seDecoded: Boolean(seRes.ok && seRes.url),
+        voiceDecoded: Boolean(voRes.ok && voRes.url),
+      };
+    })()`);
+    if (!mediaAudioCheck.bgmLoopValid || !mediaAudioCheck.seDecoded || !mediaAudioCheck.voiceDecoded) {
+      throw new Error(`MyPage stage/audio check failed: ${JSON.stringify(mediaAudioCheck)}`);
+    }
+    checks.myPageStageMedia = mediaAudioCheck;
+
+    // 3. Live2D (311) + Multi-line Chinese ArchiveCaption (481) without 3-line truncation
+    const captionCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const longText = '环彩羽：今天神滨市的风吹起来格外温柔呢，大家一起在调整屋整理记忆结晶、回顾主线剧情、准备精神强化盘的时候，再长的中文台词也应该完整换行显示，绝对不会被原版的三行上限截断，末尾校验词【完整保留】！';
+      const f = document.getElementById('gameFrame');
+      f.contentWindow.androidCommand.jsCallback('game:311,' + JSON.stringify({ id: '100100', x: 512, y: 288 }));
+      f.contentWindow.androidCommand.jsCallback('game:481,' + JSON.stringify({
+        id: '100100',
+        x: 512,
+        y: 288,
+        type: 1,
+        voice: 'vo_char_1001_00_01',
+        text: longText,
+        txtVisible: true,
+      }));
+      await new Promise((r) => setTimeout(r, 300));
+      const sr = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
+      const capEl = document.getElementById('stageCaptionText');
+      const rendered = capEl ? capEl.textContent : '';
+      const lineCount = rendered ? rendered.split('\\n').length : 0;
+      const preservedTail = rendered.replace(/\\n/g, '').includes('【完整保留】');
+      return {
+        activeL2dId: sr.activeL2dId,
+        lineCount,
+        preservedTail,
+        captionLines: sr.lastCaption && sr.lastCaption.lines,
+      };
+    })()`);
+    if (captionCheck.activeL2dId !== '100100' || captionCheck.lineCount < 4 || !captionCheck.preservedTail) {
+      throw new Error(`Live2D/ArchiveCaption check failed: ${JSON.stringify(captionCheck)}`);
+    }
+    checks.archiveCaption = captionCheck;
+
+    // 4. Emotion Board (1000-1004): mount real character tree, zoom 1002, click unlockable node, unlock 1003
+    const listReply = ctx.runtime.dispatchSync('GET', '/magica/api/page/CharaListTop?value=userCardList', {});
+    const userCards = (listReply.body as { userCardList?: Array<{ id?: string; card?: { charaNo?: number } }> })
+      ?.userCardList;
+    const targetCard =
+      (userCards || []).find((c) => c.card?.charaNo === 1001 && c.id) || (userCards || []).find((c) => c.id);
+    if (!targetCard || !targetCard.id) {
+      throw new Error('Could not find a userCardId for Emotion Board smoke test');
+    }
+
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      f.contentWindow.location.hash = ${JSON.stringify(`#/CharaEnhancementTree/${targetCard.id}`)};
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ready = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const eb = window.__MAGIA_EMOTION_BOARD__;
+          const diag = eb && eb.getDiagnostics();
+          return Boolean(diag && diag.mounted && diag.nodeCount >= 80);
+        })()`);
+        return Boolean(ready);
+      },
+      12000,
+      'Emotion Board 1000 mount'
+    );
+
+    const emotionCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const eb = window.__MAGIA_EMOTION_BOARD__;
+      const f = document.getElementById('gameFrame');
+      const d = f.contentWindow.document;
+      const hasDebugScroll = Boolean(d.getElementById('debugScrollOuter'));
+
+      // Zoom 1002 -> 50%
+      f.contentWindow.androidCommand.jsCallback('game:1002,' + JSON.stringify({ scale: 50 }));
+      await new Promise((r) => setTimeout(r, 80));
+      const scaleAfter1002 = eb.getDiagnostics().scale;
+
+      // Restore 100% and pick a non-START node inside viewport (status 2 unlockable or closest to START)
+      f.contentWindow.androidCommand.jsCallback('game:1002,' + JSON.stringify({ scale: 100 }));
+      await new Promise((r) => setTimeout(r, 80));
+      let pickNode = null;
+      for (const n of eb.nodes.values()) {
+        if (n.type === 1) continue;
+        const tx = n.pointX * eb.scale - eb.camX;
+        const ty = n.pointY * eb.scale - eb.camY;
+        if (tx >= 80 && tx <= 944 && ty >= 80 && ty <= 496) {
+          if (n.status === 2) { pickNode = n; break; }
+          if (!pickNode) pickNode = n;
+        }
+      }
+      // Compute screen position of pickNode in logical 1024x576 space
+      const sx = pickNode.pointX * eb.scale - eb.camX;
+      const sy = pickNode.pointY * eb.scale - eb.camY;
+      // Simulate desktop mouse click through #touchWrap -> PointerEvent adapter sends cmd 5 & cmd 7
+      const touchWrap = d.getElementById('touchWrap');
+      const rect = d.documentElement.getBoundingClientRect();
+      const clientX = rect.left + (sx / 1024) * rect.width;
+      const clientY = rect.top + (sy / 576) * rect.height;
+      touchWrap.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', clientX, clientY, button: 0, bubbles: true }));
+      touchWrap.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, pointerType: 'mouse', clientX, clientY, button: 0, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 250));
+      const pointData = d.getElementById('pointData');
+      const pointDataShown = Boolean(pointData && pointData.classList.contains('show'));
+      const selectedId = eb.getDiagnostics().selectedCellId;
+
+      // Test 1003 LIFO unlock callback
+      let unlockCb = false;
+      const origCb = f.contentWindow.nativeCallback;
+      f.contentWindow.nativeCallback = function () {
+        unlockCb = true;
+        if (typeof origCb === 'function') origCb.apply(this, arguments);
+      };
+      f.contentWindow.androidCommand.jsCallback('game:1003,' + JSON.stringify({
+        aplayList: [{ charaEnhancementCellId: pickNode.cellId }],
+      }));
+      const deadline = Date.now() + 4000;
+      while (!unlockCb && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      f.contentWindow.nativeCallback = origCb;
+
+      return {
+        nodeCount: eb.getDiagnostics().nodeCount,
+        hasDebugScroll,
+        scaleAfter1002,
+        selectedId,
+        expectedCellId: pickNode.cellId,
+        pointDataShown,
+        unlockCb,
+      };
+    })()`);
+    if (
+      emotionCheck.hasDebugScroll ||
+      Math.abs(emotionCheck.scaleAfter1002 - 0.5) > 0.01 ||
+      emotionCheck.selectedId !== emotionCheck.expectedCellId ||
+      !emotionCheck.pointDataShown ||
+      !emotionCheck.unlockCb
+    ) {
+      throw new Error(`Emotion Board check failed: ${JSON.stringify(emotionCheck)}`);
+    }
+    checks.emotionBoard = emotionCheck;
+
+    // 5. Video (351) + Gacha (231) exact callback contracts
+    const videoAndGachaCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      // 351 playMovie -> skip -> 0-arg nativeCallback
+      let videoCbCount = 0;
+      let videoCbArgsLen = -1;
+      const origCb = f.contentWindow.nativeCallback;
+      f.contentWindow.nativeCallback = function () {
+        videoCbCount += 1;
+        videoCbArgsLen = arguments.length;
+      };
+      f.contentWindow.androidCommand.jsCallback('game:361,movie_1001.usm');
+      const vDeadline = Date.now() + 10000;
+      while (document.getElementById('movieOverlay').classList.contains('hidden') && Date.now() < vDeadline) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const movieShown = !document.getElementById('movieOverlay').classList.contains('hidden');
+      // Wait briefly for video readyState >= 2 or force-skip if needed
+      const rDeadline = Date.now() + 3000;
+      while (document.getElementById('movieVideo').readyState < 2 && Date.now() < rDeadline) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      document.getElementById('movieSkipBtn').click();
+      await new Promise((r) => setTimeout(r, 150));
+      const movieHiddenAfterSkip = document.getElementById('movieOverlay').classList.contains('hidden');
+
+      // 231 Gacha -> skip -> exact "GachaResult" callback
+      let gachaCbArg = null;
+      f.contentWindow.nativeCallback = function (arg) {
+        gachaCbArg = arg;
+      };
+      f.contentWindow.androidCommand.jsCallback('game:231,' + JSON.stringify({
+        gachaAnimation: {
+          gachaResultList: [{ type: 'CARD', displayName: '环彩羽', rarity: 'RANK_4' }],
+        },
+      }));
+      await new Promise((r) => setTimeout(r, 120));
+      const skipBtn = document.querySelector('#stageOverlayScene button');
+      const gachaSceneShown = Boolean(skipBtn);
+      if (skipBtn) skipBtn.click();
+      await new Promise((r) => setTimeout(r, 120));
+      f.contentWindow.nativeCallback = origCb;
+
+      return {
+        movieShown,
+        movieHiddenAfterSkip,
+        videoCbCount,
+        videoCbArgsLen,
+        gachaSceneShown,
+        gachaCbArg,
+      };
+    })()`);
+    if (
+      !videoAndGachaCheck.movieShown ||
+      !videoAndGachaCheck.movieHiddenAfterSkip ||
+      videoAndGachaCheck.videoCbCount < 1 ||
+      videoAndGachaCheck.videoCbArgsLen !== 0 ||
+      !videoAndGachaCheck.gachaSceneShown ||
+      videoAndGachaCheck.gachaCbArg !== 'GachaResult'
+    ) {
+      throw new Error(`Video/Gacha check failed: ${JSON.stringify(videoAndGachaCheck)}`);
+    }
+    checks.videoAndGacha = videoAndGachaCheck;
+
+    const ok = ctx.pageErrors.length === 0;
+    console.log(
+      JSON.stringify(
+        {
+          tag: ok ? 'M2_SMOKE_PASS' : 'M2_SMOKE_FAIL',
+          wallElapsedMs: Date.now() - t0,
+          checks,
+          consoleErrors: ctx.pageErrors,
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(ok ? 0 : 1);
+  } catch (err) {
+    console.error(
+      JSON.stringify(
+        {
+          tag: 'M2_SMOKE_FAIL',
+          error: err instanceof Error ? err.message : String(err),
+          checks,
+          consoleErrors: ctx.pageErrors,
+          consoleLogs: ctx.consoleLogs.slice(-30),
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(1);
+  }
+}
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 app.whenReady().then(() => {
   bootstrap().catch((err) => {

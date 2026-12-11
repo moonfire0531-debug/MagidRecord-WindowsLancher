@@ -246,10 +246,10 @@ test('Chunked download supports corrupted-chunk failover, pause/resume from .par
   const chunks = buildManifestChunks(packZip, chunkSize);
   assert.ok(chunks.length >= 4);
 
-  // Corrupt server returns bad bytes on chunk 1; good server serves cleanly
+  // Corrupt server returns bad bytes on chunk 0; good server serves cleanly
   const corruptSrv = await startMockRangeServer(
     { 'cn_base_02.zip': packZip },
-    { corruptPredicate: (_p, start) => start === chunkSize }
+    { corruptPredicate: (_p, start) => start === 0 }
   );
   const goodSrv = await startMockRangeServer({ 'cn_base_02.zip': packZip }, { delayMs: 8 });
   t.after(async () => {
@@ -260,9 +260,9 @@ test('Chunked download supports corrupted-chunk failover, pause/resume from .par
     { id: 'corrupt', label: 'Corrupt Primary', baseUrl: corruptSrv.baseUrl },
     { id: 'good', label: 'Good Backup', baseUrl: goodSrv.baseUrl },
   ]);
-  // Force corrupt primary to be chosen first so failover on chunk 1 MD5 mismatch is exercised
+  // Force corrupt primary to be chosen first on chunk 0 so MD5 mismatch failover is 100% deterministic
   selector.reportSuccess('corrupt', 100_000_000, 1);
-  selector.reportSuccess('good', 50_000_000, 5);
+  selector.reportSuccess('good', 100, 50);
 
   const packsDir = path.join(tmpDir, 'external-packs');
   const stagingDir = path.join(tmpDir, 'staging');
