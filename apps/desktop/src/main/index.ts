@@ -337,6 +337,7 @@ async function bootstrap(): Promise<void> {
   runningServer = await startDesktopAssetServer({
     host: '127.0.0.1',
     port: opts.port,
+    repoRoot,
     rendererDir,
     resolver,
     runtime,

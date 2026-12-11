@@ -7,8 +7,16 @@
   const gameFrame = document.getElementById('gameFrame');
   const stageBgA = document.getElementById('stageBgA');
   const stageBgB = document.getElementById('stageBgB');
-  const stageL2dInfo = document.getElementById('stageL2dInfo');
-  const stageCaptionBox = document.getElementById('stageCaptionBox');
+  const stageBgBlackout = document.getElementById('stageBgBlackout');
+  const stageL2dLayer = document.getElementById('stageL2dLayer');
+  const stageL2dCanvas = document.getElementById('stageL2dCanvas');
+  const stageFallbackPortrait = document.getElementById('stageFallbackPortrait');
+  const stageFallbackSubPortrait = document.getElementById('stageFallbackSubPortrait');
+  const stageL2dBadge = document.getElementById('stageL2dBadge');
+  const stageCaptionWrap = document.getElementById('stageCaptionWrap');
+  const stageCaptionText = document.getElementById('stageCaptionText');
+  const stageOverlayScene = document.getElementById('stageOverlayScene');
+  const stageDisplayFx = document.getElementById('stageDisplayFx');
   const openLauncherBtn = document.getElementById('openLauncherBtn');
   const profileSelect = document.getElementById('profileSelect');
   const dateInput = document.getElementById('dateInput');
@@ -49,7 +57,23 @@
   });
   window.__MAGIA_MEDIA_RUNTIME__ = mediaRuntime;
 
-  let activeBgSlot = 'A';
+  const stageRuntime = new window.DesktopStageRuntime({
+    stageBgA,
+    stageBgB,
+    stageBgBlackout,
+    stageL2dLayer,
+    stageL2dCanvas,
+    stageFallbackPortrait,
+    stageFallbackSubPortrait,
+    stageL2dBadge,
+    stageCaptionWrap,
+    stageCaptionText,
+    stageOverlayScene,
+    stageDisplayFx,
+    mediaRuntime,
+  });
+  window.__MAGIA_STAGE_RUNTIME__ = stageRuntime;
+
   let toastTimer = null;
   let fontCharSet = null;
 
@@ -146,52 +170,34 @@
     toastTimer = setTimeout(() => shellToast.classList.add('hidden'), 3600);
   }
 
-  function setBackground(url) {
-    const incoming = activeBgSlot === 'A' ? stageBgB : stageBgA;
-    const outgoing = activeBgSlot === 'A' ? stageBgA : stageBgB;
-    activeBgSlot = activeBgSlot === 'A' ? 'B' : 'A';
-    incoming.style.backgroundImage = `url("${url}")`;
-    incoming.classList.add('visible');
-    outgoing.classList.remove('visible');
-  }
-
-  function clearBackground() {
-    stageBgA.classList.remove('visible');
-    stageBgB.classList.remove('visible');
-  }
-
   // Stage bridge invoked synchronously by same-origin gameFrame (/magica/index.html)
   window.__MAGIA_STAGE_BRIDGE__ = {
     setWebViewVisible(visible) {
       gameFrame.classList.toggle('webview-hidden', !visible);
     },
     changeBg(payload) {
-      if (!payload || !payload.filename) return;
-      const dir = String(payload.filedir || 'bg/web').replace(/^\/+|\/+$/g, '');
-      const name = String(payload.filename).replace(/^\/+/, '');
-      if (name.endsWith('.ExportJson')) {
-        return;
-      }
-      const rel = `/magica/resource/image_native/${dir}/${name}`;
-      setBackground(rel);
+      void stageRuntime.changeBg(payload);
     },
     removeBg() {
-      clearBackground();
+      stageRuntime.removeBg();
     },
     updateL2d(payload) {
-      if (!payload) return;
-      if (payload.id) {
-        stageL2dInfo.textContent = `Live2D 占位: ${payload.id} (M2 接入 Cubism 渲染)`;
-        stageL2dInfo.classList.remove('hidden');
-      }
-      if (payload.text) {
-        stageCaptionBox.textContent = String(payload.text).replace(/@/g, '\n');
-        stageCaptionBox.classList.remove('hidden');
-      }
+      void stageRuntime.handleL2dCommand(311, payload, null);
     },
     removeL2d() {
-      stageL2dInfo.classList.add('hidden');
-      stageCaptionBox.classList.add('hidden');
+      stageRuntime.clearL2d();
+    },
+    pushGacha(code, payload, onFinish) {
+      stageRuntime.pushGacha(code, payload, onFinish);
+    },
+    popGacha() {
+      stageRuntime.popGacha();
+    },
+    pushGrowthScene(code, payload, onFinish) {
+      stageRuntime.pushGrowthScene(code, payload, onFinish);
+    },
+    displayCommand(code, payloadRaw, payloadObj, callbacks) {
+      stageRuntime.handleDisplayCommand(code, payloadRaw, payloadObj, callbacks);
     },
     toast(text, isError) {
       showToast(text, Boolean(isError));
@@ -231,25 +237,7 @@
       openDesktopEditBox(opts, done);
     },
     stageL2dCommand(code, payload, callbacks) {
-      if (code === 312) {
-        stageL2dInfo.classList.add('hidden');
-        stageCaptionBox.classList.add('hidden');
-        return;
-      }
-      if (payload) {
-        if (payload.id) {
-          stageL2dInfo.textContent = `Live2D: ${payload.id}`;
-          stageL2dInfo.classList.remove('hidden');
-        }
-        if (payload.text) {
-          stageCaptionBox.textContent = String(payload.text).replace(/@/g, '\n');
-          stageCaptionBox.classList.remove('hidden');
-        }
-      }
-      if (code === 481 && callbacks) {
-        const voice = payload && typeof payload.voice === 'string' ? payload.voice : '';
-        callbacks.emitWithArg('nativeCallback', voice);
-      }
+      void stageRuntime.handleL2dCommand(code, payload, callbacks);
     },
     audioCommand(code, payloadRaw, callbacks) {
       mediaRuntime.handleAudioCommand(code, payloadRaw, callbacks);

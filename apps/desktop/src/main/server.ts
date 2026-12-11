@@ -10,11 +10,13 @@ import {
 } from '@magia/launcher-ui';
 import type { MediaDecoderService } from '@magia/media-runtime';
 import type { OfflineRuntimeManager } from '@magia/offline-core';
+import { extractExportJsonTextures, parseCocosPlist } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 
 export interface DesktopServerOptions {
   host?: string;
   port?: number;
+  repoRoot?: string;
   rendererDir: string;
   resolver: AssetResolver;
   runtime: OfflineRuntimeManager;
@@ -89,6 +91,29 @@ export async function startDesktopAssetServer(
   const rendererDir = path.resolve(options.rendererDir);
   const desktopLauncherDir = getDesktopShellDir();
   const vendorOverlayDir = getVendorOverlayDir();
+  const repoRoot = options.repoRoot ? path.resolve(options.repoRoot) : path.resolve(rendererDir, '..', '..', '..', '..');
+
+  function resolveVendorBrowserBundle(kind: 'pixi' | 'live2d' | 'cubism-core'): string | null {
+    if (kind === 'cubism-core') {
+      const envPath = process.env.MAGIA_CUBISM_CORE_PATH;
+      if (envPath && fs.existsSync(envPath)) return envPath;
+      const localPath = path.join(repoRoot, 'tools', 'bin', 'live2d-cubism-core', 'live2dcubismcore.min.js');
+      return fs.existsSync(localPath) ? localPath : null;
+    }
+    try {
+      const searchPaths = [path.join(repoRoot, 'packages', 'stage-live2d'), repoRoot];
+      if (kind === 'pixi') {
+        const entry = require.resolve('pixi.js', { paths: searchPaths });
+        const candidate = path.join(path.dirname(path.dirname(entry)), 'dist', 'pixi.min.js');
+        return fs.existsSync(candidate) ? candidate : null;
+      }
+      const entry = require.resolve('pixi-live2d-display/cubism4', { paths: searchPaths });
+      const candidate = path.join(path.dirname(entry), 'cubism4.min.js');
+      return fs.existsSync(candidate) ? candidate : null;
+    } catch {
+      return null;
+    }
+  }
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = req.url || '/';
@@ -264,6 +289,69 @@ export async function startDesktopAssetServer(
           } else {
             fs.createReadStream(full).pipe(res);
           }
+          return;
+        }
+      }
+
+      // Isolated vendor browser bundles (PixiJS v7, pixi-live2d-display/cubism4, external Cubism 4 Core)
+      if (pathname.startsWith('/_vendor/')) {
+        const target =
+          pathname === '/_vendor/pixi.min.js'
+            ? resolveVendorBrowserBundle('pixi')
+            : pathname === '/_vendor/pixi-live2d-cubism4.min.js'
+              ? resolveVendorBrowserBundle('live2d')
+              : pathname === '/_vendor/live2dcubismcore.min.js'
+                ? resolveVendorBrowserBundle('cubism-core')
+                : null;
+        if (target && fs.existsSync(target)) {
+          const data = fs.readFileSync(target);
+          res.writeHead(200, {
+            'Content-Type': 'application/javascript; charset=utf-8',
+            'Content-Length': data.length,
+            'Cache-Control': 'public, max-age=3600',
+          });
+          res.end(data);
+          return;
+        }
+        sendJson(res, 404, { errorCode: 'vendor_bundle_not_found', pathname });
+        return;
+      }
+
+      // Stage helpers: ExportJson animated BG texture extraction & Cocos2d plist atlas parsing
+      if (pathname.startsWith('/_stage/api/')) {
+        if (pathname === '/_stage/api/export-json-bg') {
+          const rel = parsed.searchParams.get('path') || '';
+          const hit = options.resolver.readNativeResource(rel);
+          if (!hit) {
+            sendJson(res, 404, { ok: false, errorCode: 'export_json_not_found', path: rel });
+            return;
+          }
+          const dir = path.posix.dirname(rel.replace(/\\/g, '/'));
+          const textures = extractExportJsonTextures(hit.body.toString('utf8'), dir);
+          sendJson(res, 200, {
+            ok: true,
+            path: rel,
+            textures: textures.map((t) => `/magica/${t.replace(/^\/+/, '')}`),
+          });
+          return;
+        }
+        if (pathname === '/_stage/api/plist') {
+          const rel = parsed.searchParams.get('path') || '';
+          const hit = options.resolver.readNativeResource(rel);
+          if (!hit) {
+            sendJson(res, 404, { ok: false, errorCode: 'plist_not_found', path: rel });
+            return;
+          }
+          const atlas = parseCocosPlist(hit.body.toString('utf8'));
+          const frames: Record<string, unknown> = {};
+          for (const [k, v] of atlas.frames.entries()) {
+            frames[k] = v;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            textureFileName: atlas.textureFileName,
+            frames,
+          });
           return;
         }
       }

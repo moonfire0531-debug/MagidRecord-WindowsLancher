@@ -20,6 +20,7 @@
     "@magia/resource-downloader": "workspace:*",
     "@magia/save-editor": "workspace:*",
     "@magia/slot-store": "workspace:*",
+    "@magia/stage-live2d": "workspace:*",
     "@magia/web-middleware": "workspace:*"
   },
   "devDependencies": {

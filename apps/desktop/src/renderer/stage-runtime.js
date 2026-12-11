@@ -1,0 +1,807 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/**
+ * Desktop Stage Runtime (Renderer side, M2.3):
+ * - Background layer (`410/411`): crossfade / fadeOutIn / instant, portrait rotation, `.ExportJson` fallback texture
+ * - Pure Cubism 4 Live2D stage (`311/312/481/482`):
+ *   * Loads external `/_vendor/live2dcubismcore.min.js` + PixiJS v7 + `pixi-live2d-display/cubism4` when present
+ *   * Graceful 2D portrait + breathing + lip-sync fallback when closed-source Core is not placed yet
+ *   * Legacy shims: `exp.json -> exp3.json`, `live2d/xxxxxx.png` fallback, `offset.y * 0.5`, 3-slot coords, 3-model LRU
+ *   * ZERO native HitTest (DOM `.live2dArea` owns taps)
+ *   * Voice RMS LipSync (`ParamMouthOpenY` + `ParamDollMouthOpenY`) & text fallback oscillator
+ * - `ArchiveCaption` CJK kinsoku adaptive multi-line subtitle engine (zero 3-line truncation)
+ * - Lightweight Gacha (`231/232/233` -> `"GachaResult"`), Evolution (`241`), Memoria (`251`), & Display overlays (`430–631`)
+ */
+(function (root) {
+  'use strict';
+
+  // ================= ArchiveCaption Browser CJK Kinsoku Layout =================
+  const CLOSED_PUNCT = new Set([
+    ',', '.', '!', '?', ':', ';', ')', ']', '}', '%',
+    '、', '。', '，', '．', '！', '？', '；', '：',
+    '）', '］', '｝', '％', '〉', '》', '」', '』',
+    '】', '〕', '〗', '〙', '〛', '’', '”', '…', '‰', '‱', '～', '〜',
+  ]);
+  const OPENED_PUNCT = new Set([
+    '(', '[', '{', '（', '［', '｛', '〈', '《', '「', '『', '【', '〔', '〖', '〘', '〚', '‘', '“',
+  ]);
+  const PHRASE_END = new Set(['。', '？', '！', '，', '；', '…', '、']);
+
+  function isSpaceChar(c) {
+    return c === ' ' || c === '\t' || c === '\u3000';
+  }
+  function isLatinTok(c) {
+    const code = c.codePointAt(0);
+    return (
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      (code >= 48 && code <= 57) ||
+      c === '_' ||
+      c === '-' ||
+      c === '.'
+    );
+  }
+  function isIdeograph(c) {
+    const code = c.codePointAt(0);
+    return (code >= 0x3400 && code <= 0x9fff) || (code >= 0x3040 && code <= 0x30ff);
+  }
+  function isLegalCut(chars, idx) {
+    const left = chars[idx - 1];
+    const right = chars[idx];
+    if (OPENED_PUNCT.has(left) || CLOSED_PUNCT.has(right) || isSpaceChar(right)) return false;
+    if (left === '—' && right === '—') return false;
+    return true;
+  }
+
+  function panelSourceText(raw, flow) {
+    const chars = Array.from(String(raw || ''));
+    let out = '';
+    for (let i = 0; i < chars.length; i++) {
+      const c = chars[i];
+      if (c !== '@') {
+        out += c;
+      } else if (
+        i === 0 ||
+        i + 1 === chars.length ||
+        !(isIdeograph(chars[i - 1]) || (flow && CLOSED_PUNCT.has(chars[i - 1]))) ||
+        !isIdeograph(chars[i + 1])
+      ) {
+        out += '\n';
+      }
+    }
+    return out;
+  }
+
+  function wrapChineseText(rawText, boxWidth, boxHeight, fontSize) {
+    const canvas = wrapChineseText._canvas || (wrapChineseText._canvas = document.createElement('canvas'));
+    const ctx = canvas.getContext('2d');
+    const fs = Math.max(12, Number(fontSize) || 22);
+    const lh = fs * 1.4;
+    if (ctx) {
+      ctx.font = `${fs}px "Microsoft YaHei", "Segoe UI", sans-serif`;
+    }
+    const measureLine = (str) => {
+      if (!ctx) return str.length * fs * 0.8;
+      return ctx.measureText(str).width;
+    };
+    const measureBox = (text) => {
+      const lines = text.split('\n');
+      let maxW = 0;
+      for (const l of lines) maxW = Math.max(maxW, measureLine(l));
+      return { x: maxW, y: lines.length * lh };
+    };
+
+    const naturalText = panelSourceText(rawText, false);
+    const natBox = measureBox(naturalText);
+    const natScale = Math.min(boxWidth / Math.max(1, natBox.x), boxHeight / Math.max(1, natBox.y));
+    if (natScale >= 0.74) {
+      return { text: naturalText, scale: Math.min(1, natScale), lines: naturalText.split('\n').length };
+    }
+
+    const flowText = panelSourceText(rawText, true);
+    const limit = boxWidth / 0.84;
+    const paragraphs = flowText.split('\n');
+    const outLines = [];
+
+    for (const para of paragraphs) {
+      const chars = Array.from(para);
+      let at = 0;
+      while (at < chars.length) {
+        const rest = chars.slice(at).join('');
+        if (measureLine(rest) <= limit) {
+          outLines.push(rest);
+          break;
+        }
+        const bounds = [];
+        for (let k = at + 1; k < chars.length; k++) {
+          if (isLegalCut(chars, k)) bounds.push(k);
+        }
+        if (bounds.length === 0) {
+          outLines.push(rest);
+          break;
+        }
+        let lo = 0;
+        let hi = bounds.length;
+        let chosen = bounds[0];
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          const candidate = chars.slice(at, bounds[mid]).join('');
+          if (measureLine(candidate) <= limit) {
+            chosen = bounds[mid];
+            lo = mid + 1;
+          } else {
+            hi = mid;
+          }
+        }
+        // Prefer phrase punctuation break near chosen if well balanced
+        for (let k = chosen; k > at + 2; k--) {
+          if (PHRASE_END.has(chars[k - 1]) && isLegalCut(chars, k)) {
+            const w = measureLine(chars.slice(at, k).join(''));
+            if (w >= limit * 0.45 && w <= limit) {
+              chosen = k;
+              break;
+            }
+          }
+        }
+        // Avoid slicing Latin/number token
+        if (chosen < chars.length && isLatinTok(chars[chosen - 1]) && isLatinTok(chars[chosen])) {
+          for (let k = chosen - 1; k > at + 1; k--) {
+            if (isLegalCut(chars, k) && !(isLatinTok(chars[k - 1]) && isLatinTok(chars[k]))) {
+              if (measureLine(chars.slice(at, k).join('')) >= limit * 0.5) {
+                chosen = k;
+              }
+              break;
+            }
+          }
+        }
+        outLines.push(chars.slice(at, chosen).join(''));
+        at = chosen;
+      }
+    }
+
+    const finalText = outLines.join('\n');
+    const finalBox = measureBox(finalText);
+    const scale = Math.min(1, Math.min(boxWidth / Math.max(1, finalBox.x), boxHeight / Math.max(1, finalBox.y)));
+    return { text: finalText, scale, lines: outLines.length };
+  }
+
+  // ================= Stage Runtime Class =================
+  class DesktopStageRuntime {
+    constructor(options) {
+      this.stageBgA = options.stageBgA;
+      this.stageBgB = options.stageBgB;
+      this.stageBgBlackout = options.stageBgBlackout;
+      this.stageL2dLayer = options.stageL2dLayer;
+      this.stageL2dCanvas = options.stageL2dCanvas;
+      this.stageFallbackPortrait = options.stageFallbackPortrait;
+      this.stageFallbackSubPortrait = options.stageFallbackSubPortrait;
+      this.stageL2dBadge = options.stageL2dBadge;
+      this.stageCaptionWrap = options.stageCaptionWrap;
+      this.stageCaptionText = options.stageCaptionText;
+      this.stageOverlayScene = options.stageOverlayScene;
+      this.stageDisplayFx = options.stageDisplayFx;
+      this.mediaRuntime = options.mediaRuntime;
+
+      this.activeBgSlot = 'A';
+      this.lastBgKey = '';
+      this.currentL2d = null;
+      this.live2dX = Number(localStorage.getItem('MAGIA_LIVE2D_X') || 512) || 512;
+      this.lipPhaseDeg = 0;
+      this.lipOpenY = 0;
+      this.lipActive = false;
+      this.cubismCoreAvailable = false;
+      this.cubismReadyPromise = null;
+      this.pixiApp = null;
+      this.pixiModels = new Map(); // 3-model LRU
+      this.activePixiModel = null;
+      this.activeScene = null;
+      this.miniCharMotion = 'wait';
+
+      this.diagnostics = {
+        bgHistory: [],
+        l2dMode: 'pending',
+        activeL2dId: null,
+        cubismCoreLoaded: false,
+        lastCaption: null,
+        gachaFinishes: 0,
+        growthFinishes: 0,
+      };
+
+      this._initCubismLoader();
+      this._startAnimationLoop();
+    }
+
+    _loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.async = true;
+        s.onload = () => resolve(true);
+        s.onerror = () => reject(new Error(`Failed to load ${src}`));
+        document.head.appendChild(s);
+      });
+    }
+
+    _initCubismLoader() {
+      this.cubismReadyPromise = (async () => {
+        try {
+          const probe = await fetch('/_vendor/live2dcubismcore.min.js', { method: 'HEAD' });
+          if (!probe.ok) {
+            this.cubismCoreAvailable = false;
+            this.diagnostics.l2dMode = 'portrait-fallback';
+            return false;
+          }
+          await this._loadScript('/_vendor/live2dcubismcore.min.js');
+          await this._loadScript('/_vendor/pixi.min.js');
+          await this._loadScript('/_vendor/pixi-live2d-cubism4.min.js');
+          if (root.Live2DCubismCore && root.PIXI && root.PIXI.live2d && this.stageL2dCanvas) {
+            this.pixiApp = new root.PIXI.Application({
+              view: this.stageL2dCanvas,
+              width: 1024,
+              height: 576,
+              backgroundAlpha: 0,
+              antialias: true,
+              autoDensity: true,
+              resolution: window.devicePixelRatio || 1,
+            });
+            this.cubismCoreAvailable = true;
+            this.diagnostics.cubismCoreLoaded = true;
+            this.diagnostics.l2dMode = 'cubism4-webgl';
+            return true;
+          }
+        } catch {
+          // Graceful degradation
+        }
+        this.cubismCoreAvailable = false;
+        this.diagnostics.l2dMode = 'portrait-fallback';
+        return false;
+      })();
+    }
+
+    _startAnimationLoop() {
+      const startTime = performance.now();
+      const tick = (now) => {
+        const elapsedSec = (now - startTime) / 1000;
+        const breath = 0.5 * Math.sin((2 * 3.14159 * elapsedSec) / 3.2345) + 0.5;
+
+        // Dual-mode LipSync (T3 §1.5)
+        const voicePlaying = this.mediaRuntime ? this.mediaRuntime.isVoicePlaying() : false;
+        if (this.lipActive || voicePlaying) {
+          if (voicePlaying && this.mediaRuntime) {
+            this.lipOpenY = Math.min(1.0, Math.max(0, this.mediaRuntime.getVoiceRms() * 10.0));
+          } else {
+            this.lipPhaseDeg = (this.lipPhaseDeg + 60) % 360;
+            const c = Math.cos((this.lipPhaseDeg * Math.PI) / 180);
+            this.lipOpenY = c >= 0 ? 0.85 + 0.15 * c : 0.85 + 0.15 * c;
+          }
+        } else {
+          this.lipOpenY = Math.max(0, this.lipOpenY - 0.3);
+        }
+
+        // Apply to real Cubism 4 model if active
+        if (this.activePixiModel && this.activePixiModel.internalModel && this.activePixiModel.internalModel.coreModel) {
+          const core = this.activePixiModel.internalModel.coreModel;
+          try {
+            core.setParameterValueById('ParamBreath', breath);
+            core.setParameterValueById('ParamMouthOpenY', this.lipOpenY);
+            core.setParameterValueById('ParamDollMouthOpenY', this.lipOpenY);
+          } catch {}
+        }
+
+        // Apply subtle breathing to 2D portrait fallback
+        if (!this.cubismCoreAvailable && this.stageFallbackPortrait && !this.stageFallbackPortrait.classList.contains('hidden')) {
+          const baseScale = this.currentL2d ? Number(this.currentL2d.scale || 1) : 1;
+          const bScale = baseScale * (1 + (breath - 0.5) * 0.012);
+          this.stageFallbackPortrait.style.setProperty('--l2d-breath-scale', bScale.toFixed(4));
+        }
+
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }
+
+    // ================= 410 / 411 Background =================
+    async changeBg(payload) {
+      if (!payload || !payload.filename) return;
+      const filename = String(payload.filename).trim().replace(/^\/+/, '');
+      const rawDir = String(payload.filedir || 'resource/image_native/bg/web').replace(/^\/+|\/+$/g, '');
+      const filedir = rawDir.startsWith('resource/') ? rawDir : `resource/image_native/${rawDir}`;
+      const isPortrait = Boolean(payload.isPortrait);
+      const dedupKey = `${filedir}/${filename}|${isPortrait ? 'P' : 'L'}`;
+      if (dedupKey === this.lastBgKey) return;
+      this.lastBgKey = dedupKey;
+
+      const fadeType = typeof payload.fade?.type === 'number' ? payload.fade.type : 0;
+      const fadeSec = typeof payload.fade?.time === 'number' && payload.fade.time >= 0 ? payload.fade.time : 0.2;
+
+      let imgUrl = `/magica/${filedir}/${filename}`;
+      if (filename.endsWith('.ExportJson')) {
+        // Resolve first texture from ExportJson via main process helper (fixes T3-BUG-06)
+        try {
+          const res = await fetch(`/_stage/api/export-json-bg?path=${encodeURIComponent(`${filedir}/${filename}`)}`);
+          if (res.ok) {
+            const info = await res.json();
+            if (info && Array.isArray(info.textures) && info.textures.length > 0) {
+              imgUrl = info.textures[0];
+            } else {
+              imgUrl = '/magica/resource/image_native/bg/web/web_0011.jpg';
+            }
+          } else {
+            imgUrl = '/magica/resource/image_native/bg/web/web_0011.jpg';
+          }
+        } catch {
+          imgUrl = '/magica/resource/image_native/bg/web/web_0011.jpg';
+        }
+      }
+
+      this.diagnostics.bgHistory.push({ filename, imgUrl, isPortrait, fadeType, fadeSec });
+      if (this.diagnostics.bgHistory.length > 20) this.diagnostics.bgHistory.shift();
+
+      const incoming = this.activeBgSlot === 'A' ? this.stageBgB : this.stageBgA;
+      const outgoing = this.activeBgSlot === 'A' ? this.stageBgA : this.stageBgB;
+      this.activeBgSlot = this.activeBgSlot === 'A' ? 'B' : 'A';
+
+      const dur = fadeType === -1 ? 0 : Math.max(0.05, fadeSec);
+      incoming.style.transitionDuration = `${dur}s`;
+      outgoing.style.transitionDuration = `${dur}s`;
+      incoming.style.transform = isPortrait ? 'rotate(-90deg) scale(1.35)' : 'none';
+      incoming.style.backgroundImage = `url("${imgUrl}")`;
+
+      if (fadeType === 1 && this.stageBgBlackout) {
+        this.stageBgBlackout.style.transitionDuration = `${dur * 0.5}s`;
+        this.stageBgBlackout.classList.add('visible');
+        setTimeout(() => {
+          incoming.classList.add('visible');
+          outgoing.classList.remove('visible');
+          this.stageBgBlackout.classList.remove('visible');
+        }, Math.round(dur * 500));
+      } else {
+        incoming.classList.add('visible');
+        outgoing.classList.remove('visible');
+      }
+    }
+
+    removeBg() {
+      this.lastBgKey = '';
+      if (this.stageBgA) this.stageBgA.classList.remove('visible');
+      if (this.stageBgB) this.stageBgB.classList.remove('visible');
+      if (this.stageBgBlackout) this.stageBgBlackout.classList.remove('visible');
+    }
+
+    // ================= 311 / 312 / 481 / 482 Live2D & ArchiveCaption =================
+    async handleL2dCommand(code, payload, callbacks) {
+      if (code === 312) {
+        this.clearL2d();
+        return;
+      }
+
+      const data = payload && typeof payload === 'object' ? payload : {};
+      if (code === 311 && typeof data.x === 'number' && Number.isFinite(data.x)) {
+        this.live2dX = Math.trunc(data.x);
+        try {
+          localStorage.setItem('MAGIA_LIVE2D_X', String(this.live2dX));
+        } catch {}
+      }
+
+      const id = data.id ? String(data.id) : this.currentL2d?.id || '';
+      if (id) {
+        this.currentL2d = {
+          id,
+          x: typeof data.x === 'number' ? data.x : this.currentL2d?.x ?? 280,
+          y: typeof data.y === 'number' ? data.y : this.currentL2d?.y ?? 0,
+          scale: typeof data.scale === 'number' ? data.scale : this.currentL2d?.scale ?? 1.0,
+          isPortrait: Boolean(data.isPortrait),
+          subId: data.subId ? String(data.subId) : this.currentL2d?.subId || '',
+          subX: typeof data.subX === 'number' ? data.subX : this.currentL2d?.subX ?? -60,
+          subY: typeof data.subY === 'number' ? data.subY : this.currentL2d?.subY ?? 0,
+        };
+        this.diagnostics.activeL2dId = id;
+        await this._renderL2d(this.currentL2d, data);
+      }
+
+      // Render ArchiveCaption if caption text is provided or resolved from voice key
+      const txtVisible = data.txtVisible === undefined ? true : data.txtVisible === true || data.txtVisible === 'true';
+      let captionText = typeof data.text === 'string' ? data.text : '';
+      const voiceName = typeof data.voice === 'string' ? data.voice : '';
+
+      if (!captionText && voiceName && code === 481) {
+        captionText = await this._lookupVoiceCaptionText(voiceName, id);
+      }
+      if (txtVisible && captionText) {
+        this.renderCaption(captionText, {
+          textFieldSizeX: typeof data.textFieldSizeX === 'number' ? data.textFieldSizeX : 550,
+          textFieldSizeY: typeof data.textFieldSizeY === 'number' ? data.textFieldSizeY : 320,
+          txtAdjustX: typeof data.txtAdjustX === 'number' ? data.txtAdjustX : 0,
+          txtAdjustY: typeof data.txtAdjustY === 'number' ? data.txtAdjustY : 0,
+          fontSize: typeof data.fontSize === 'number' ? data.fontSize : 22,
+          anchorX: typeof data.x === 'number' ? data.x : this.live2dX,
+        });
+      } else if (!txtVisible) {
+        this.hideCaption();
+      }
+
+      if (code === 481) {
+        this.lipActive = true;
+        if (this.mediaRuntime && voiceName) {
+          this.mediaRuntime.playVoice(voiceName, () => {
+            this.lipActive = false;
+            callbacks?.emitWithArg('nativeCallback', voiceName, 0);
+          });
+        } else {
+          this.lipActive = false;
+          callbacks?.emitWithArg('nativeCallback', voiceName);
+        }
+      }
+    }
+
+    async _lookupVoiceCaptionText(voiceName, l2dId) {
+      // Check oneShot scenario JSON or chara voice JSON in VFS (e.g. vo_char_1001_00_33)
+      const m = /^vo_char_(\d{4})_(\d{2})_(\d{2})$/.exec(voiceName);
+      if (!m) return '';
+      const charaId = m[1];
+      const prefix = m[2];
+      const candidates = [
+        `/magica/resource/scenario/json/general/${l2dId || `${charaId}00`}/${voiceName}.json`,
+        `/magica/resource/scenario/json/adv/oneShot/${voiceName}.json`,
+      ];
+      for (const url of candidates) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) continue;
+          const json = await res.json();
+          const text = findFirstDialogueText(json);
+          if (text) return text;
+        } catch {}
+      }
+      void prefix;
+      return '';
+    }
+
+    async _renderL2d(state, cmdData) {
+      await this.cubismReadyPromise;
+      if (this.cubismCoreAvailable && this.pixiApp && root.PIXI?.live2d?.Live2DModel) {
+        const modelUrl = `/magica/resource/image_native/live2d_v4/${state.id}/model.model3.json`;
+        try {
+          let model = this.pixiModels.get(state.id);
+          if (!model) {
+            model = await root.PIXI.live2d.Live2DModel.from(modelUrl, { autoInteract: false });
+            // 3-model LRU eviction
+            this.pixiModels.set(state.id, model);
+            while (this.pixiModels.size > 3) {
+              const oldestId = this.pixiModels.keys().next().value;
+              const oldest = this.pixiModels.get(oldestId);
+              this.pixiModels.delete(oldestId);
+              if (oldest !== model) {
+                this.pixiApp.stage.removeChild(oldest);
+                oldest.destroy();
+              }
+            }
+          }
+          if (this.activePixiModel && this.activePixiModel !== model) {
+            this.activePixiModel.visible = false;
+          }
+          this.activePixiModel = model;
+          if (!model.parent) this.pixiApp.stage.addChild(model);
+          model.visible = true;
+          model.anchor.set(0.5, 0.5);
+          const scale = (state.scale || 1.0) * 0.28;
+          model.scale.set(scale, scale);
+          model.x = state.x || 300;
+          model.y = 288 + (state.y || 0) * 0.5;
+          model.rotation = state.isPortrait ? Math.PI / 2 : 0;
+
+          if (cmdData?.face) {
+            const expName = String(cmdData.face).replace(/exp\.json/g, 'exp3.json');
+            try {
+              await model.expression(expName);
+            } catch {}
+          }
+          if (this.stageFallbackPortrait) this.stageFallbackPortrait.classList.add('hidden');
+          if (this.stageFallbackSubPortrait) this.stageFallbackSubPortrait.classList.add('hidden');
+          if (this.stageL2dCanvas) this.stageL2dCanvas.classList.remove('hidden');
+          if (this.stageL2dBadge) this.stageL2dBadge.classList.add('hidden');
+          return;
+        } catch {
+          // Fall through to 2D portrait fallback if model3.json missing
+        }
+      }
+
+      // 2D Portrait Fallback (clean, zero errors when closed-source Cubism 4 Core is absent)
+      if (this.stageL2dCanvas) this.stageL2dCanvas.classList.add('hidden');
+      const portraitUrl = await this._resolveFallbackPortraitUrl(state.id);
+      if (this.stageFallbackPortrait) {
+        this.stageFallbackPortrait.src = portraitUrl;
+        this.stageFallbackPortrait.style.left = `${Math.max(40, Math.min(920, state.x || 280))}px`;
+        this.stageFallbackPortrait.style.top = `${288 + (state.y || 0) * 0.5}px`;
+        this.stageFallbackPortrait.classList.toggle('portrait-rotated', Boolean(state.isPortrait));
+        this.stageFallbackPortrait.classList.remove('hidden');
+      }
+      if (state.subId && this.stageFallbackSubPortrait) {
+        const subUrl = await this._resolveFallbackPortraitUrl(state.subId);
+        this.stageFallbackSubPortrait.src = subUrl;
+        this.stageFallbackSubPortrait.style.left = `${Math.max(40, Math.min(920, (state.x || 280) + (state.subX || -60)))}px`;
+        this.stageFallbackSubPortrait.style.top = `${288 + ((state.y || 0) + (state.subY || 0)) * 0.5}px`;
+        this.stageFallbackSubPortrait.classList.remove('hidden');
+      } else if (this.stageFallbackSubPortrait) {
+        this.stageFallbackSubPortrait.classList.add('hidden');
+      }
+      if (this.stageL2dBadge) {
+        this.stageL2dBadge.textContent = `Live2D ${state.id}（立绘兼容模式 · 放入 Cubism 4 Core 即启骨骼）`;
+        this.stageL2dBadge.classList.remove('hidden');
+      }
+    }
+
+    async _resolveFallbackPortraitUrl(l2dId) {
+      const charaId = String(l2dId || '').slice(0, 4);
+      const candidates = [
+        `/magica/resource/image_native/card/image/card_${charaId}5_l.png`,
+        `/magica/resource/image_native/card/image/card_${charaId}4_l.png`,
+        `/magica/resource/image_native/card/image/card_${charaId}3_l.png`,
+        `/magica/resource/image_native/card/image/card_${charaId}2_l.png`,
+        `/magica/resource/image_native/card/image/card_${charaId}1_l.png`,
+        `/magica/resource/image_native/live2d/xxxxxx.png`,
+      ];
+      for (const url of candidates) {
+        try {
+          const res = await fetch(url, { method: 'HEAD' });
+          if (res.ok) return url;
+        } catch {}
+      }
+      return '/magica/resource/image_native/live2d/xxxxxx.png';
+    }
+
+    renderCaption(rawText, opts) {
+      if (!this.stageCaptionWrap || !this.stageCaptionText) return;
+      const boxW = Math.max(200, Math.min(640, Number(opts.textFieldSizeX) || 550));
+      const boxH = Math.max(120, Math.min(360, Number(opts.textFieldSizeY) || 260));
+      const fontSize = Math.max(14, Math.min(28, Number(opts.fontSize) || 22));
+      const wrapped = wrapChineseText(rawText, boxW - 24, boxH - 18, fontSize);
+
+      this.diagnostics.lastCaption = {
+        raw: rawText,
+        wrapped: wrapped.text,
+        lines: wrapped.lines,
+        scale: wrapped.scale,
+        boxW,
+        boxH,
+      };
+
+      const centerX = Math.max(
+        boxW / 2 + 16,
+        Math.min(1024 - boxW / 2 - 16, (Number(opts.anchorX) || this.live2dX) + (Number(opts.txtAdjustX) || 0))
+      );
+      const bottomPx = Math.max(18, Math.min(240, 26 + (Number(opts.txtAdjustY) || 0) * 0.25));
+
+      this.stageCaptionWrap.style.width = `${boxW}px`;
+      this.stageCaptionWrap.style.maxHeight = `${boxH}px`;
+      this.stageCaptionWrap.style.left = `${centerX}px`;
+      this.stageCaptionWrap.style.bottom = `${bottomPx}px`;
+      this.stageCaptionText.style.fontSize = `${Math.max(13, Math.round(fontSize * wrapped.scale))}px`;
+      this.stageCaptionText.textContent = wrapped.text;
+      this.stageCaptionWrap.classList.remove('hidden');
+    }
+
+    hideCaption() {
+      if (this.stageCaptionWrap) this.stageCaptionWrap.classList.add('hidden');
+    }
+
+    clearL2d() {
+      this.currentL2d = null;
+      this.lipActive = false;
+      this.diagnostics.activeL2dId = null;
+      if (this.activePixiModel) {
+        this.activePixiModel.visible = false;
+        this.activePixiModel = null;
+      }
+      if (this.stageFallbackPortrait) this.stageFallbackPortrait.classList.add('hidden');
+      if (this.stageFallbackSubPortrait) this.stageFallbackSubPortrait.classList.add('hidden');
+      if (this.stageL2dBadge) this.stageL2dBadge.classList.add('hidden');
+      this.hideCaption();
+    }
+
+    // ================= 231/232/233 Gacha & 241/251 Growth Light Scenes =================
+    pushGacha(code, payload, onFinish) {
+      this.popOverlayScene();
+      const rootObj = payload && typeof payload === 'object' ? payload : {};
+      const unwrapped = rootObj.gacha && typeof rootObj.gacha === 'object' ? rootObj.gacha : rootObj;
+      const anim = unwrapped.gachaAnimation && typeof unwrapped.gachaAnimation === 'object' ? unwrapped.gachaAnimation : unwrapped;
+      const items = Array.isArray(anim.gachaResultList) ? anim.gachaResultList : [];
+
+      const finish = () => {
+        this.popOverlayScene();
+        this.diagnostics.gachaFinishes += 1;
+        if (typeof onFinish === 'function') onFinish();
+      };
+
+      this.activeScene = { type: 'gacha', code, finish };
+      if (!this.stageOverlayScene) {
+        finish();
+        return;
+      }
+
+      const title = code === 232 ? '礼物箱获得演出' : '扭蛋召唤演出';
+      const cardsHtml = items
+        .slice(0, 10)
+        .map((it) => {
+          const rank = /RANK_(\d+)/.exec(String(it.rarity || ''))?.[1] || '1';
+          const stars = '★'.repeat(Math.min(5, Number(rank) || 1));
+          const label = it.type === 'CARD' ? `魔法少女 #${it.cardId || it.charaId || ''}` : `记忆 #${it.pieceId || ''}`;
+          return `<div class="light-card rank-${rank}">
+            <div class="light-stars">${stars}</div>
+            <div class="light-label">${label}</div>
+            ${it.isNew ? '<span class="light-new">NEW</span>' : ''}
+          </div>`;
+        })
+        .join('');
+
+      this.stageOverlayScene.innerHTML = `
+        <div class="light-scene-card">
+          <div class="light-scene-head">
+            <span>${title} (${items.length} 项)</span>
+            <button id="lightSceneSkipBtn" type="button">跳过进入结算 ▸</button>
+          </div>
+          <div class="light-card-grid">${cardsHtml || '<div class="light-label">准备跳转结算页…</div>'}</div>
+          <div class="light-scene-foot">点击任意位置或右上角按钮进入结果页</div>
+        </div>
+      `;
+      this.stageOverlayScene.classList.remove('hidden');
+      const skipBtn = this.stageOverlayScene.querySelector('#lightSceneSkipBtn');
+      if (skipBtn) skipBtn.addEventListener('click', (e) => { e.stopPropagation(); finish(); });
+      this.stageOverlayScene.onclick = finish;
+    }
+
+    popGacha() {
+      if (this.activeScene && this.activeScene.type === 'gacha') {
+        this.popOverlayScene();
+      }
+    }
+
+    pushGrowthScene(code, payload, onFinish) {
+      this.popOverlayScene();
+      const finish = () => {
+        this.popOverlayScene();
+        this.diagnostics.growthFinishes += 1;
+        if (typeof onFinish === 'function') onFinish();
+      };
+      this.activeScene = { type: 'growth', code, finish };
+      if (!this.stageOverlayScene) {
+        finish();
+        return;
+      }
+
+      let title = '养成强化演出';
+      let summary = '';
+      if (code === 241) {
+        const inner = payload?.evolution || payload || {};
+        title = '魔法少女觉醒';
+        summary = `${inner.result?.name || '魔法少女'} ★${inner.current?.rarity || '?'} → ★${inner.result?.rarity || '?'}`;
+      } else if (code === 251) {
+        const inner = payload?.memoria || payload || {};
+        const st = inner.status || {};
+        const cur = st.current || {};
+        const res = st.result || {};
+        const isLb = cur.limitLevel !== res.limitLevel;
+        const successType = Number(inner.successType || 1);
+        const seNum = successType === 3 ? 1106 : successType === 2 ? 1105 : 1104;
+        if (this.mediaRuntime) void this.mediaRuntime.playSe(seNum);
+        title = isLb ? '记忆结晶限界突破' : '记忆结晶强化';
+        summary = `Lv.${cur.level || 1} → Lv.${res.level || 1}（突破 ${cur.lbCount || 0} → ${res.lbCount || 0}）`;
+      }
+
+      this.stageOverlayScene.innerHTML = `
+        <div class="light-scene-card">
+          <div class="light-scene-head">
+            <span>${title}</span>
+            <button id="lightSceneSkipBtn" type="button">跳过 ▸</button>
+          </div>
+          <div class="light-growth-body">${summary}</div>
+          <div class="light-scene-foot">点击屏幕完成演出</div>
+        </div>
+      `;
+      this.stageOverlayScene.classList.remove('hidden');
+      const skipBtn = this.stageOverlayScene.querySelector('#lightSceneSkipBtn');
+      if (skipBtn) skipBtn.addEventListener('click', (e) => { e.stopPropagation(); finish(); });
+      this.stageOverlayScene.onclick = finish;
+    }
+
+    popOverlayScene() {
+      this.activeScene = null;
+      if (this.stageOverlayScene) {
+        this.stageOverlayScene.onclick = null;
+        this.stageOverlayScene.innerHTML = '';
+        this.stageOverlayScene.classList.add('hidden');
+      }
+    }
+
+    // ================= 430–491 / 600–631 Display Overlays =================
+    handleDisplayCommand(code, payloadRaw, payloadObj, callbacks) {
+      if (code === 430) {
+        if (!payloadObj) {
+          this.miniCharMotion = String(payloadRaw || 'wait');
+          return;
+        }
+        const fadeMs = Math.max(0, Number(payloadObj.fade || 0) * 1000);
+        if (fadeMs === 0) callbacks?.emitNoArg('nativeCallback', 0);
+        else setTimeout(() => callbacks?.emitNoArg('nativeCallback', 0), Math.min(fadeMs, 400));
+        return;
+      }
+      if (code === 431) {
+        // Cascading stop: stops DisplayMiniChar + 450/460/465/467
+        this.miniCharMotion = 'wait';
+        if (this.mediaRuntime) this.mediaRuntime.stopSurround();
+        if (this.stageDisplayFx) this.stageDisplayFx.classList.add('hidden');
+        return;
+      }
+      if (code === 432) {
+        callbacks?.emitNoArg('nativeCallback', 10);
+        return;
+      }
+      if (code === 450) {
+        this.miniCharMotion = 'stance_on';
+        if (this.mediaRuntime) {
+          void this.mediaRuntime.playSe(1102);
+          void this.mediaRuntime.playSurround('1103_chara_lvup_Loop', true);
+        }
+        return;
+      }
+      if (code === 451) {
+        this.miniCharMotion = 'reaction';
+        return;
+      }
+      if (code === 452) {
+        this.miniCharMotion = 'wait';
+        if (this.mediaRuntime) this.mediaRuntime.stopSurround();
+        return;
+      }
+      if (code === 460) {
+        this.miniCharMotion = 'stance_on';
+        const cbName = payloadObj && typeof payloadObj.callback === 'string' && payloadObj.callback ? payloadObj.callback : '';
+        setTimeout(() => {
+          this.miniCharMotion = 'wait';
+          if (cbName) callbacks?.emitNoArg(cbName, 0);
+        }, 120);
+        return;
+      }
+      if (code === 465 || code === 466 || code === 467) {
+        this.miniCharMotion = 'reaction';
+        setTimeout(() => {
+          this.miniCharMotion = 'wait';
+        }, 200);
+        return;
+      }
+      if (code === 630) {
+        setTimeout(() => callbacks?.emitNoArg('nativeCallback', 0), 80);
+      }
+    }
+
+    getDiagnostics() {
+      return {
+        ...this.diagnostics,
+        miniCharMotion: this.miniCharMotion,
+        live2dX: this.live2dX,
+      };
+    }
+  }
+
+  function findFirstDialogueText(node) {
+    if (!node || typeof node !== 'object') return '';
+    if (typeof node.textLeft === 'string' && node.textLeft) return node.textLeft;
+    if (typeof node.textRight === 'string' && node.textRight) return node.textRight;
+    if (typeof node.textCenter === 'string' && node.textCenter) return node.textCenter;
+    if (typeof node.textHome === 'string' && node.textHome) return node.textHome;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findFirstDialogueText(item);
+        if (hit) return hit;
+      }
+    } else {
+      for (const val of Object.values(node)) {
+        const hit = findFirstDialogueText(val);
+        if (hit) return hit;
+      }
+    }
+    return '';
+  }
+
+  root.DesktopStageRuntime = DesktopStageRuntime;
+  root.MagiaArchiveCaptionWrap = wrapChineseText;
+})(window);

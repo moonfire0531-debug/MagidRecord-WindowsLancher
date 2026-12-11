@@ -153,37 +153,217 @@ button.secondary {
   opacity: 1;
 }
 
-#stagePlaceholder {
+.stage-bg-blackout {
   position: absolute;
   inset: 0;
+  background: #000;
+  opacity: 0;
   pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  padding: 18px 24px;
+  transition: opacity 0.2s ease;
+  z-index: 2;
+}
+
+.stage-bg-blackout.visible {
+  opacity: 1;
+}
+
+.stage-l2d-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.stage-l2d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 1024px;
+  height: 576px;
+}
+
+.stage-fallback-portrait {
+  position: absolute;
+  height: 540px;
+  width: auto;
+  transform: translate(-50%, -48%) scale(var(--l2d-breath-scale, 1));
+  transform-origin: center bottom;
+  filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.55));
+  pointer-events: none;
+  transition: left 0.2s ease, top 0.2s ease, opacity 0.2s ease;
+}
+
+.stage-fallback-portrait.sub {
+  height: 500px;
+  opacity: 0.94;
+}
+
+.stage-fallback-portrait.portrait-rotated {
+  transform: translate(-50%, -50%) rotate(90deg) scale(var(--l2d-breath-scale, 0.85));
+}
+
+.stage-emotion-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  background: #140f1f;
+}
+
+#emotionBoardCanvas {
+  position: absolute;
+  inset: 0;
+  width: 1024px;
+  height: 576px;
+  display: block;
+}
+
+.emotion-cutin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 12;
+  min-width: 440px;
+  max-width: 620px;
+  padding: 16px 26px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(26, 15, 42, 0.94) 0%, rgba(56, 26, 78, 0.96) 50%, rgba(26, 15, 42, 0.94) 100%);
+  border: 2px solid rgba(246, 209, 134, 0.85);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.75);
+  color: #fff7e8;
+  text-align: center;
+  pointer-events: none;
+}
+
+.stage-display-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+}
+
+#stageHudLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
 }
 
 .stage-chip {
-  align-self: flex-start;
-  margin-bottom: auto;
-  padding: 4px 10px;
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: rgba(18, 12, 26, 0.72);
+  background: rgba(18, 12, 26, 0.68);
   border: 1px solid rgba(233, 197, 122, 0.35);
   color: #f3d9a4;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .stage-caption {
-  max-width: 520px;
+  position: absolute;
+  transform: translateX(-50%);
   padding: 10px 14px;
   border-radius: 10px;
-  background: rgba(20, 14, 30, 0.82);
-  border: 1px solid rgba(233, 197, 122, 0.45);
-  color: #fff6e6;
-  font-size: 14px;
-  line-height: 1.5;
+  background: rgba(18, 12, 28, 0.84);
+  border: 1px solid rgba(233, 197, 122, 0.55);
+  color: #fff7ea;
+  line-height: 1.45;
   white-space: pre-wrap;
+  word-break: keep-all;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+}
+
+.stage-overlay-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: radial-gradient(circle at 50% 40%, rgba(44, 24, 68, 0.95) 0%, rgba(12, 8, 20, 0.98) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.light-scene-card {
+  width: 780px;
+  max-height: 490px;
+  padding: 20px 24px;
+  border-radius: 14px;
+  background: rgba(25, 16, 40, 0.92);
+  border: 1px solid rgba(242, 202, 126, 0.65);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.75);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.light-scene-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 700;
+  color: #f6d591;
+}
+
+.light-card-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+
+.light-card {
+  position: relative;
+  padding: 12px 8px;
+  border-radius: 8px;
+  background: rgba(45, 30, 68, 0.85);
+  border: 1px solid rgba(233, 197, 122, 0.35);
+  text-align: center;
+}
+
+.light-card.rank-4,
+.light-card.rank-5 {
+  border-color: #f7ce68;
+  box-shadow: 0 0 16px rgba(247, 206, 104, 0.35);
+}
+
+.light-stars {
+  color: #ffd56b;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.light-label {
+  font-size: 12px;
+  color: #f4ead6;
+}
+
+.light-new {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #e94e77;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.light-growth-body {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+  color: #fff3d6;
+}
+
+.light-scene-foot {
+  text-align: center;
+  font-size: 12px;
+  color: #b7a4c9;
 }
 
 #gameFrame {

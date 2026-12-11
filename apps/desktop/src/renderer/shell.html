@@ -42,13 +42,26 @@
 
   <main id="viewportHost">
     <div id="stageRoot">
-      <!-- Bottom Layer: Windows Native Replacement Stage (Background / Live2D / ADV / Battle) -->
+      <!-- Bottom Layer: Windows Native Replacement Stage (Background / Live2D / EmotionBoard / ADV / Battle) -->
       <div id="nativeStage">
         <div id="stageBgA" class="stage-bg"></div>
         <div id="stageBgB" class="stage-bg"></div>
-        <div id="stagePlaceholder">
-          <div id="stageL2dInfo" class="stage-chip hidden"></div>
-          <div id="stageCaptionBox" class="stage-caption hidden"></div>
+        <div id="stageBgBlackout" class="stage-bg-blackout"></div>
+        <div id="stageL2dLayer" class="stage-l2d-layer">
+          <canvas id="stageL2dCanvas" class="stage-l2d-canvas hidden" width="1024" height="576"></canvas>
+          <img id="stageFallbackSubPortrait" class="stage-fallback-portrait sub hidden" alt="" />
+          <img id="stageFallbackPortrait" class="stage-fallback-portrait hidden" alt="" />
+        </div>
+        <div id="stageEmotionLayer" class="stage-emotion-layer hidden">
+          <canvas id="emotionBoardCanvas" width="1024" height="576"></canvas>
+          <div id="emotionCutinOverlay" class="emotion-cutin hidden"></div>
+        </div>
+        <div id="stageDisplayFx" class="stage-display-fx hidden"></div>
+        <div id="stageHudLayer">
+          <div id="stageL2dBadge" class="stage-chip hidden"></div>
+          <div id="stageCaptionWrap" class="stage-caption hidden">
+            <div id="stageCaptionText"></div>
+          </div>
         </div>
       </div>
 
@@ -58,6 +71,9 @@
         title="Magia Record Game WebView"
         allowtransparency="true"
       ></iframe>
+
+      <!-- Lightweight Gacha / Evolution / Memoria Scene Overlay (231/232/241/251) -->
+      <div id="stageOverlayScene" class="stage-overlay-scene hidden"></div>
 
       <!-- Full-screen Non-Battle Movie Overlay (351/353/361, above gameFrame) -->
       <div id="movieOverlay" class="movie-overlay hidden">
@@ -85,6 +101,7 @@
   </div>
 
   <script src="/_shell/media-player.js"></script>
+  <script src="/_shell/stage-runtime.js"></script>
   <script src="/_shell/shell.js"></script>
 </body>
 </html>
