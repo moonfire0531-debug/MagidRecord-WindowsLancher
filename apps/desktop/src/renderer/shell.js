@@ -38,14 +38,12 @@
   const movieVideo = document.getElementById('movieVideo');
   const movieFreezeCanvas = document.getElementById('movieFreezeCanvas');
   const movieTouchPrompt = document.getElementById('movieTouchPrompt');
-  const movieSkipBtn = document.getElementById('movieSkipBtn');
 
   const mediaRuntime = new window.DesktopMediaRuntime({
     movieOverlay,
     movieVideo,
     movieFreezeCanvas,
     movieTouchPrompt,
-    movieSkipBtn,
     getDownloadConfig: () =>
       window.MagiaDesktop && typeof window.MagiaDesktop.getDownloadConfig === 'function'
         ? window.MagiaDesktop.getDownloadConfig()

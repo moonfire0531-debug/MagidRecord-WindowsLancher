@@ -29,7 +29,6 @@
       this.movieVideo = options.movieVideo;
       this.movieFreezeCanvas = options.movieFreezeCanvas;
       this.movieTouchPrompt = options.movieTouchPrompt;
-      this.movieSkipBtn = options.movieSkipBtn;
       this.getDownloadConfig = options.getDownloadConfig;
       this.getSoundConfig = options.getSoundConfig;
       this.setSoundConfig = options.setSoundConfig;
@@ -137,28 +136,16 @@
     _bindMovieUi() {
       if (!this.movieOverlay) return;
       this.movieOverlay.addEventListener('pointerup', (e) => {
-        if (e && e.target === this.movieSkipBtn) return;
         if (e) e.stopPropagation();
-        this._handleMovieTap(false);
+        this._handleMovieTap();
       });
-      if (this.movieSkipBtn) {
-        this.movieSkipBtn.addEventListener('click', (e) => {
-          if (e) e.stopPropagation();
-          this._handleMovieTap(true);
-        });
-      }
       if (this.movieVideo) {
         this.movieVideo.addEventListener('playing', () => {
           if (!this.movieState.active) return;
           this.movieState.state = 3;
           if (this.movieFreezeCanvas) this.movieFreezeCanvas.classList.add('hidden');
           if (this.movieTouchPrompt) {
-            if (this.movieState.hasCuePoint) {
-              this.movieTouchPrompt.textContent = '点击屏幕继续';
-              this.movieTouchPrompt.classList.remove('hidden');
-            } else {
-              this.movieTouchPrompt.classList.add('hidden');
-            }
+            this.movieTouchPrompt.classList.toggle('hidden', !this.movieState.hasCuePoint);
           }
         });
         this.movieVideo.addEventListener('ended', () => {
@@ -625,7 +612,6 @@
       }
 
       const mySeq = ++this.movieSeq;
-      // Show overlay immediately with subtle decoding notice during first-time USM->WebM conversion
       this.movieState = {
         active: true,
         state: 1,
@@ -636,11 +622,7 @@
         onFinish: onFinish || null,
       };
       if (this.movieOverlay) this.movieOverlay.classList.remove('hidden');
-      if (this.movieSkipBtn) this.movieSkipBtn.classList.toggle('hidden', !enableSkip);
-      if (this.movieTouchPrompt) {
-        this.movieTouchPrompt.textContent = '影片加载中…';
-        this.movieTouchPrompt.classList.remove('hidden');
-      }
+      if (this.movieTouchPrompt) this.movieTouchPrompt.classList.add('hidden');
 
       // Resolve parts via main process media server
       const mode = code === 361 ? 'char' : 'direct';
@@ -719,13 +701,9 @@
       }
     }
 
-    _handleMovieTap(fromSkipBtn) {
+    _handleMovieTap() {
       const st = this.movieState;
       if (!st.active) return;
-      if (fromSkipBtn && st.enableSkip) {
-        this.stopMovie(true);
-        return;
-      }
       // Exact T3 skip condition: !isSkipping && state != 1 (PREPARING) && (enableSkip || hasCuePoint)
       if (!st.isSkipping && st.state !== 1 && (st.enableSkip || st.hasCuePoint)) {
         st.isSkipping = true;

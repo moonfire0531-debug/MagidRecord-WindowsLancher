@@ -1251,7 +1251,13 @@ async function runM2FeatureSmoke(ctx: {
         };
         f.contentWindow.androidCommand.jsCallback(cmdStr);
         const rDeadline = Date.now() + 20000;
-        while ((ov.classList.contains('hidden') || vid.readyState < 2 || vid.videoWidth === 0) && Date.now() < rDeadline) {
+        while (
+          (ov.classList.contains('hidden') ||
+            vid.readyState < 2 ||
+            vid.videoWidth === 0 ||
+            window.__MAGIA_MEDIA_RUNTIME__.movieState.state !== 3) &&
+          Date.now() < rDeadline
+        ) {
           await new Promise((r) => setTimeout(r, 100));
         }
         const info = {
@@ -1262,7 +1268,7 @@ async function runM2FeatureSmoke(ctx: {
           duration: Number.isFinite(vid.duration) ? Math.round(vid.duration * 10) / 10 : 0,
           errorCode: vid.error ? vid.error.code : null,
         };
-        document.getElementById('movieSkipBtn').click();
+        ov.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0 }));
         await new Promise((r) => setTimeout(r, 150));
         info.hiddenAfterSkip = ov.classList.contains('hidden');
         info.cbCount = cbCount;
