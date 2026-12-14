@@ -1199,6 +1199,25 @@ async function runM2FeatureSmoke(ctx: {
         await new Promise((r) => setTimeout(r, 80));
       }
       const srFinal = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
+      const stageRt = window.__MAGIA_STAGE_RUNTIME__;
+      const activeModel = stageRt && stageRt.activePixiModel;
+      // Verify beforeModelUpdate hook actively writes ParamMouthOpenY into coreModel right before coreModel.update()
+      let lipSyncHookApplied = false;
+      if (activeModel && activeModel.internalModel && activeModel.internalModel.coreModel) {
+        const prevOpenY = stageRt.lipOpenY;
+        const prevActive = stageRt.lipActive;
+        stageRt.lipActive = true;
+        stageRt.lipOpenY = 0.77;
+        let observedInHook = 0;
+        const probe = () => {
+          observedInHook = activeModel.internalModel.coreModel.getParameterValueById('ParamMouthOpenY');
+        };
+        activeModel.internalModel.once('beforeModelUpdate', probe);
+        activeModel.internalModel.update(16, performance.now());
+        stageRt.lipOpenY = prevOpenY;
+        stageRt.lipActive = prevActive;
+        lipSyncHookApplied = Math.abs(observedInHook - 0.77) < 0.01;
+      }
       return {
         activeL2dId: srFinal.activeL2dId,
         posBefore481,
@@ -1208,11 +1227,16 @@ async function runM2FeatureSmoke(ctx: {
         preservedTail,
         autoLookupMatched,
         captionLines: sr.lastCaption && sr.lastCaption.lines,
+        lipSyncHooked: Boolean(activeModel && activeModel.__magiaLipSyncHooked),
+        lipSyncHookApplied,
+        lipSyncBeforeModelUpdates: window.__MAGIA_STAGE_RUNTIME__.getDiagnostics().lipSyncBeforeModelUpdates,
       };
     })()`);
     if (
       captionCheck.activeL2dId !== '100101' ||
       !captionCheck.posUnchanged ||
+      !captionCheck.lipSyncHooked ||
+      !captionCheck.lipSyncHookApplied ||
       captionCheck.lineCount < 4 ||
       !captionCheck.preservedTail ||
       !captionCheck.autoLookupMatched

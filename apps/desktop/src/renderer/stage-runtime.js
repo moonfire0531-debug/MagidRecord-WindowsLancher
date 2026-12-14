@@ -373,9 +373,12 @@
       this.topDirector = null;
       this.currentL2d = null;
       this.live2dX = Number(localStorage.getItem('MAGIA_LIVE2D_X') || 512) || 512;
+      this.breathValue = 0.5;
       this.lipPhaseDeg = 0;
+      this.lipTableIdx = 0;
       this.lipOpenY = 0;
       this.lipActive = false;
+      this.lipFallbackTimer = null;
       this.cubismCoreAvailable = false;
       this.cubismReadyPromise = null;
       this.pixiApp = null;
@@ -400,6 +403,8 @@
         topDirectorEvents: [],
         lastTopTitleVoice: null,
         topParticleCount: 0,
+        lipSyncBeforeModelUpdates: 0,
+        lipSyncPeakOpenY: 0,
       };
 
       if (this.topIntroSkipCatcher) {
@@ -484,29 +489,37 @@
       const tick = (now) => {
         const elapsedSec = (now - startTime) / 1000;
         const breath = 0.5 * Math.sin((2 * 3.14159 * elapsedSec) / 3.2345) + 0.5;
+        this.breathValue = breath;
 
-        // Dual-mode LipSync (T3 §1.5)
+        // Dual-mode LipSync (T3 §1.5):
+        // - Real WebAudio pre-gain RMS when voice audio is actively playing (fast-attack / smooth-release)
+        // - Text fallback cosine oscillator ONLY when no voice asset is available (`this.lipActive`)
+        // - Applied inside Pixi `internalModel.on('beforeModelUpdate')` so motion/expression curves never overwrite it
         const voicePlaying = this.mediaRuntime ? this.mediaRuntime.isVoicePlaying() : false;
-        if (this.lipActive || voicePlaying) {
-          if (voicePlaying && this.mediaRuntime) {
-            this.lipOpenY = Math.min(1.0, Math.max(0, this.mediaRuntime.getVoiceRms() * 10.0));
+        if (voicePlaying && this.mediaRuntime) {
+          const rawRms = this.mediaRuntime.getVoiceRms();
+          const target = rawRms > 0.008 ? Math.min(1.0, Math.max(0, rawRms * 10.0)) : 0;
+          if (target >= this.lipOpenY) {
+            this.lipOpenY = this.lipOpenY + (target - this.lipOpenY) * 0.65;
           } else {
-            this.lipPhaseDeg = (this.lipPhaseDeg + 60) % 360;
-            const c = Math.cos((this.lipPhaseDeg * Math.PI) / 180);
-            this.lipOpenY = c >= 0 ? 0.85 + 0.15 * c : 0.85 + 0.15 * c;
+            this.lipOpenY = Math.max(target, this.lipOpenY - 0.18);
+          }
+          if (this.lipOpenY > this.diagnostics.lipSyncPeakOpenY) {
+            this.diagnostics.lipSyncPeakOpenY = Math.round(this.lipOpenY * 1000) / 1000;
+          }
+        } else if (this.lipActive) {
+          this.lipPhaseDeg = (this.lipPhaseDeg + 60) % 360;
+          const c = Math.cos((this.lipPhaseDeg * Math.PI) / 180);
+          if (c >= 0) {
+            this.lipOpenY = 0.85 + 0.15 * c;
+          } else {
+            this.lipTableIdx = Math.random() > 0.75 ? 1 : 0;
+            const base = this.lipTableIdx === 1 ? 0.7 : 0.85;
+            const amp = this.lipTableIdx === 1 ? 0.3 : 0.15;
+            this.lipOpenY = base + amp * c;
           }
         } else {
-          this.lipOpenY = Math.max(0, this.lipOpenY - 0.3);
-        }
-
-        // Apply to real Cubism 4 model if active
-        if (this.activePixiModel && this.activePixiModel.internalModel && this.activePixiModel.internalModel.coreModel) {
-          const core = this.activePixiModel.internalModel.coreModel;
-          try {
-            core.setParameterValueById('ParamBreath', breath);
-            core.setParameterValueById('ParamMouthOpenY', this.lipOpenY);
-            core.setParameterValueById('ParamDollMouthOpenY', this.lipOpenY);
-          } catch {}
+          this.lipOpenY = Math.max(0, this.lipOpenY - 0.22);
         }
 
         // Apply subtle breathing to 2D portrait fallback
@@ -1417,13 +1430,33 @@
         }, 1400);
       };
 
+      if (this.lipFallbackTimer) {
+        clearTimeout(this.lipFallbackTimer);
+        this.lipFallbackTimer = null;
+      }
+      this.lipActive = false;
+
       if (code === 481 || is311GreetingVoice) {
-        this.lipActive = true;
         if (this.mediaRuntime && voiceName) {
-          this.mediaRuntime.playVoice(voiceName, () => {
+          // Do NOT set `lipActive = true` before audio starts; real WebAudio RMS drives mouth
+          // the instant `source.start()` begins (eliminates silent mouth-flapping during decode).
+          this.mediaRuntime.playVoice(voiceName, (played) => {
             if (this.captionEpoch === myEpoch) {
-              this.lipActive = false;
-              scheduleCaptionFade();
+              if (!played && captionText) {
+                // Missing voice file fallback: drive text lip-sync briefly before fading caption
+                this.lipActive = true;
+                const fallbackMs = Math.min(3500, Math.max(900, captionText.length * 85));
+                this.lipFallbackTimer = setTimeout(() => {
+                  this.lipFallbackTimer = null;
+                  if (this.captionEpoch === myEpoch) {
+                    this.lipActive = false;
+                    scheduleCaptionFade();
+                  }
+                }, fallbackMs);
+              } else {
+                this.lipActive = false;
+                scheduleCaptionFade();
+              }
             }
             if (code === 481) {
               callbacks?.emitWithArg('nativeCallback', voiceName, 0);
@@ -1589,6 +1622,47 @@
           let model = this.pixiModels.get(state.id);
           if (!model) {
             model = await root.PIXI.live2d.Live2DModel.from(modelUrl, { autoInteract: false });
+            // Hook `beforeModelUpdate` so breath & lip-sync are written AFTER motion/expression/physics
+            // and IMMEDIATELY BEFORE `coreModel.update()` bakes WebGL vertex meshes!
+            const internal = model.internalModel;
+            if (internal && typeof internal.on === 'function' && !model.__magiaLipSyncHooked) {
+              model.__magiaLipSyncHooked = true;
+              internal.on('beforeModelUpdate', () => {
+                if (this.activePixiModel !== model) return;
+                const core = internal.coreModel;
+                if (!core) return;
+                try {
+                  core.setParameterValueById('ParamBreath', this.breathValue);
+                } catch {}
+                const voicePlaying = this.mediaRuntime ? this.mediaRuntime.isVoicePlaying() : false;
+                const openY = Math.max(0, Math.min(1, this.lipOpenY));
+                if (voicePlaying || this.lipActive || openY > 0.001) {
+                  const lipIds =
+                    Array.isArray(internal.lipSyncIds) && internal.lipSyncIds.length > 0
+                      ? internal.lipSyncIds
+                      : ['ParamMouthOpenY'];
+                  const written = new Set();
+                  for (const pid of lipIds) {
+                    if (!pid || written.has(pid)) continue;
+                    written.add(pid);
+                    try {
+                      core.setParameterValueById(pid, openY);
+                    } catch {}
+                  }
+                  if (!written.has('ParamMouthOpenY')) {
+                    try {
+                      core.setParameterValueById('ParamMouthOpenY', openY);
+                    } catch {}
+                  }
+                  if (!written.has('ParamDollMouthOpenY')) {
+                    try {
+                      core.setParameterValueById('ParamDollMouthOpenY', openY);
+                    } catch {}
+                  }
+                }
+                this.diagnostics.lipSyncBeforeModelUpdates += 1;
+              });
+            }
             // 3-model LRU eviction
             this.pixiModels.set(state.id, model);
             while (this.pixiModels.size > 3) {
@@ -1730,8 +1804,13 @@
         clearTimeout(this.captionHideTimer);
         this.captionHideTimer = null;
       }
+      if (this.lipFallbackTimer) {
+        clearTimeout(this.lipFallbackTimer);
+        this.lipFallbackTimer = null;
+      }
       this.currentL2d = null;
       this.lipActive = false;
+      this.lipOpenY = 0;
       this.diagnostics.activeL2dId = null;
       if (this.activePixiModel) {
         this.activePixiModel.visible = false;

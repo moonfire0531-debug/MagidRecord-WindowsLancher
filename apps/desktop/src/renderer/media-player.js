@@ -54,7 +54,8 @@
       this.activeSeSources = new Set();
       this.activeJingleSources = new Set();
       this.activeSurroundSources = new Set();
-      this.activeVoices = new Map(); // voiceName -> { source, onEndedCallbacks: [] }
+      this.activeVoices = new Map(); // voiceName -> { source, callbacks: [], stoppedManually }
+      this.voiceStopEpoch = 0;
 
       // Movie state machine
       this.movieSeq = 0;
@@ -417,7 +418,9 @@
         return;
       }
 
+      const myVoiceEpoch = this.voiceStopEpoch;
       const info = await this._fetchDecodedAudio('voice', key).catch(() => null);
+      if (this.voiceStopEpoch !== myVoiceEpoch) return;
       if (!info) {
         if (onComplete) onComplete(false);
         return;
@@ -431,8 +434,13 @@
         return;
       }
       const buf = await this._loadAudioBuffer(info.url).catch(() => null);
+      if (this.voiceStopEpoch !== myVoiceEpoch) return;
       if (!buf) {
         if (onComplete) onComplete(false);
+        return;
+      }
+      if (this.activeVoices.has(key)) {
+        if (onComplete) this.activeVoices.get(key).callbacks.push(onComplete);
         return;
       }
 
@@ -476,6 +484,8 @@
 
     stopVoice() {
       // T3 §2.4: manual 121 stopVoice MUST NOT fire nativeCallback()
+      // Increment epoch so any in-flight async decode/fetch is also cancelled cleanly
+      this.voiceStopEpoch += 1;
       for (const entry of this.activeVoices.values()) {
         entry.stoppedManually = true;
         entry.callbacks.length = 0;
