@@ -169,12 +169,15 @@
 
   function updateStageScale() {
     const rect = viewportHost.getBoundingClientRect();
-    const scale = Math.min((rect.width - 16) / 1024, (rect.height - 16) / 576);
-    const clamped = Math.max(0.35, Math.min(isFinite(scale) ? scale : 1, 3.0));
+    const scale = Math.min(rect.width / 1024, rect.height / 576);
+    const clamped = Math.max(0.35, Math.min(isFinite(scale) ? scale : 1, 4.0));
     stageRoot.style.transform = `scale(${clamped})`;
   }
 
   window.addEventListener('resize', updateStageScale);
+  if (typeof ResizeObserver === 'function' && viewportHost) {
+    new ResizeObserver(updateStageScale).observe(viewportHost);
+  }
   updateStageScale();
 
   function showToast(text, isError) {

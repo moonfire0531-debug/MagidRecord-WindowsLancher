@@ -333,7 +333,27 @@ export async function startDesktopAssetServer(
         return;
       }
 
-      // Stage helpers: ExportJson animated BG texture extraction, Cocos2d plist atlas & particle parsing, startup logos
+      // Stage helpers: ExportJson animated BG texture extraction, Cocos2d plist atlas & particle parsing, startup logos & APK icon
+      if (pathname === '/_stage/app-icon.png') {
+        const iconCandidates = [
+          path.join(repoRoot, 'runtime-assets', 'apk-extracted', 'res', 'mipmap-xxxhdpi', 'ic_launcher.png'),
+          path.join(repoRoot, 'runtime-assets', 'apk-extracted', 'res', 'mipmap-xxxhdpi', 'ic_launcher_background.png'),
+        ];
+        const iconFile = iconCandidates.find((p) => fs.existsSync(p));
+        if (iconFile) {
+          const data = fs.readFileSync(iconFile);
+          res.writeHead(200, {
+            'Content-Type': 'image/png',
+            'Content-Length': req.method === 'HEAD' ? 0 : data.length,
+            'Cache-Control': 'public, max-age=3600',
+          });
+          res.end(req.method === 'HEAD' ? undefined : data);
+          return;
+        }
+        sendJson(res, 404, { ok: false, errorCode: 'app_icon_not_found' });
+        return;
+      }
+
       if (pathname.startsWith('/_stage/startup-logo/')) {
         const logoName = pathname.slice('/_stage/startup-logo/'.length);
         if (logoName === 'logo01.png' || logoName === 'logo02.png') {

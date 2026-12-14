@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage } from 'electron';
 import { CommandBus } from '@magia/command-bus';
 import { LauncherController, type LaunchRequest } from '@magia/launcher-ui';
 import { MediaDecoderService } from '@magia/media-runtime';
@@ -81,6 +81,50 @@ async function bootstrap(): Promise<void> {
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
   const userDataDir = path.join(repoRoot, 'user-data');
+  app.setName('MagiaRecordLauncher');
+
+  const appIconPath = [
+    path.join(runtimeAssetsDir, 'apk-extracted', 'res', 'mipmap-xxxhdpi', 'ic_launcher.png'),
+    path.join(runtimeAssetsDir, 'apk-extracted', 'res', 'mipmap-xxxhdpi', 'ic_launcher_background.png'),
+  ].find((p) => fs.existsSync(p));
+  const appIcon = appIconPath ? nativeImage.createFromPath(appIconPath) : undefined;
+  const GAME_TOP_BAR_HEIGHT = 40;
+  let isGameShellActive = false;
+  let isAdjustingAspect = false;
+  let lastGameContentSize: [number, number] = [1280, 760];
+
+  function snapGameWindowAspect(win: BrowserWindow): void {
+    if (isAutomatedSmoke || isAdjustingAspect || !isGameShellActive) return;
+    if (win.isDestroyed() || win.isMaximized() || win.isFullScreen() || win.isMinimized()) return;
+    const [curW, curH] = win.getContentSize();
+    if (curW <= 0 || curH <= GAME_TOP_BAR_HEIGHT) return;
+    const [prevW, prevH] = lastGameContentSize;
+    const dw = Math.abs(curW - prevW);
+    const dh = Math.abs(curH - prevH);
+    let targetW = curW;
+    let targetH = Math.round((curW * 9) / 16) + GAME_TOP_BAR_HEIGHT;
+    // If the user dragged purely top/bottom edge (height changed much more than width), derive width from height
+    if (dh > 2 && dw <= 2) {
+      targetH = Math.max(576 + GAME_TOP_BAR_HEIGHT, curH);
+      targetW = Math.max(1024, Math.round(((targetH - GAME_TOP_BAR_HEIGHT) * 16) / 9));
+    } else {
+      targetW = Math.max(1024, curW);
+      targetH = Math.round((targetW * 9) / 16) + GAME_TOP_BAR_HEIGHT;
+    }
+    if (Math.abs(targetW - curW) <= 1 && Math.abs(targetH - curH) <= 1) {
+      lastGameContentSize = [curW, curH];
+      return;
+    }
+    isAdjustingAspect = true;
+    try {
+      win.setContentSize(targetW, targetH);
+      lastGameContentSize = [targetW, targetH];
+    } finally {
+      setTimeout(() => {
+        isAdjustingAspect = false;
+      }, 40);
+    }
+  }
   const slotsRootDir = isAutomatedSmoke
     ? path.join(userDataDir, 'slots-smoke')
     : path.join(userDataDir, 'slots');
@@ -171,6 +215,9 @@ async function bootstrap(): Promise<void> {
     launcher.setCanClose(true);
 
     if (mainWindow && !mainWindow.isDestroyed() && runningServer) {
+      isGameShellActive = true;
+      mainWindow.setTitle('魔法纪录');
+      snapGameWindowAspect(mainWindow);
       const shellUrl = new URL(`${runningServer.origin}/_shell/shell.html`);
       shellUrl.searchParams.set('route', route);
       if (launchOpts?.showSplash) shellUrl.searchParams.set('splash', '1');
@@ -183,6 +230,8 @@ async function bootstrap(): Promise<void> {
     releaseActiveSession();
     launcher.setCanClose(lastLaunchRequest !== null);
     if (mainWindow && !mainWindow.isDestroyed() && runningServer) {
+      isGameShellActive = false;
+      mainWindow.setTitle('MagiaRecordLauncher');
       await mainWindow.loadURL(`${runningServer.origin}/_launcher/desktop.html`);
     }
   }
@@ -200,7 +249,8 @@ async function bootstrap(): Promise<void> {
     saveEditorWindow = new BrowserWindow({
       width: 1180,
       height: 780,
-      title: `MAGIA 存档编辑器 · ${slotId}`,
+      title: `魔法纪录 存档编辑器 · ${slotId}`,
+      icon: appIcon,
       autoHideMenuBar: true,
       parent: mainWindow || undefined,
     });
@@ -590,11 +640,13 @@ async function bootstrap(): Promise<void> {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 760,
-    minWidth: 1040,
-    minHeight: 640,
+    useContentSize: true,
+    minWidth: 1024,
+    minHeight: 616,
     show: !isAutomatedSmoke,
-    title: 'MAGIA-Windows (v1.7.7 Native Desktop)',
-    backgroundColor: '#110e17',
+    title: 'MagiaRecordLauncher',
+    icon: appIcon,
+    backgroundColor: '#000000',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.resolve(__dirname, '..', 'preload', 'index.js'),
@@ -603,6 +655,39 @@ async function bootstrap(): Promise<void> {
       sandbox: false,
       backgroundThrottling: false,
     },
+  });
+  lastGameContentSize = mainWindow.getContentSize() as [number, number];
+
+  let resizeSnapTimer: NodeJS.Timeout | null = null;
+  mainWindow.on('resized', () => {
+    if (!mainWindow || mainWindow.isDestroyed() || !isGameShellActive) return;
+    if (resizeSnapTimer) clearTimeout(resizeSnapTimer);
+    resizeSnapTimer = setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        snapGameWindowAspect(mainWindow);
+      }
+    }, 24);
+  });
+
+  mainWindow.on('enter-full-screen', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.webContents.executeJavaScript(
+        `document.body && document.body.classList.add('is-fullscreen'); window.dispatchEvent(new Event('resize'));`
+      ).catch(() => {});
+    }
+  });
+  mainWindow.on('leave-full-screen', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.webContents.executeJavaScript(
+        `document.body && document.body.classList.remove('is-fullscreen'); window.dispatchEvent(new Event('resize'));`
+      ).catch(() => {});
+    }
+  });
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11' && mainWindow && !mainWindow.isDestroyed()) {
+      event.preventDefault();
+      mainWindow.setFullScreen(!mainWindow.isFullScreen());
+    }
   });
 
   const pageErrors: string[] = [];
@@ -1015,8 +1100,15 @@ async function runM2FeatureSmoke(ctx: {
       const sp = window.__MAGIA_SPLASH_STATE__;
       const touchEl = d.getElementById('touchScreen');
       const bg = sr.bgHistory.find((b) => b.filename === 'toppage_bg_02.ExportJson') || null;
+      const hostRect = document.getElementById('viewportHost').getBoundingClientRect();
+      const stageRect = document.getElementById('stageRoot').getBoundingClientRect();
+      const brandBadge = document.querySelector('#desktopBar .brand .badge');
       if (touchEl) touchEl.click();
       return {
+        windowTitle: document.title,
+        brandText: brandBadge ? brandBadge.textContent : '',
+        stageFillDeltaX: Math.round(Math.abs(hostRect.width - stageRect.width)),
+        stageFillDeltaY: Math.round(Math.abs(hostRect.height - stageRect.height)),
         splashLogos: sp ? sp.logosShown : [],
         topPageMounted: Boolean(d.getElementById('TopPage')),
         topBgFile: bg ? bg.filename : null,

@@ -295,6 +295,16 @@ function importRuntimeAssets(sourceDir, apkDir, opts) {
     stats
   );
 
+  // 5b. APK launcher icon (mipmap-xxxhdpi, strictly inside .gitignored runtime-assets/)
+  for (const iconFile of ['ic_launcher.png', 'ic_launcher_background.png']) {
+    copyIfExistsFile(
+      path.join(apkDir, 'res', 'mipmap-xxxhdpi', iconFile),
+      path.join(apkExtractedDst, 'res', 'mipmap-xxxhdpi', iconFile),
+      opts,
+      stats
+    );
+  }
+
   // 6. Upstream supplements (closed-source/derived game data & icons -> runtime-assets/supplements/)
   const supplementDirs = [
     ['frontend-supplement', path.join(offlineDir, 'frontend-supplement')],

@@ -47,6 +47,18 @@ body {
   gap: 6px;
 }
 
+.brand-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex: 0 0 auto;
+}
+
+body.is-fullscreen #desktopBar {
+  display: none;
+}
+
 .brand .badge {
   font-weight: 700;
   color: #f5d08a;
@@ -126,7 +138,7 @@ button.secondary {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 45%, #1d152a 0%, #0b0810 100%);
+  background: #000000;
 }
 
 #stageRoot {
@@ -134,9 +146,7 @@ button.secondary {
   width: 1024px;
   height: 576px;
   transform-origin: center center;
-  box-shadow: 0 16px 60px rgba(0, 0, 0, 0.8);
-  border: 1px solid rgba(233, 197, 122, 0.22);
-  background: #1a1324;
+  background: #000000;
   overflow: hidden;
 }
 

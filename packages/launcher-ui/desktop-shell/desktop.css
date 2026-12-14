@@ -26,6 +26,13 @@ html, body {
   align-items: center;
   gap: 8px;
 }
+.brand-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex: 0 0 auto;
+}
 .brand {
   font-weight: 700;
   color: #f59ec4;
