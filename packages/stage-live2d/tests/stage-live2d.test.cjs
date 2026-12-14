@@ -22,6 +22,7 @@ const {
   filterGachaStage1Skip,
   layoutVoicePanel,
   measuredWrap,
+  parseCocosParticlePlist,
   parseCocosPlist,
   parseEvolutionScenePayload,
   parseGachaScenePayload,
@@ -226,4 +227,36 @@ test('Gacha (231/232), Evolution (241), Memoria (251), and Display Y-inversion c
   assert.equal(resolveDisplayY(432, 100, 576), 100);
   assert.equal(resolveDisplayY(470, 100, 576), 100);
   assert.equal(resolveDisplayY(630, 100, 576), 100);
+});
+
+test('Cocos2d particle .plist parser & embedded TIFF->PNG converter (toppage_bg_02 particles)', (t) => {
+  const resolver = createAssetResolver({ runtimeAssetsDir: RUNTIME_ASSETS });
+  t.after(() => resolver.close());
+
+  // SpriteFrame atlas plist must return null from particle parser
+  const atlasHit = resolver.readNativeResource('resource/image_native/scene/emotion/web_emotion_anime0.plist');
+  assert.ok(atlasHit);
+  assert.equal(parseCocosParticlePlist(atlasHit.body.toString('utf8')), null);
+
+  // Embedded PNG particle plist (to_bg_ef_01.plist: additive title glow burst)
+  const ef01Hit = resolver.readNativeResource('resource/image_native/scene/top/to_bg_ef_01.plist');
+  assert.ok(ef01Hit);
+  const ef01 = parseCocosParticlePlist(ef01Hit.body.toString('utf8'));
+  assert.ok(ef01);
+  assert.equal(ef01.config.maxParticles, 81);
+  assert.equal(ef01.config.blendFuncDestination, 1);
+  assert.ok(ef01.texturePng && ef01.texturePng.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])));
+  assert.equal(ef01.texturePng.readUInt32BE(16), 32);
+  assert.equal(ef01.texturePng.readUInt32BE(20), 32);
+
+  // Embedded macOS uncompressed RGBA TIFF particle plist (to_bg_ef_02.plist: falling title petals)
+  const ef02Hit = resolver.readNativeResource('resource/image_native/scene/top/to_bg_ef_02.plist');
+  assert.ok(ef02Hit);
+  const ef02 = parseCocosParticlePlist(ef02Hit.body.toString('utf8'));
+  assert.ok(ef02);
+  assert.equal(ef02.config.duration, -1);
+  assert.equal(ef02.config.blendFuncDestination, 771);
+  assert.ok(ef02.texturePng && ef02.texturePng.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])));
+  assert.ok(ef02.texturePng.readUInt32BE(16) >= 64);
+  assert.ok(ef02.texturePng.readUInt32BE(20) >= 64);
 });

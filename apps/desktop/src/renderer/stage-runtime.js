@@ -164,6 +164,187 @@
     return { text: finalText, scale, lines: outLines.length };
   }
 
+  // ================= Cocos2d ParticleSystemQuad Runtime =================
+  const TOP_TITLE_VOICES = [
+    'vo_game_0001_00',
+    'vo_game_0001_01',
+    'vo_game_0001_02',
+    'vo_game_0001_03',
+    'vo_game_0001_04',
+    'vo_game_0001_05',
+  ];
+
+  function createTintedParticleTexture(img, cfg) {
+    const r = Number.isFinite(cfg.startColorRed) ? cfg.startColorRed : 1;
+    const g = Number.isFinite(cfg.startColorGreen) ? cfg.startColorGreen : 1;
+    const b = Number.isFinite(cfg.startColorBlue) ? cfg.startColorBlue : 1;
+    // Skip tinting for already near-white full-color petal sprites
+    if (r >= 0.96 && g >= 0.96 && b >= 0.96) return img;
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    if (w <= 0 || h <= 0 || w > 256 || h > 256) return img;
+    try {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const cctx = c.getContext('2d');
+      if (!cctx) return img;
+      cctx.drawImage(img, 0, 0);
+      const id = cctx.getImageData(0, 0, w, h);
+      const data = id.data;
+      for (let i = 0; i < data.length; i += 4) {
+        data[i] = Math.min(255, Math.round(data[i] * r));
+        data[i + 1] = Math.min(255, Math.round(data[i + 1] * g));
+        data[i + 2] = Math.min(255, Math.round(data[i + 2] * b));
+      }
+      cctx.putImageData(id, 0, 0);
+      return c;
+    } catch {
+      return img;
+    }
+  }
+
+  class CocosParticleEmitter {
+    constructor(config, img) {
+      this.cfg = config;
+      this.tex = createTintedParticleTexture(img, config);
+      this.imgW = img.naturalWidth || img.width || 32;
+      this.imgH = img.naturalHeight || img.height || 32;
+      this.aspect = this.imgW > 0 ? this.imgH / this.imgW : 1;
+      this.particles = [];
+      this.emitCounter = 0;
+      this.elapsed = 0;
+      this.emitting = false;
+      this.wasActive = false;
+      this.lastMs = 0;
+    }
+
+    syncActive(isActive, nowMs) {
+      if (isActive && !this.wasActive) {
+        this.elapsed = 0;
+        this.emitCounter = 0;
+        this.emitting = true;
+        this.lastMs = nowMs;
+      } else if (!isActive && this.wasActive) {
+        this.emitting = false;
+      }
+      this.wasActive = isActive;
+    }
+
+    _randVar(v) {
+      return v ? (Math.random() * 2 - 1) * v : 0;
+    }
+
+    _spawn(worldX, worldY) {
+      const cfg = this.cfg;
+      const deg = (cfg.angle || 0) + this._randVar(cfg.angleVariance || 0);
+      const rad = (deg * Math.PI) / 180;
+      const spd = Math.max(0, (cfg.speed || 0) + this._randVar(cfg.speedVariance || 0));
+      const totalLife = Math.max(0.08, (cfg.particleLifespan || 1) + this._randVar(cfg.particleLifespanVariance || 0));
+      const startSize = Math.max(1, (cfg.startParticleSize || 16) + this._randVar(cfg.startParticleSizeVariance || 0));
+      const finishSize =
+        cfg.finishParticleSize < 0
+          ? startSize
+          : Math.max(0, (cfg.finishParticleSize || 0) + this._randVar(cfg.finishParticleSizeVariance || 0));
+      const rotStart = (cfg.rotationStart || 0) + this._randVar(cfg.rotationStartVariance || 0);
+      const rotEnd = (cfg.rotationEnd || 0) + this._randVar(cfg.rotationEndVariance || 0);
+      const startAlpha = Math.max(0, Math.min(1, (cfg.startColorAlpha ?? 1) + this._randVar(cfg.startColorVarianceAlpha || 0)));
+      const finishAlpha = Math.max(0, Math.min(1, (cfg.finishColorAlpha ?? 1) + this._randVar(cfg.finishColorVarianceAlpha || 0)));
+
+      this.particles.push({
+        x: worldX + this._randVar(cfg.sourcePositionVariancex || 0),
+        y: worldY + this._randVar(cfg.sourcePositionVariancey || 0),
+        vx: Math.cos(rad) * spd,
+        vy: Math.sin(rad) * spd,
+        age: 0,
+        totalLife,
+        startSize,
+        finishSize,
+        rotStart,
+        rotEnd,
+        startAlpha,
+        finishAlpha,
+      });
+    }
+
+    step(worldX, worldY, dt) {
+      const cfg = this.cfg;
+      if (this.emitting) {
+        const life = Math.max(0.05, cfg.particleLifespan || 1);
+        const maxP = Math.max(1, cfg.maxParticles || 16);
+        const rate = maxP / life;
+        this.emitCounter += dt * rate;
+        let safety = 0;
+        while (this.emitCounter >= 1 && this.particles.length < maxP && safety < 64) {
+          this._spawn(worldX, worldY);
+          this.emitCounter -= 1;
+          safety++;
+        }
+        this.elapsed += dt;
+        if (cfg.duration >= 0 && this.elapsed >= cfg.duration) {
+          this.emitting = false;
+        }
+      }
+
+      const gx = cfg.gravityx || 0;
+      const gy = cfg.gravityy || 0;
+      let writeIdx = 0;
+      for (let i = 0; i < this.particles.length; i++) {
+        const p = this.particles[i];
+        p.age += dt;
+        if (p.age >= p.totalLife) continue;
+        p.vx += gx * dt;
+        p.vy += gy * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        this.particles[writeIdx++] = p;
+      }
+      this.particles.length = writeIdx;
+    }
+
+    prewarm(worldX, worldY, seconds) {
+      const steps = Math.max(1, Math.min(120, Math.round(seconds * 30)));
+      const dt = seconds / steps;
+      this.emitting = true;
+      this.wasActive = true;
+      for (let i = 0; i < steps; i++) {
+        this.step(worldX, worldY, dt);
+      }
+    }
+
+    updateAndDraw(ctx, worldX, worldY, nowMs, boneAlpha) {
+      const rawDt = this.lastMs > 0 ? (nowMs - this.lastMs) / 1000 : 1 / 60;
+      this.lastMs = nowMs;
+      const dt = Math.max(0, Math.min(0.05, rawDt));
+      this.step(worldX, worldY, dt);
+      if (this.particles.length === 0) return;
+
+      const additive = this.cfg.blendFuncDestination === 1;
+      ctx.save();
+      ctx.globalCompositeOperation = additive ? 'lighter' : 'source-over';
+      for (let i = 0; i < this.particles.length; i++) {
+        const p = this.particles[i];
+        const u = p.age / p.totalLife;
+        const size = p.startSize + (p.finishSize - p.startSize) * u;
+        if (size <= 0.5) continue;
+        // Soft fade-out on final 15% of life for non-additive petals so they don't pop abruptly
+        const tailFade = !additive && u > 0.85 ? (1 - u) / 0.15 : 1;
+        const alpha = Math.max(0, Math.min(1, (p.startAlpha + (p.finishAlpha - p.startAlpha) * u) * boneAlpha * tailFade));
+        if (alpha <= 0.005) continue;
+        const w = size;
+        const h = size * this.aspect;
+        const rotRad = ((p.rotStart + (p.rotEnd - p.rotStart) * u) * Math.PI) / 180;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(p.x, -p.y);
+        if (rotRad !== 0) ctx.rotate(rotRad);
+        ctx.drawImage(this.tex, -w / 2, -h / 2, w, h);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+  }
+
   // ================= Stage Runtime Class =================
   class DesktopStageRuntime {
     constructor(options) {
@@ -180,6 +361,7 @@
       this.stageCaptionText = options.stageCaptionText;
       this.stageOverlayScene = options.stageOverlayScene;
       this.stageDisplayFx = options.stageDisplayFx;
+      this.topIntroSkipCatcher = options.topIntroSkipCatcher || null;
       this.mediaRuntime = options.mediaRuntime;
 
       this.activeBgSlot = 'A';
@@ -187,6 +369,8 @@
       this.bgEpoch = 0;
       this.exportBgCache = new Map();
       this.activeAnimatedBg = null;
+      this.topSceneActive = false;
+      this.topDirector = null;
       this.currentL2d = null;
       this.live2dX = Number(localStorage.getItem('MAGIA_LIVE2D_X') || 512) || 512;
       this.lipPhaseDeg = 0;
@@ -213,7 +397,17 @@
         lastCaption: null,
         gachaFinishes: 0,
         growthFinishes: 0,
+        topDirectorEvents: [],
+        lastTopTitleVoice: null,
+        topParticleCount: 0,
       };
+
+      if (this.topIntroSkipCatcher) {
+        this.topIntroSkipCatcher.addEventListener('pointerup', (e) => {
+          if (e) e.stopPropagation();
+          this.skipTopIntro();
+        });
+      }
 
       this._initCubismLoader();
       this._startAnimationLoop();
@@ -360,11 +554,32 @@
           }
         }
         if (frameMap.size === 0) return null;
+
+        // Load embedded Cocos2d particle systems (`displayType === 2`)
+        const particleMap = new Map();
+        if (info.particles && typeof info.particles === 'object') {
+          const entries = Object.entries(info.particles);
+          const pImgs = await Promise.all(
+            entries.map(([, pSpec]) => {
+              const src = pSpec && (pSpec.textureDataUrl || pSpec.textureUrl);
+              return src ? loadImg(src) : Promise.resolve(null);
+            })
+          );
+          for (let i = 0; i < entries.length; i++) {
+            const [pName, pSpec] = entries[i];
+            const pImg = pImgs[i];
+            if (pSpec && pSpec.config && pImg) {
+              particleMap.set(pName, { config: pSpec.config, img: pImg });
+            }
+          }
+        }
+
         const bones = Array.isArray(info.armature.bone_data) ? info.armature.bone_data : [];
         const boneByName = new Map(bones.map((b) => [b.name, b]));
         const buildMovSpec = (m) => {
           const trackByName = new Map();
           const trackScaleByName = new Map();
+          const events = [];
           if (m && Array.isArray(m.mov_bone_data)) {
             for (const mb of m.mov_bone_data) {
               if (mb && mb.name && Array.isArray(mb.frame_data) && mb.frame_data.length > 0) {
@@ -372,14 +587,25 @@
                 if (typeof mb.sc === 'number' && Number.isFinite(mb.sc) && mb.sc > 0 && mb.sc !== 1) {
                   trackScaleByName.set(mb.name, mb.sc);
                 }
+                for (const fr of mb.frame_data) {
+                  if (fr && typeof fr.evt === 'string' && fr.evt.trim()) {
+                    events.push({
+                      fi: Number(fr.fi) || 0,
+                      evt: fr.evt.trim(),
+                      bone: mb.name,
+                    });
+                  }
+                }
               }
             }
           }
+          events.sort((a, b) => a.fi - b.fi);
           const rawScale = m && typeof m.sc === 'number' && Number.isFinite(m.sc) && m.sc > 0 ? m.sc : 1;
           return {
             name: String(m?.name || ''),
             trackByName,
             trackScaleByName,
+            events,
             durationFrames: Math.max(1, Number(m?.dr) || 1),
             speedScale: rawScale,
             loop: m ? m.lp !== false : true,
@@ -399,7 +625,9 @@
           boneByName,
           trackByName: primaryMov.trackByName,
           trackScaleByName: primaryMov.trackScaleByName,
+          events: primaryMov.events,
           frameMap,
+          particleMap,
           durationFrames: primaryMov.durationFrames,
           speedScale: primaryMov.speedScale,
           loop: primaryMov.loop,
@@ -450,13 +678,15 @@
       }
     }
 
-    _drawExportMovement(ctx, scene, movSpec, nowMs, startMs, isPortrait) {
+    _drawExportMovement(ctx, scene, movSpec, nowMs, startMs, isPortrait, layerOpts) {
       // Cocos2d-x ArmatureAnimation advances frames at 60 FPS * MovementData.scale (mov.sc)
       const baseElapsedFrames = ((nowMs - startMs) / 1000) * 60 * (movSpec.speedScale || 1);
       const maxFrame = Math.max(1, movSpec.durationFrames - 1);
       const curFrame = movSpec.loop
         ? (movSpec.durationFrames > 1 ? baseElapsedFrames % movSpec.durationFrames : 0)
         : Math.min(maxFrame, baseElapsedFrames);
+      const onlyTrackedBones = Boolean(layerOpts && layerOpts.onlyTrackedBones);
+      const emittersMap = (layerOpts && layerOpts.emitters) || null;
 
       const lerp = (a, b, t) => a + (b - a) * t;
       const makeMat = (x, y, cX, cY, kX, kY) => ({
@@ -479,6 +709,9 @@
       const localStates = new Map();
       for (const bone of scene.bones) {
         const frames = movSpec.trackByName.get(bone.name);
+        if (onlyTrackedBones && !frames) {
+          continue;
+        }
         const boneScale = movSpec.trackScaleByName ? movSpec.trackScaleByName.get(bone.name) || 1 : 1;
         const boneFrame =
           boneScale === 1
@@ -553,8 +786,46 @@
 
       const drawList = [];
       for (const st of localStates.values()) {
+        const displayArr = Array.isArray(st.bone.display_data) ? st.bone.display_data : null;
+        // Handle Cocos2d ParticleSystemQuad display bones (`displayType === 2`)
+        if (emittersMap && scene.particleMap && scene.particleMap.size > 0 && displayArr) {
+          const pDisp =
+            (st.dI >= 0 && displayArr[st.dI] && displayArr[st.dI].displayType === 2 ? displayArr[st.dI] : null) ||
+            displayArr.find((d) => d && d.displayType === 2 && d.plist);
+          if (pDisp && pDisp.plist) {
+            const pAsset = scene.particleMap.get(pDisp.plist);
+            if (pAsset) {
+              const eKey = `${st.bone.name}|${pDisp.plist}`;
+              let emitter = emittersMap.get(eKey);
+              if (!emitter) {
+                emitter = new CocosParticleEmitter(pAsset.config, pAsset.img);
+                emittersMap.set(eKey, emitter);
+              }
+              const isActive = st.dI >= 0 && st.alpha > 0.002;
+              const world = getWorld(st.bone.name, 0);
+              const prewarmSec = layerOpts && layerOpts.prewarmParticlesSec;
+              if (prewarmSec && isActive && !emitter.wasActive) {
+                emitter.prewarm(world.tx, world.ty, prewarmSec);
+                emitter.lastMs = nowMs;
+              } else {
+                emitter.syncActive(isActive, nowMs);
+              }
+              if (emitter.emitting || emitter.particles.length > 0) {
+                drawList.push({
+                  kind: 'particle',
+                  z: st.z,
+                  world,
+                  emitter,
+                  alpha: Math.max(0.01, st.alpha),
+                });
+              }
+            }
+            continue;
+          }
+        }
+
         if (st.dI < 0 || st.alpha <= 0.002) continue;
-        const disp = Array.isArray(st.bone.display_data) ? st.bone.display_data[st.dI] : null;
+        const disp = displayArr ? displayArr[st.dI] : null;
         if (!disp || disp.displayType !== 0 || !disp.name) continue;
         const sprite = scene.frameMap.get(disp.name);
         if (!sprite) continue;
@@ -571,7 +842,7 @@
           );
           world = mulMat(world, sMat);
         }
-        drawList.push({ z: st.z, world, sprite, alpha: st.alpha, additive: st.additive });
+        drawList.push({ kind: 'sprite', z: st.z, world, sprite, alpha: st.alpha, additive: st.additive });
       }
       drawList.sort((a, b) => a.z - b.z);
 
@@ -583,6 +854,10 @@
       }
 
       for (const item of drawList) {
+        if (item.kind === 'particle') {
+          item.emitter.updateAndDraw(ctx, item.world.tx, item.world.ty, nowMs, item.alpha);
+          continue;
+        }
         const { world, sprite, alpha, additive } = item;
         const { img, frame } = sprite;
         ctx.save();
@@ -604,6 +879,25 @@
       return baseElapsedFrames;
     }
 
+    _processLayerFrameEvents(scene, layer, nowMs) {
+      const spec = scene.movementsByName && scene.movementsByName.get(layer.movName);
+      if (!spec || !Array.isArray(spec.events) || spec.events.length === 0) return;
+      if (!layer.firedEvents) layer.firedEvents = new Set();
+      const elapsedFrames = ((nowMs - layer.startMs) / 1000) * 60 * (spec.speedScale || 1);
+      const curFrame = spec.loop
+        ? (spec.durationFrames > 1 ? elapsedFrames % spec.durationFrames : 0)
+        : Math.min(Math.max(1, spec.durationFrames - 1), elapsedFrames);
+      for (const ev of spec.events) {
+        if (ev.fi <= curFrame) {
+          const key = `${layer.movName}:${ev.fi}:${ev.evt}`;
+          if (!layer.firedEvents.has(key)) {
+            layer.firedEvents.add(key);
+            this._handleTopFrameEvent(ev.evt, nowMs);
+          }
+        }
+      }
+    }
+
     _renderAnimatedBg(nowMs) {
       const bg = this.activeAnimatedBg;
       const canvas = this.stageBgCanvas;
@@ -614,61 +908,297 @@
       const scene = bg.scene;
       ctx.clearRect(0, 0, 1024, 576);
       if (Array.isArray(bg.layers) && bg.layers.length > 0) {
+        // Snapshot list because `flame_event` callbacks may prepend `bg_loop` or append `title_in`
+        const snapshot = bg.layers.slice();
+        for (const layer of snapshot) {
+          this._processLayerFrameEvents(scene, layer, nowMs);
+        }
+        const toRemove = new Set();
         for (const layer of bg.layers) {
           const spec = scene.movementsByName && scene.movementsByName.get(layer.movName);
           if (!spec) continue;
-          const elapsed = this._drawExportMovement(ctx, scene, spec, nowMs, layer.startMs, bg.isPortrait);
-          if (!spec.loop && layer.nextMovName && elapsed >= spec.durationFrames - 1) {
-            layer.movName = layer.nextMovName;
-            layer.nextMovName = null;
-            layer.startMs = nowMs;
+          const elapsed = this._drawExportMovement(ctx, scene, spec, nowMs, layer.startMs, bg.isPortrait, layer);
+          if (layer.prewarmParticlesSec) layer.prewarmParticlesSec = 0;
+          if (!spec.loop && elapsed >= spec.durationFrames - 1) {
+            if (layer.nextMovName) {
+              layer.movName = layer.nextMovName;
+              layer.nextMovName = null;
+              layer.startMs = nowMs;
+              layer.emitters = new Map();
+              layer.firedEvents = new Set();
+            } else if (layer.removeOnComplete) {
+              toRemove.add(layer);
+            }
           }
         }
+        if (toRemove.size > 0) {
+          bg.layers = bg.layers.filter((l) => !toRemove.has(l));
+        }
       } else {
-        this._drawExportMovement(ctx, scene, scene, nowMs, bg.startMs, bg.isPortrait);
+        if (!bg.emitters) bg.emitters = new Map();
+        this._drawExportMovement(ctx, scene, scene, nowMs, bg.startMs, bg.isPortrait, {
+          onlyTrackedBones: false,
+          emitters: bg.emitters,
+        });
       }
     }
 
-    // ================= 301 / 302 TopScene (Title Screen Animated BG + Logo + BGM) =================
+    // ================= 301 / 302 TopScene (Title Screen Full Intro + flame_event Director + Particles) =================
+    _teardownTopDirector() {
+      if (this.topDirector) {
+        if (this.topDirector.watchdogTimer) {
+          clearInterval(this.topDirector.watchdogTimer);
+          this.topDirector.watchdogTimer = null;
+        }
+        this.topDirector.active = false;
+        this.topDirector.introRunning = false;
+        this.topDirector = null;
+      }
+      if (this.topIntroSkipCatcher) {
+        this.topIntroSkipCatcher.classList.add('hidden');
+      }
+    }
+
+    _emitTopReadyCallback() {
+      const dir = this.topDirector;
+      if (!dir || dir.callbackEmitted) return;
+      dir.callbackEmitted = true;
+      dir.introRunning = false;
+      if (this.topIntroSkipCatcher) {
+        this.topIntroSkipCatcher.classList.add('hidden');
+      }
+      if (dir.callbacks && typeof dir.callbacks.emitNoArg === 'function') {
+        dir.callbacks.emitNoArg(dir.cbName, 0);
+      }
+    }
+
+    _tickTopDirectorEvents(nowMs) {
+      const dir = this.topDirector;
+      const bg = this.activeAnimatedBg;
+      if (!dir || !dir.active || !bg || !Array.isArray(bg.layers)) return;
+      const snapshot = bg.layers.slice();
+      for (const layer of snapshot) {
+        this._processLayerFrameEvents(dir.scene, layer, nowMs);
+      }
+      if (!dir.introRunning && dir.callbackEmitted && dir.watchdogTimer) {
+        // Keep watchdog alive until `play_title_loop` fires or `main` finishes, then stop polling
+        const hasMain = bg.layers.some((l) => l.movName === 'main');
+        if (!hasMain) {
+          clearInterval(dir.watchdogTimer);
+          dir.watchdogTimer = null;
+        }
+      }
+    }
+
+    _handleTopFrameEvent(evt, nowMs) {
+      const dir = this.topDirector;
+      const bg = this.activeAnimatedBg;
+      if (!dir || !dir.active) return;
+
+      this.diagnostics.topDirectorEvents.push(evt);
+      if (this.diagnostics.topDirectorEvents.length > 32) {
+        this.diagnostics.topDirectorEvents.shift();
+      }
+
+      if (evt.startsWith('bgm_')) {
+        const bgmKey = evt.slice(4);
+        dir.bgmName = bgmKey;
+        if (this.mediaRuntime && typeof this.mediaRuntime.playBgm === 'function') {
+          void this.mediaRuntime.playBgm(bgmKey, false);
+        }
+        return;
+      }
+
+      if (evt.startsWith('se_')) {
+        const seKey = evt.slice(3);
+        if (this.mediaRuntime && typeof this.mediaRuntime.playSe === 'function') {
+          void this.mediaRuntime.playSe(seKey);
+        }
+        return;
+      }
+
+      if (evt === 'voice_vo_game_0001') {
+        const chosen = TOP_TITLE_VOICES[Math.floor(Math.random() * TOP_TITLE_VOICES.length)];
+        dir.chosenVoice = chosen;
+        this.diagnostics.lastTopTitleVoice = chosen;
+        if (this.mediaRuntime && typeof this.mediaRuntime.playVoice === 'function') {
+          void this.mediaRuntime.playVoice(chosen);
+        }
+        return;
+      }
+
+      if (!bg || !Array.isArray(bg.layers)) return;
+
+      if (evt === 'play_bg_loop') {
+        if (dir.scene.movementsByName.has('bg_loop') && !bg.layers.some((l) => l.movName === 'bg_loop')) {
+          // Insert beneath `main` so `bg_w` white flash (fi=283..295) fades out over the revealed B&W sky
+          bg.layers.unshift({
+            movName: 'bg_loop',
+            nextMovName: null,
+            startMs: nowMs,
+            onlyTrackedBones: true,
+            emitters: new Map(),
+            firedEvents: new Set(),
+          });
+        }
+        return;
+      }
+
+      if (evt === 'play_title_in') {
+        if (dir.scene.movementsByName.has('title_in') && !bg.layers.some((l) => l.movName === 'title_in')) {
+          bg.layers.push({
+            movName: 'title_in',
+            nextMovName: dir.scene.movementsByName.has('title_loop') ? 'title_loop' : null,
+            startMs: nowMs,
+            onlyTrackedBones: true,
+            emitters: new Map(),
+            firedEvents: new Set(),
+          });
+        }
+        return;
+      }
+
+      if (evt === 'web_show_touch') {
+        this._emitTopReadyCallback();
+        return;
+      }
+
+      if (evt === 'play_title_loop') {
+        // Retire finished `main` intro layer and ensure steady `title_loop`
+        bg.layers = bg.layers.filter((l) => l.movName !== 'main');
+        const hasTitleLoop = bg.layers.some((l) => l.movName === 'title_loop' || l.movName === 'title_in');
+        if (!hasTitleLoop && dir.scene.movementsByName.has('title_loop')) {
+          bg.layers.push({
+            movName: 'title_loop',
+            nextMovName: null,
+            startMs: nowMs,
+            onlyTrackedBones: true,
+            emitters: new Map(),
+            firedEvents: new Set(),
+          });
+        }
+        if (dir.watchdogTimer) {
+          clearInterval(dir.watchdogTimer);
+          dir.watchdogTimer = null;
+        }
+      }
+    }
+
+    skipTopIntro() {
+      const dir = this.topDirector;
+      const bg = this.activeAnimatedBg;
+      if (!dir || !dir.active || !dir.introRunning) return false;
+      if (dir.watchdogTimer) {
+        clearInterval(dir.watchdogTimer);
+        dir.watchdogTimer = null;
+      }
+      const now = performance.now();
+      this.diagnostics.topDirectorEvents.push('skip_intro');
+
+      // Ensure title screen BGM starts even if user skipped before fi=40
+      if (this.mediaRuntime && typeof this.mediaRuntime.playBgm === 'function') {
+        void this.mediaRuntime.playBgm(dir.bgmName || 'bgm00_system01', false);
+      }
+
+      if (bg && dir.scene) {
+        const layers = [];
+        if (dir.scene.movementsByName.has('bg_loop')) {
+          // Offset past fi=100 and prewarm falling petals so skipped screen looks immediately alive
+          layers.push({
+            movName: 'bg_loop',
+            nextMovName: null,
+            startMs: now - 2500,
+            onlyTrackedBones: true,
+            emitters: new Map(),
+            firedEvents: new Set(),
+            prewarmParticlesSec: 1.4,
+          });
+        }
+        if (dir.scene.movementsByName.has('title_loop')) {
+          layers.push({
+            movName: 'title_loop',
+            nextMovName: null,
+            startMs: now,
+            onlyTrackedBones: true,
+            emitters: new Map(),
+            firedEvents: new Set(),
+          });
+        }
+        bg.layers = layers;
+        this._renderAnimatedBg(now);
+      }
+
+      this._emitTopReadyCallback();
+      return true;
+    }
+
     async handleTopSceneCommand(code, _payload, callbacks) {
       const cbName = (callbacks && callbacks.callbackName) || 'nativeCallback';
       if (code === 302) {
         this.topSceneActive = false;
+        this._teardownTopDirector();
         return;
       }
+      this._teardownTopDirector();
       this.topSceneActive = true;
       this.lastBgKey = '';
+      this.diagnostics.topDirectorEvents = [];
+      this.diagnostics.lastTopTitleVoice = null;
       const myBgEpoch = ++this.bgEpoch;
-
-      // Play official title screen theme BGM
-      if (this.mediaRuntime && typeof this.mediaRuntime.playBgm === 'function') {
-        void this.mediaRuntime.playBgm('bgm00_system01', false);
-      }
 
       const relPath = 'resource/image_native/scene/top/toppage_bg_02.ExportJson';
       const scene = await this._loadExportBgScene(relPath);
-      if (myBgEpoch === this.bgEpoch && scene && this.stageBgCanvas) {
+      if (myBgEpoch !== this.bgEpoch) return;
+
+      if (scene && this.stageBgCanvas && scene.movementsByName && scene.movementsByName.has('main')) {
         const now = performance.now();
-        const layers = [];
-        if (scene.movementsByName && scene.movementsByName.has('bg_loop')) {
-          layers.push({ movName: 'bg_loop', nextMovName: null, startMs: now });
-        }
-        if (scene.movementsByName && scene.movementsByName.has('title_in')) {
-          layers.push({
-            movName: 'title_in',
-            nextMovName: scene.movementsByName.has('title_loop') ? 'title_loop' : null,
+        const mainSpec = scene.movementsByName.get('main');
+        const bgmEv = mainSpec && Array.isArray(mainSpec.events) ? mainSpec.events.find((e) => e.evt.startsWith('bgm_')) : null;
+        const bgmName = bgmEv ? bgmEv.evt.slice(4) : 'bgm00_system01';
+
+        const layers = [
+          {
+            movName: 'main',
+            nextMovName: null,
             startMs: now,
-          });
-        } else if (scene.movementsByName && scene.movementsByName.has('title_loop')) {
-          layers.push({ movName: 'title_loop', nextMovName: null, startMs: now });
-        }
+            onlyTrackedBones: true,
+            emitters: new Map(),
+            firedEvents: new Set(),
+            removeOnComplete: true,
+          },
+        ];
+
+        this.topDirector = {
+          epoch: myBgEpoch,
+          scene,
+          active: true,
+          introRunning: true,
+          callbackEmitted: false,
+          callbacks,
+          cbName,
+          bgmName,
+          chosenVoice: null,
+          watchdogTimer: null,
+        };
+        this.diagnostics.topParticleCount = scene.particleMap ? scene.particleMap.size : 0;
+
         this.activeAnimatedBg = {
           scene,
           isPortrait: false,
           startMs: now,
           relPath,
-          layers: layers.length > 0 ? layers : null,
+          layers,
         };
+
+        if (this.topIntroSkipCatcher) {
+          this.topIntroSkipCatcher.classList.remove('hidden');
+        }
+
+        // Wall-clock driver ensures flame_event timing stays accurate even in background/hidden windows
+        this.topDirector.watchdogTimer = setInterval(() => {
+          this._tickTopDirectorEvents(performance.now());
+        }, 33);
+
         this._renderAnimatedBg(now);
         this.stageBgCanvas.style.transitionDuration = '0.25s';
         this.stageBgCanvas.classList.add('visible');
@@ -677,14 +1207,20 @@
         this.diagnostics.bgHistory.push({
           filename: 'toppage_bg_02.ExportJson',
           imgUrl: `/magica/${relPath}`,
-          mode: 'topscene-canvas',
+          mode: 'topscene-director',
           boneCount: scene.bones.length,
           frameCount: scene.frameMap.size,
-          layers: layers.map((l) => l.movName),
+          particleCount: scene.particleMap ? scene.particleMap.size : 0,
+          layers: ['main'],
         });
         if (this.diagnostics.bgHistory.length > 20) this.diagnostics.bgHistory.shift();
+        return;
       }
 
+      // Graceful fallback if toppage_bg_02.ExportJson is missing `main`
+      if (this.mediaRuntime && typeof this.mediaRuntime.playBgm === 'function') {
+        void this.mediaRuntime.playBgm('bgm00_system01', false);
+      }
       if (callbacks && typeof callbacks.emitNoArg === 'function') {
         callbacks.emitNoArg(cbName, 0);
       }
@@ -693,6 +1229,10 @@
     async changeBg(payload) {
       if (!payload || !payload.filename) return;
       const filename = String(payload.filename).trim().replace(/^\/+/, '');
+      // TopPage (new account) invokes `startTop(); changeBg("web_black.jpg")` back-to-back:
+      // never let the black backdrop clobber the active TopScene animated intro.
+      if (this.topSceneActive && filename === 'web_black.jpg') return;
+      this._teardownTopDirector();
       const rawDir = String(payload.filedir || 'resource/image_native/bg/web').replace(/^\/+|\/+$/g, '');
       const filedir = rawDir.startsWith('resource/') ? rawDir : `resource/image_native/${rawDir}`;
       const isPortrait = Boolean(payload.isPortrait);
@@ -782,6 +1322,7 @@
     }
 
     removeBg() {
+      this._teardownTopDirector();
       this.lastBgKey = '';
       this.bgEpoch += 1;
       this.activeAnimatedBg = null;
@@ -1382,6 +1923,7 @@
         ...this.diagnostics,
         miniCharMotion: this.miniCharMotion,
         live2dX: this.live2dX,
+        topIntroActive: Boolean(this.topDirector && this.topDirector.introRunning),
       };
     }
   }

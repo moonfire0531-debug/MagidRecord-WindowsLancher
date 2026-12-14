@@ -38,6 +38,10 @@
   const movieVideo = document.getElementById('movieVideo');
   const movieFreezeCanvas = document.getElementById('movieFreezeCanvas');
   const movieTouchPrompt = document.getElementById('movieTouchPrompt');
+  const topIntroSkipCatcher = document.getElementById('topIntroSkipCatcher');
+  const startupSplashOverlay = document.getElementById('startupSplashOverlay');
+  const startupSplashCard = document.getElementById('startupSplashCard');
+  const startupSplashImg = document.getElementById('startupSplashImg');
 
   const mediaRuntime = new window.DesktopMediaRuntime({
     movieOverlay,
@@ -73,6 +77,7 @@
     stageCaptionText,
     stageOverlayScene,
     stageDisplayFx,
+    topIntroSkipCatcher,
     mediaRuntime,
   });
   window.__MAGIA_STAGE_RUNTIME__ = stageRuntime;
@@ -305,7 +310,155 @@
     statusBadge.textContent = `${st.slotId || st.profileId} (${st.kind}) · ${st.date} · rev ${st.revision}`;
   }
 
+  let splashAbortController = null;
+  const splashState = {
+    active: false,
+    logosShown: [],
+    skipped: false,
+    finished: false,
+  };
+  window.__MAGIA_SPLASH_STATE__ = splashState;
+
+  function abortStartupSplash() {
+    if (splashAbortController) {
+      splashAbortController.abort();
+      splashAbortController = null;
+    }
+    splashState.active = false;
+    splashState.finished = true;
+    if (startupSplashCard) startupSplashCard.classList.remove('visible');
+    if (startupSplashOverlay) {
+      startupSplashOverlay.classList.remove('fading-out');
+      startupSplashOverlay.classList.add('hidden');
+    }
+  }
+
+  function runStartupSplashSequence(onComplete) {
+    if (!startupSplashOverlay || !startupSplashCard || !startupSplashImg) {
+      splashState.finished = true;
+      onComplete();
+      return;
+    }
+    const logos = [
+      { id: 'logo01', url: '/_stage/startup-logo/logo01.png' },
+      { id: 'logo02', url: '/_stage/startup-logo/logo02.png' },
+    ];
+    let stepIndex = 0;
+    let stepTimer = null;
+    let phase = 'idle';
+    let finished = false;
+    splashState.active = true;
+    splashState.logosShown = [];
+    splashState.skipped = false;
+    splashState.finished = false;
+
+    const clearStepTimer = () => {
+      if (stepTimer) {
+        clearTimeout(stepTimer);
+        stepTimer = null;
+      }
+    };
+
+    const finishSplash = (immediate) => {
+      if (finished) return;
+      finished = true;
+      clearStepTimer();
+      startupSplashOverlay.onclick = null;
+      splashAbortController = null;
+      splashState.active = false;
+      splashState.finished = true;
+      startupSplashCard.classList.remove('visible');
+      onComplete();
+      if (immediate) {
+        startupSplashOverlay.classList.remove('fading-out');
+        startupSplashOverlay.classList.add('hidden');
+      } else {
+        startupSplashOverlay.classList.add('fading-out');
+        setTimeout(() => {
+          startupSplashOverlay.classList.add('hidden');
+          startupSplashOverlay.classList.remove('fading-out');
+        }, 240);
+      }
+    };
+
+    splashAbortController = {
+      abort: () => finishSplash(true),
+    };
+
+    const playLogoStep = (idx) => {
+      if (finished) return;
+      if (idx >= logos.length) {
+        finishSplash(false);
+        return;
+      }
+      stepIndex = idx;
+      phase = 'loading';
+      const logo = logos[idx];
+      startupSplashCard.classList.remove('visible');
+
+      let settled = false;
+      const beginFade = (ok) => {
+        if (settled || finished) return;
+        settled = true;
+        clearStepTimer();
+        if (!ok) {
+          playLogoStep(idx + 1);
+          return;
+        }
+        splashState.logosShown.push(logo.id);
+        phase = 'showing';
+        // Force style flush so opacity transition always runs cleanly
+        void startupSplashCard.offsetWidth;
+        startupSplashCard.classList.add('visible');
+        stepTimer = setTimeout(() => {
+          if (finished) return;
+          phase = 'fading';
+          startupSplashCard.classList.remove('visible');
+          stepTimer = setTimeout(() => {
+            playLogoStep(idx + 1);
+          }, 420);
+        }, 1650);
+      };
+
+      startupSplashImg.onload = () => beginFade(true);
+      startupSplashImg.onerror = () => beginFade(false);
+      startupSplashImg.src = logo.url;
+      if (startupSplashImg.complete && startupSplashImg.naturalWidth > 0) {
+        beginFade(true);
+      } else {
+        stepTimer = setTimeout(() => beginFade(false), 1500);
+      }
+    };
+
+    startupSplashOverlay.onclick = (e) => {
+      if (e) e.stopPropagation();
+      if (finished) return;
+      splashState.skipped = true;
+      clearStepTimer();
+      startupSplashImg.onload = null;
+      startupSplashImg.onerror = null;
+      if (stepIndex + 1 < logos.length) {
+        startupSplashCard.classList.remove('visible');
+        setTimeout(() => playLogoStep(stepIndex + 1), 60);
+      } else {
+        finishSplash(true);
+      }
+    };
+
+    window.__MAGIA_SKIP_SPLASH__ = () => {
+      if (!finished) {
+        splashState.skipped = true;
+        finishSplash(true);
+      }
+    };
+
+    startupSplashOverlay.classList.remove('fading-out');
+    startupSplashOverlay.classList.remove('hidden');
+    playLogoStep(0);
+  }
+
   function navigateGame(route) {
+    abortStartupSplash();
     const normalized = route.startsWith('#') ? route : `#/${route.replace(/^\/+/, '')}`;
     try {
       const win = gameFrame.contentWindow;
@@ -384,14 +537,22 @@
     }
   });
 
-  // Boot gameFrame
+  // Boot gameFrame (play ANIPLEX -> f4samurai splash first when launched with splash=1)
   const params = new URLSearchParams(window.location.search);
   const initialRoute = params.get('route') || '#/MyPage';
+  const showSplash = params.get('splash') === '1';
   const isSmoke = params.get('smoke') === '1';
   const bootStart = performance.now();
 
   void refreshStatus();
-  gameFrame.src = `/magica/index.html${initialRoute}`;
+  if (showSplash && !isSmoke) {
+    runStartupSplashSequence(() => {
+      gameFrame.src = `/magica/index.html${initialRoute}`;
+    });
+  } else {
+    splashState.finished = true;
+    gameFrame.src = `/magica/index.html${initialRoute}`;
+  }
 
   if (isSmoke && window.MagiaDesktop) {
     const poll = setInterval(() => {

@@ -73,6 +73,9 @@
         allowtransparency="true"
       ></iframe>
 
+      <!-- Tap-to-skip catcher while TopScene night intro is playing (WebView hidden) -->
+      <div id="topIntroSkipCatcher" class="top-intro-skip hidden" aria-label="跳过标题入场动画"></div>
+
       <!-- Lightweight Gacha / Evolution / Memoria Scene Overlay (231/232/241/251) -->
       <div id="stageOverlayScene" class="stage-overlay-scene hidden"></div>
 
@@ -83,6 +86,13 @@
         <div id="movieTouchPrompt" class="movie-touch-prompt hidden">
           <span class="touch-txt"></span>
           <div class="touch-bg"></div>
+        </div>
+      </div>
+
+      <!-- Startup Company Splash Overlay (ANIPLEX -> f4samurai, tap to skip) -->
+      <div id="startupSplashOverlay" class="startup-splash hidden">
+        <div id="startupSplashCard" class="startup-splash-card">
+          <img id="startupSplashImg" alt="" />
         </div>
       </div>
     </div>

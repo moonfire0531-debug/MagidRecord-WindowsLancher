@@ -141,7 +141,11 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  async function launchSlotIntoGame(req: LaunchRequest, route = '#/TopPage'): Promise<void> {
+  async function launchSlotIntoGame(
+    req: LaunchRequest,
+    route = '#/TopPage',
+    launchOpts?: { showSplash?: boolean }
+  ): Promise<void> {
     await saveEditorHost.stop();
     if (saveEditorWindow && !saveEditorWindow.isDestroyed()) {
       saveEditorWindow.close();
@@ -169,6 +173,7 @@ async function bootstrap(): Promise<void> {
     if (mainWindow && !mainWindow.isDestroyed() && runningServer) {
       const shellUrl = new URL(`${runningServer.origin}/_shell/shell.html`);
       shellUrl.searchParams.set('route', route);
+      if (launchOpts?.showSplash) shellUrl.searchParams.set('splash', '1');
       if (opts.smokeTest) shellUrl.searchParams.set('smoke', '1');
       await mainWindow.loadURL(shellUrl.toString());
     }
@@ -225,7 +230,7 @@ async function bootstrap(): Promise<void> {
     canClose: false,
     callbacks: {
       onLaunchGame: async (req) => {
-        await launchSlotIntoGame(req, '#/TopPage');
+        await launchSlotIntoGame(req, '#/TopPage', { showSplash: true });
       },
       onBackToGame: async () => {
         if (lastLaunchRequest) {
@@ -884,7 +889,11 @@ async function runM2FeatureSmoke(ctx: {
   runningServer: RunningDesktopServer;
   runtime: OfflineRuntimeManager;
   slotLibrary: SlotLibrary;
-  launchSlotIntoGame: (req: LaunchRequest, route?: string) => Promise<void>;
+  launchSlotIntoGame: (
+    req: LaunchRequest,
+    route?: string,
+    launchOpts?: { showSplash?: boolean }
+  ) => Promise<void>;
   releaseActiveSession: () => void;
   pageErrors: string[];
   consoleLogs: string[];
@@ -928,7 +937,8 @@ async function runM2FeatureSmoke(ctx: {
     }
     checks.downloadWizard = wizardCheck;
 
-    // 2. Launch 'full' slot into #/TopPage (Android-parity entry), verify TopScene BG+BGM, click #touchScreen -> #/MyPage
+    // 2. Launch 'full' slot into #/TopPage with Android-parity startup splash (ANIPLEX -> f4samurai)
+    //    + full toppage_bg_02 MOV main flame_event director (BGM/SE/6-way title voice/particles) -> click #touchScreen -> #/MyPage
     const fullClock = buildContentClock('historical', '2024-06-08');
     await ctx.launchSlotIntoGame(
       {
@@ -939,9 +949,37 @@ async function runM2FeatureSmoke(ctx: {
         ownQuestSupport: false,
         soloQuestSupport: false,
       },
-      '#/TopPage'
+      '#/TopPage',
+      { showSplash: true }
     );
 
+    // 2a. Verify ANIPLEX (logo01) shows, tap advances to f4samurai (logo02), second tap enters TopPage
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const st = window.__MAGIA_SPLASH_STATE__;
+          return Boolean(st && st.active && st.logosShown.includes('logo01'));
+        })()`);
+        return Boolean(ok);
+      },
+      8000,
+      'startup splash logo01 (ANIPLEX)'
+    );
+    await ctx.mainWindow.webContents.executeJavaScript(`document.getElementById('startupSplashOverlay').click();`);
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const st = window.__MAGIA_SPLASH_STATE__;
+          return Boolean(st && st.logosShown.includes('logo02'));
+        })()`);
+        return Boolean(ok);
+      },
+      8000,
+      'startup splash logo02 (f4samurai)'
+    );
+    await ctx.mainWindow.webContents.executeJavaScript(`document.getElementById('startupSplashOverlay').click();`);
+
+    // 2b. Verify TopScene MOV main director runs full flame_event timeline (BGM, SE, particles, 6-way title voice, web_show_touch)
     await waitForCondition(
       async () => {
         const ready = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
@@ -950,19 +988,23 @@ async function runM2FeatureSmoke(ctx: {
           const sr = window.__MAGIA_STAGE_RUNTIME__ && window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
           const mr = window.__MAGIA_MEDIA_RUNTIME__ && window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics();
           const topBg = sr && Array.isArray(sr.bgHistory) && sr.bgHistory.some((b) => b.filename === 'toppage_bg_02.ExportJson');
+          const evs = (sr && Array.isArray(sr.topDirectorEvents)) ? sr.topDirectorEvents : [];
           return Boolean(
             d &&
             d.getElementById('TopPage') &&
             d.getElementById('touchScreen') &&
             topBg &&
+            sr.topParticleCount >= 6 &&
+            /^vo_game_0001_0[0-5]$/.test(String(sr.lastTopTitleVoice || '')) &&
+            evs.includes('web_show_touch') &&
             mr &&
-            mr.lastBgmName === 'bgm00_system01'
+            /^bgm00_system0[12]$/.test(String(mr.lastBgmName || ''))
           );
         })()`);
         return Boolean(ready);
       },
-      15000,
-      'TopPage title screen + TopScene BG/BGM'
+      18000,
+      'TopPage title screen + TopScene director/particles/voice'
     );
 
     const topPageCheck = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
@@ -970,13 +1012,18 @@ async function runM2FeatureSmoke(ctx: {
       const d = f.contentWindow.document;
       const sr = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
       const mr = window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics();
+      const sp = window.__MAGIA_SPLASH_STATE__;
       const touchEl = d.getElementById('touchScreen');
       const bg = sr.bgHistory.find((b) => b.filename === 'toppage_bg_02.ExportJson') || null;
       if (touchEl) touchEl.click();
       return {
+        splashLogos: sp ? sp.logosShown : [],
         topPageMounted: Boolean(d.getElementById('TopPage')),
         topBgFile: bg ? bg.filename : null,
-        topBgLayers: bg ? bg.layers : [],
+        topBgMode: bg ? bg.mode : null,
+        topParticleCount: sr.topParticleCount,
+        topDirectorEvents: sr.topDirectorEvents,
+        topTitleVoice: sr.lastTopTitleVoice,
         topBgmName: mr.lastBgmName,
       };
     })()`);
@@ -989,9 +1036,12 @@ async function runM2FeatureSmoke(ctx: {
           const d = f && f.contentWindow && f.contentWindow.document;
           const sr = window.__MAGIA_STAGE_RUNTIME__ && window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
           const mr = window.__MAGIA_MEDIA_RUNTIME__ && window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics();
+          const readyEl = d && d.getElementById('ready');
+          const readyCleared = !readyEl || getComputedStyle(readyEl).display === 'none' || !readyEl.className;
           return Boolean(
             d &&
             d.getElementById('MyPage') &&
+            readyCleared &&
             sr &&
             sr.bgHistory.length > 0 &&
             mr &&

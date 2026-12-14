@@ -10,7 +10,11 @@ import {
 } from '@magia/launcher-ui';
 import type { MediaDecoderService } from '@magia/media-runtime';
 import type { OfflineRuntimeManager } from '@magia/offline-core';
-import { extractExportJsonTextures, parseCocosPlist } from '@magia/stage-live2d';
+import {
+  extractExportJsonTextures,
+  parseCocosParticlePlist,
+  parseCocosPlist,
+} from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 
 export interface DesktopServerOptions {
@@ -329,7 +333,25 @@ export async function startDesktopAssetServer(
         return;
       }
 
-      // Stage helpers: ExportJson animated BG texture extraction & Cocos2d plist atlas parsing
+      // Stage helpers: ExportJson animated BG texture extraction, Cocos2d plist atlas & particle parsing, startup logos
+      if (pathname.startsWith('/_stage/startup-logo/')) {
+        const logoName = pathname.slice('/_stage/startup-logo/'.length);
+        if (logoName === 'logo01.png' || logoName === 'logo02.png') {
+          const logoHit = options.resolver.readNativeResource(`package/startup/${logoName}`);
+          if (logoHit) {
+            res.writeHead(200, {
+              'Content-Type': 'image/png',
+              'Content-Length': req.method === 'HEAD' ? 0 : logoHit.body.length,
+              'Cache-Control': 'public, max-age=3600',
+            });
+            res.end(req.method === 'HEAD' ? undefined : logoHit.body);
+            return;
+          }
+        }
+        sendJson(res, 404, { ok: false, errorCode: 'startup_logo_not_found', pathname });
+        return;
+      }
+
       if (pathname.startsWith('/_stage/api/')) {
         if (pathname === '/_stage/api/export-json-bg') {
           const rel = parsed.searchParams.get('path') || '';
@@ -339,14 +361,22 @@ export async function startDesktopAssetServer(
             return;
           }
           const dir = path.posix.dirname(rel.replace(/\\/g, '/'));
-          const rawText = hit.body.toString('utf8');
+          const rawText = hit.body.toString('utf8').replace(/^\uFEFF/, '');
           const textures = extractExportJsonTextures(rawText, dir);
           let armature: unknown = null;
           let animation: unknown = null;
           const atlases: Array<{ pngUrl: string; frames: Record<string, unknown> }> = [];
+          const particles: Record<
+            string,
+            { config: unknown; textureDataUrl: string | null; textureUrl: string | null }
+          > = {};
           try {
             const ej = JSON.parse(rawText) as {
-              armature_data?: unknown[];
+              armature_data?: Array<{
+                bone_data?: Array<{
+                  display_data?: Array<{ displayType?: number; plist?: string }>;
+                }>;
+              }>;
               animation_data?: unknown[];
               config_file_path?: string[];
               config_png_path?: string[];
@@ -359,13 +389,18 @@ export async function startDesktopAssetServer(
             }
             const plists = Array.isArray(ej.config_file_path) ? ej.config_file_path : [];
             const pngs = Array.isArray(ej.config_png_path) ? ej.config_png_path : [];
+            const particlePlistNames = new Set<string>();
             for (let i = 0; i < plists.length; i++) {
               const pName = String(plists[i] || '').trim();
               if (!pName.endsWith('.plist')) continue;
               const pHit = options.resolver.readNativeResource(`${dir}/${pName}`);
               if (!pHit) continue;
-              const parsedAtlas = parseCocosPlist(pHit.body.toString('utf8'));
-              if (parsedAtlas.frames.size === 0) continue; // skip particle plists
+              const xmlText = pHit.body.toString('utf8');
+              const parsedAtlas = parseCocosPlist(xmlText);
+              if (parsedAtlas.frames.size === 0) {
+                particlePlistNames.add(pName);
+                continue;
+              }
               const pngName = parsedAtlas.textureFileName || String(pngs[i] || pName.replace(/\.plist$/i, '.png'));
               const framesObj: Record<string, unknown> = {};
               for (const [fk, fv] of parsedAtlas.frames.entries()) {
@@ -375,6 +410,39 @@ export async function startDesktopAssetServer(
                 pngUrl: `/magica/${dir.replace(/^\/+/, '')}/${pngName.replace(/^\/+/, '')}`,
                 frames: framesObj,
               });
+            }
+            // Collect any particle plists referenced directly by `displayType === 2` bones
+            const firstArm = Array.isArray(ej.armature_data) ? ej.armature_data[0] : null;
+            if (firstArm && Array.isArray(firstArm.bone_data)) {
+              for (const bone of firstArm.bone_data) {
+                if (!Array.isArray(bone.display_data)) continue;
+                for (const dd of bone.display_data) {
+                  if (dd && dd.displayType === 2 && typeof dd.plist === 'string' && dd.plist.trim()) {
+                    particlePlistNames.add(dd.plist.trim());
+                  }
+                }
+              }
+            }
+            for (const pName of particlePlistNames) {
+              const pHit =
+                options.resolver.readNativeResource(`${dir}/${pName}`) ||
+                options.resolver.readNativeResource(`package/top/${pName}`);
+              if (!pHit) continue;
+              const parsedParticle = parseCocosParticlePlist(pHit.body.toString('utf8'));
+              if (!parsedParticle) continue;
+              const textureDataUrl = parsedParticle.texturePng
+                ? `data:image/png;base64,${parsedParticle.texturePng.toString('base64')}`
+                : null;
+              const texName = parsedParticle.config.textureFileName;
+              const textureUrl =
+                !textureDataUrl && texName
+                  ? `/magica/${dir.replace(/^\/+/, '')}/${texName.replace(/^\/+/, '')}`
+                  : null;
+              particles[pName] = {
+                config: parsedParticle.config,
+                textureDataUrl,
+                textureUrl,
+              };
             }
           } catch {
             // fallback to textures-only response
@@ -386,6 +454,7 @@ export async function startDesktopAssetServer(
             armature,
             animation,
             atlases,
+            particles,
           });
           return;
         }

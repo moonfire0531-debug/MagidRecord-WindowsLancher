@@ -414,6 +414,51 @@ button.secondary {
   pointer-events: none;
 }
 
+.top-intro-skip {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background: transparent;
+  cursor: pointer;
+}
+
+.startup-splash {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: #000000;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity 0.22s ease;
+}
+
+.startup-splash.fading-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.startup-splash-card {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.startup-splash-card.visible {
+  opacity: 1;
+}
+
+.startup-splash-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
 .movie-overlay {
   position: absolute;
   inset: 0;
