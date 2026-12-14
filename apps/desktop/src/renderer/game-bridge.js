@@ -486,7 +486,7 @@
       emitWithArg(payloadRaw.trim() || 'nativeCallback', { deleteVoice: 0, deleteMovie: 0 });
       return;
     }
-    if (codeNum === 223 || codeNum === 211 || codeNum === 201 || codeNum === 202 || codeNum === 302) {
+    if (codeNum === 223 || codeNum === 211 || codeNum === 201 || codeNum === 202) {
       return;
     }
     if (codeNum === 231 || codeNum === 232) {
@@ -536,9 +536,16 @@
       emitWithArg('nativeCallback', { isSuccess: false, message: 'Desktop camera disabled' });
       return;
     }
-    if (codeNum === 301) {
+    if (codeNum === 301 || codeNum === 302) {
       var cb301 = payloadObj && typeof payloadObj.callback === 'string' ? payloadObj.callback : 'nativeCallback';
-      emitNoArg(cb301);
+      if (parentStage && typeof parentStage.topSceneCommand === 'function') {
+        parentStage.topSceneCommand(codeNum, payloadObj, {
+          emitNoArg: emitNoArg,
+          callbackName: cb301,
+        });
+      } else if (codeNum === 301) {
+        emitNoArg(cb301);
+      }
       return;
     }
     if (codeNum === 311 || codeNum === 312) {

@@ -362,32 +362,48 @@
         if (frameMap.size === 0) return null;
         const bones = Array.isArray(info.armature.bone_data) ? info.armature.bone_data : [];
         const boneByName = new Map(bones.map((b) => [b.name, b]));
-        const mov =
-          info.animation && Array.isArray(info.animation.mov_data) && info.animation.mov_data.length > 0
-            ? info.animation.mov_data[0]
-            : null;
-        const trackByName = new Map();
-        const trackScaleByName = new Map();
-        if (mov && Array.isArray(mov.mov_bone_data)) {
-          for (const mb of mov.mov_bone_data) {
-            if (mb && mb.name && Array.isArray(mb.frame_data) && mb.frame_data.length > 0) {
-              trackByName.set(mb.name, mb.frame_data);
-              if (typeof mb.sc === 'number' && Number.isFinite(mb.sc) && mb.sc > 0 && mb.sc !== 1) {
-                trackScaleByName.set(mb.name, mb.sc);
+        const buildMovSpec = (m) => {
+          const trackByName = new Map();
+          const trackScaleByName = new Map();
+          if (m && Array.isArray(m.mov_bone_data)) {
+            for (const mb of m.mov_bone_data) {
+              if (mb && mb.name && Array.isArray(mb.frame_data) && mb.frame_data.length > 0) {
+                trackByName.set(mb.name, mb.frame_data);
+                if (typeof mb.sc === 'number' && Number.isFinite(mb.sc) && mb.sc > 0 && mb.sc !== 1) {
+                  trackScaleByName.set(mb.name, mb.sc);
+                }
               }
             }
           }
+          const rawScale = m && typeof m.sc === 'number' && Number.isFinite(m.sc) && m.sc > 0 ? m.sc : 1;
+          return {
+            name: String(m?.name || ''),
+            trackByName,
+            trackScaleByName,
+            durationFrames: Math.max(1, Number(m?.dr) || 1),
+            speedScale: rawScale,
+            loop: m ? m.lp !== false : true,
+          };
+        };
+
+        const movList =
+          info.animation && Array.isArray(info.animation.mov_data) ? info.animation.mov_data : [];
+        const movementsByName = new Map();
+        for (const m of movList) {
+          const spec = buildMovSpec(m);
+          if (spec.name) movementsByName.set(spec.name, spec);
         }
-        const rawScale = mov && typeof mov.sc === 'number' && Number.isFinite(mov.sc) && mov.sc > 0 ? mov.sc : 1;
+        const primaryMov = buildMovSpec(movList.length > 0 ? movList[0] : null);
         const scene = {
           bones,
           boneByName,
-          trackByName,
-          trackScaleByName,
+          trackByName: primaryMov.trackByName,
+          trackScaleByName: primaryMov.trackScaleByName,
           frameMap,
-          durationFrames: Math.max(1, Number(mov?.dr) || 1),
-          speedScale: rawScale,
-          loop: mov ? mov.lp !== false : true,
+          durationFrames: primaryMov.durationFrames,
+          speedScale: primaryMov.speedScale,
+          loop: primaryMov.loop,
+          movementsByName,
         };
         this.exportBgCache.set(relPath, scene);
         return scene;
@@ -434,19 +450,12 @@
       }
     }
 
-    _renderAnimatedBg(nowMs) {
-      const bg = this.activeAnimatedBg;
-      const canvas = this.stageBgCanvas;
-      if (!bg || !canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const scene = bg.scene;
+    _drawExportMovement(ctx, scene, movSpec, nowMs, startMs, isPortrait) {
       // Cocos2d-x ArmatureAnimation advances frames at 60 FPS * MovementData.scale (mov.sc)
-      const baseElapsedFrames = ((nowMs - bg.startMs) / 1000) * 60 * (scene.speedScale || 1);
-      const maxFrame = Math.max(1, scene.durationFrames - 1);
-      const curFrame = scene.loop
-        ? (scene.durationFrames > 1 ? baseElapsedFrames % scene.durationFrames : 0)
+      const baseElapsedFrames = ((nowMs - startMs) / 1000) * 60 * (movSpec.speedScale || 1);
+      const maxFrame = Math.max(1, movSpec.durationFrames - 1);
+      const curFrame = movSpec.loop
+        ? (movSpec.durationFrames > 1 ? baseElapsedFrames % movSpec.durationFrames : 0)
         : Math.min(maxFrame, baseElapsedFrames);
 
       const lerp = (a, b, t) => a + (b - a) * t;
@@ -469,13 +478,13 @@
 
       const localStates = new Map();
       for (const bone of scene.bones) {
-        const frames = scene.trackByName.get(bone.name);
-        const boneScale = scene.trackScaleByName ? scene.trackScaleByName.get(bone.name) || 1 : 1;
+        const frames = movSpec.trackByName.get(bone.name);
+        const boneScale = movSpec.trackScaleByName ? movSpec.trackScaleByName.get(bone.name) || 1 : 1;
         const boneFrame =
           boneScale === 1
             ? curFrame
-            : scene.loop
-              ? (scene.durationFrames > 1 ? (baseElapsedFrames * boneScale) % scene.durationFrames : 0)
+            : movSpec.loop
+              ? (movSpec.durationFrames > 1 ? (baseElapsedFrames * boneScale) % movSpec.durationFrames : 0)
               : Math.min(maxFrame, baseElapsedFrames * boneScale);
         let fx = 0, fy = 0, fcX = 1, fcY = 1, fkX = 0, fkY = 0, fz = 0;
         let dI = bone.dI !== undefined ? bone.dI : 0;
@@ -566,10 +575,9 @@
       }
       drawList.sort((a, b) => a.z - b.z);
 
-      ctx.clearRect(0, 0, 1024, 576);
       ctx.save();
       ctx.translate(512, 288);
-      if (bg.isPortrait) {
+      if (isPortrait) {
         ctx.rotate(-Math.PI / 2);
         ctx.scale(1.35, 1.35);
       }
@@ -593,6 +601,93 @@
         ctx.restore();
       }
       ctx.restore();
+      return baseElapsedFrames;
+    }
+
+    _renderAnimatedBg(nowMs) {
+      const bg = this.activeAnimatedBg;
+      const canvas = this.stageBgCanvas;
+      if (!bg || !canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const scene = bg.scene;
+      ctx.clearRect(0, 0, 1024, 576);
+      if (Array.isArray(bg.layers) && bg.layers.length > 0) {
+        for (const layer of bg.layers) {
+          const spec = scene.movementsByName && scene.movementsByName.get(layer.movName);
+          if (!spec) continue;
+          const elapsed = this._drawExportMovement(ctx, scene, spec, nowMs, layer.startMs, bg.isPortrait);
+          if (!spec.loop && layer.nextMovName && elapsed >= spec.durationFrames - 1) {
+            layer.movName = layer.nextMovName;
+            layer.nextMovName = null;
+            layer.startMs = nowMs;
+          }
+        }
+      } else {
+        this._drawExportMovement(ctx, scene, scene, nowMs, bg.startMs, bg.isPortrait);
+      }
+    }
+
+    // ================= 301 / 302 TopScene (Title Screen Animated BG + Logo + BGM) =================
+    async handleTopSceneCommand(code, _payload, callbacks) {
+      const cbName = (callbacks && callbacks.callbackName) || 'nativeCallback';
+      if (code === 302) {
+        this.topSceneActive = false;
+        return;
+      }
+      this.topSceneActive = true;
+      this.lastBgKey = '';
+      const myBgEpoch = ++this.bgEpoch;
+
+      // Play official title screen theme BGM
+      if (this.mediaRuntime && typeof this.mediaRuntime.playBgm === 'function') {
+        void this.mediaRuntime.playBgm('bgm00_system01', false);
+      }
+
+      const relPath = 'resource/image_native/scene/top/toppage_bg_02.ExportJson';
+      const scene = await this._loadExportBgScene(relPath);
+      if (myBgEpoch === this.bgEpoch && scene && this.stageBgCanvas) {
+        const now = performance.now();
+        const layers = [];
+        if (scene.movementsByName && scene.movementsByName.has('bg_loop')) {
+          layers.push({ movName: 'bg_loop', nextMovName: null, startMs: now });
+        }
+        if (scene.movementsByName && scene.movementsByName.has('title_in')) {
+          layers.push({
+            movName: 'title_in',
+            nextMovName: scene.movementsByName.has('title_loop') ? 'title_loop' : null,
+            startMs: now,
+          });
+        } else if (scene.movementsByName && scene.movementsByName.has('title_loop')) {
+          layers.push({ movName: 'title_loop', nextMovName: null, startMs: now });
+        }
+        this.activeAnimatedBg = {
+          scene,
+          isPortrait: false,
+          startMs: now,
+          relPath,
+          layers: layers.length > 0 ? layers : null,
+        };
+        this._renderAnimatedBg(now);
+        this.stageBgCanvas.style.transitionDuration = '0.25s';
+        this.stageBgCanvas.classList.add('visible');
+        if (this.stageBgA) this.stageBgA.classList.remove('visible');
+        if (this.stageBgB) this.stageBgB.classList.remove('visible');
+        this.diagnostics.bgHistory.push({
+          filename: 'toppage_bg_02.ExportJson',
+          imgUrl: `/magica/${relPath}`,
+          mode: 'topscene-canvas',
+          boneCount: scene.bones.length,
+          frameCount: scene.frameMap.size,
+          layers: layers.map((l) => l.movName),
+        });
+        if (this.diagnostics.bgHistory.length > 20) this.diagnostics.bgHistory.shift();
+      }
+
+      if (callbacks && typeof callbacks.emitNoArg === 'function') {
+        callbacks.emitNoArg(cbName, 0);
+      }
     }
 
     async changeBg(payload) {

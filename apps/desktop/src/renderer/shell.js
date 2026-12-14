@@ -256,6 +256,9 @@
     stageL2dCommand(code, payload, callbacks) {
       void stageRuntime.handleL2dCommand(code, payload, callbacks);
     },
+    topSceneCommand(code, payload, callbacks) {
+      void stageRuntime.handleTopSceneCommand(code, payload, callbacks);
+    },
     audioCommand(code, payloadRaw, callbacks) {
       mediaRuntime.handleAudioCommand(code, payloadRaw, callbacks);
     },

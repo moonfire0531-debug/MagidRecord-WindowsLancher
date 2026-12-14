@@ -141,7 +141,7 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  async function launchSlotIntoGame(req: LaunchRequest, route = '#/MyPage'): Promise<void> {
+  async function launchSlotIntoGame(req: LaunchRequest, route = '#/TopPage'): Promise<void> {
     await saveEditorHost.stop();
     if (saveEditorWindow && !saveEditorWindow.isDestroyed()) {
       saveEditorWindow.close();
@@ -225,7 +225,7 @@ async function bootstrap(): Promise<void> {
     canClose: false,
     callbacks: {
       onLaunchGame: async (req) => {
-        await launchSlotIntoGame(req, '#/MyPage');
+        await launchSlotIntoGame(req, '#/TopPage');
       },
       onBackToGame: async () => {
         if (lastLaunchRequest) {
@@ -928,7 +928,7 @@ async function runM2FeatureSmoke(ctx: {
     }
     checks.downloadWizard = wizardCheck;
 
-    // 2. Launch 'full' slot into #/MyPage and verify BG + BGM + Live2D + Multi-line Chinese ArchiveCaption
+    // 2. Launch 'full' slot into #/TopPage (Android-parity entry), verify TopScene BG+BGM, click #touchScreen -> #/MyPage
     const fullClock = buildContentClock('historical', '2024-06-08');
     await ctx.launchSlotIntoGame(
       {
@@ -939,8 +939,48 @@ async function runM2FeatureSmoke(ctx: {
         ownQuestSupport: false,
         soloQuestSupport: false,
       },
-      '#/MyPage'
+      '#/TopPage'
     );
+
+    await waitForCondition(
+      async () => {
+        const ready = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          const sr = window.__MAGIA_STAGE_RUNTIME__ && window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
+          const mr = window.__MAGIA_MEDIA_RUNTIME__ && window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics();
+          const topBg = sr && Array.isArray(sr.bgHistory) && sr.bgHistory.some((b) => b.filename === 'toppage_bg_02.ExportJson');
+          return Boolean(
+            d &&
+            d.getElementById('TopPage') &&
+            d.getElementById('touchScreen') &&
+            topBg &&
+            mr &&
+            mr.lastBgmName === 'bgm00_system01'
+          );
+        })()`);
+        return Boolean(ready);
+      },
+      15000,
+      'TopPage title screen + TopScene BG/BGM'
+    );
+
+    const topPageCheck = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const d = f.contentWindow.document;
+      const sr = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
+      const mr = window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics();
+      const touchEl = d.getElementById('touchScreen');
+      const bg = sr.bgHistory.find((b) => b.filename === 'toppage_bg_02.ExportJson') || null;
+      if (touchEl) touchEl.click();
+      return {
+        topPageMounted: Boolean(d.getElementById('TopPage')),
+        topBgFile: bg ? bg.filename : null,
+        topBgLayers: bg ? bg.layers : [],
+        topBgmName: mr.lastBgmName,
+      };
+    })()`);
+    checks.topPageEntry = topPageCheck;
 
     await waitForCondition(
       async () => {
