@@ -24,6 +24,11 @@ export interface TransformCacheStats {
   readonly misses: number;
 }
 
+export interface NativeDirectoryEntry {
+  readonly name: string;
+  readonly isDir: boolean;
+}
+
 export interface AssetResolver {
   resolveMagica(relPath: string): AssetResponse;
   resolveLicenseHtml(): AssetResponse | null;
@@ -31,8 +36,12 @@ export interface AssetResolver {
   hasNativeResource(relPath: string): boolean;
   /** Reads raw bytes of a native resource from VFS without running web JS/HTML patches */
   readNativeResource(relPath: string): { body: Buffer; sourceLayer: string } | null;
+  /** Lists immediate files and subdirectories under a native VFS directory across disk & ZipVfs */
+  listNativeDirectory(dirRelPath: string): NativeDirectoryEntry[];
   /** Resolves a `60 DATA_GET_BASE64` relative path with T1 6-prefix missing placeholder fallback */
   resolveBase64FallbackPath(relPath: string): string;
+  /** Returns `{cue: 1|2}` JSON string for `CNOfflineHost.galleryVoices(owner)` (v1.8.2 CNGalleryVoice) */
+  getGalleryVoices(owner: number): string;
   getCatalogPath(): string;
   getCalendarPath(): string;
   readonly lookupRoots: readonly string[];

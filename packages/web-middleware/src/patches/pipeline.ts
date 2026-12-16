@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /**
- * Complete 15-patch WebView middleware pipeline migrated from Android CNOfflineFiles.java (v1.7.7).
- * Order of transforms strictly mirrors CNOfflineFiles.intercept() lines 231-483.
+ * Complete WebView middleware pipeline migrated from Android CNOfflineFiles.java (v1.8.2).
+ * Order of transforms strictly mirrors CNOfflineFiles.intercept() lines 279-539.
  */
+import { sha256Hex } from '../hash';
+import { applyAccomplishOriginal } from './accomplish-original';
 import { applyActivitySimulationTemplates, handlesActivitySimulationTemplates } from './activity-simulation';
 import { applyAmbientClockHome, applyAmbientClockPatrol } from './ambient-clock';
 import {
@@ -16,7 +18,11 @@ import { applyGalleryCaptionMarkup } from './gallery-caption-markup';
 import { applyInGameDataGuard, handlesInGameDataGuard } from './in-game-data-guard';
 import { applyLocalFriendUi, handlesLocalFriendUi } from './local-friend-ui';
 import { applyMemoriaImages, handlesMemoriaImages } from './memoria-images';
-import { applyRaid1129HeldStart, applyRaid1129SingleRaidTop } from './raid-1129-opening';
+import {
+  applyRaid1129HeldStart,
+  applyRaid1129SelectionText,
+  applyRaid1129SingleRaidTop,
+} from './raid-1129-opening';
 import {
   applyRemainingDisplayTransform,
   handlesRemainingDisplay,
@@ -80,15 +86,40 @@ export interface PipelineOutcome {
   readonly errorCode?: string;
 }
 
+const ARCHIVE_UNLOCK_SOURCE_SIZE = 32393;
+const ARCHIVE_UNLOCK_SOURCE_HASH =
+  '6d568a4ceb09d599062d0938a18c4f875c256ef17f8ef97e3fae52f373e8d323';
+const ARCHIVE_UNLOCK_RESULT_HASH =
+  '906f1d3026bbc2aca5cb70809ab264b21521efdffac589bfcfe632678ed0ddfb';
+
+/**
+ * Migrated from CNOfflineFiles.archiveUnlockLabels() (v1.8.2).
+ * Fixes StoryCollection.js past-tense unlock popup titles and duplicate missing-fragment line.
+ */
+export function archiveUnlockLabels(original: Buffer): Buffer {
+  if (original.length !== ARCHIVE_UNLOCK_SOURCE_SIZE) return original;
+  if (sha256Hex(original) !== ARCHIVE_UNLOCK_SOURCE_HASH) return original;
+  let script = original.toString('utf8');
+  script = script.split('title:"剧情已解锁",content:"将消耗').join('title:"解锁剧情",content:"将消耗');
+  script = script.split('title:"剧情已解锁",content:f,itemNum:u').join('title:"剧情未解锁",content:f,itemNum:u');
+  script = script
+    .split("l&&(f+=\"还缺少<span class='c_pink'>1</span>个<span class='c_pink'>\"+A+\"\\x3c/span\\x3e.\"),h=null")
+    .join('h=null');
+  const result = Buffer.from(script, 'utf8');
+  return sha256Hex(result) === ARCHIVE_UNLOCK_RESULT_HASH ? result : original;
+}
+
 const EXACT_PIPELINE_PATHS = new Set<string>([
   'resource/image_web/page/quest/secondPartLast/efe_change02.png',
   'resource/image_web/announce/announce_event_11985.png',
+  'js/collection/StoryCollection.js',
   'js/view/user/MyProfilePopup.js',
   'js/_common/ajaxControl.js',
   'js/event/arenaMission/EventArenaMissionResult.js',
   'js/event/arenaMission/EventArenaMissionStage.js',
   'js/event/singleraid/RetainedSelectionEntry.js',
   'template/event/dailytower/EventDailyTowerTop.html',
+  'template/event/singleraid/EventSingleRaidSelect.html',
   'js/event/singleraid/EventSingleRaidTop.js',
   'js/view/user/BannerView.js',
   'js/view/system/AnnounceView.js',
@@ -99,6 +130,7 @@ const EXACT_PIPELINE_PATHS = new Set<string>([
   'template/quest/QuestResult.html',
   'template/quest/SupportSelect.html',
   'css/quest/QuestBattleSelect.css',
+  'js/event/accomplish/EventAccomplishTop.js',
   'js/regularEvent/accomplish/RegularEventAccomplishTop.js',
   'js/event/tower/EventTowerTop.js',
   'js/view/quest/MainQuestView.js',
@@ -184,6 +216,11 @@ export function runWebMiddlewarePipeline(
     };
   }
 
+  // 1b. StoryCollection archive unlock labels (v1.8.2 CNOfflineFiles.archiveUnlockLabels)
+  if (relPath === 'js/collection/StoryCollection.js') {
+    applyBin('story-collection:archive-unlock-labels', archiveUnlockLabels);
+  }
+
   // 2. Feedback repair
   if (handlesFeedbackRepair(relPath)) {
     applyText('template-compat:feedback', (s) => feedbackRepairScript(relPath, s));
@@ -205,7 +242,7 @@ export function runWebMiddlewarePipeline(
     applyText('template-compat:arena-mission-stage', arenaMissionStageScript);
   }
 
-  // 5. Activity simulation byte-offset templates (60 rules / 23 paths)
+  // 5. Activity simulation byte-offset templates (61 rules / 23 paths)
   if (handlesActivitySimulationTemplates(relPath)) {
     const res = applyActivitySimulationTemplates(relPath, bytes);
     if (res.status === 'APPLIED') {
@@ -227,7 +264,10 @@ export function runWebMiddlewarePipeline(
     applyText('gacha-simulation', (s) => applyGachaSimulationTemplates(relPath, s));
   }
 
-  // 8. Raid 1129 single raid top
+  // 8. Raid 1129 selection text & single raid top (v1.8.2 CNRaid1129Opening)
+  if (relPath === 'template/event/singleraid/EventSingleRaidSelect.html') {
+    applyBin('raid-1129:selection-text', applyRaid1129SelectionText);
+  }
   if (relPath === 'js/event/singleraid/EventSingleRaidTop.js') {
     applyBin('raid-1129:single-raid-top', applyRaid1129SingleRaidTop);
   }
@@ -275,6 +315,9 @@ export function runWebMiddlewarePipeline(
         .split('#QuestBattleSelect #settingBtnWrap{background:-webkit-linear-gradient(270deg,#0000 0%,#0000004d 30%,#00000080 100%);')
         .join('#QuestBattleSelect #settingBtnWrap{background:-webkit-linear-gradient(left,rgba(0,0,0,0) 0,rgba(0,0,0,.3) 30%,rgba(0,0,0,.5) 100%);')
     );
+  }
+  if (relPath === 'js/event/accomplish/EventAccomplishTop.js') {
+    applyBin('accomplish-original', applyAccomplishOriginal);
   }
   if (relPath === 'js/regularEvent/accomplish/RegularEventAccomplishTop.js') {
     applyText('template-compat:museum-period-help', museumPeriodHelpScript);

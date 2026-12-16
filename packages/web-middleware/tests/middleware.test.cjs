@@ -3,16 +3,21 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {
+  applyAccomplishOriginal,
+  applyRaid1129SelectionText,
+  archiveUnlockLabels,
   createAssetResolver,
   IN_GAME_DATA_GUARD_MARKER,
+  parseGalleryVoiceModes,
   runWebMiddlewarePipeline,
+  sha256Hex,
   TransformCache,
 } = require('../dist/index.js');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const RUNTIME_ASSETS = path.join(REPO_ROOT, 'runtime-assets');
 
-test('web-middleware full 15-patch pipeline against real 1.7.7 runtime-assets', (t) => {
+test('web-middleware full v1.8.2 pipeline against real runtime-assets', (t) => {
   const resolver = createAssetResolver({ runtimeAssetsDir: RUNTIME_ASSETS });
   t.after(() => resolver.close());
 
@@ -89,7 +94,7 @@ test('web-middleware full 15-patch pipeline against real 1.7.7 runtime-assets', 
   assert.equal(announceJs.status, 200);
   assert.ok(announceJs.body.toString('utf8').includes('CN_OFFLINE_BANNER_TITLES_V2'));
 
-  // 8. 1.7.7 specific modules: MainQuestView, QuestListPartsView, EventDailyTowerTop.html
+  // 8. 1.7.7-1.8.2 specific modules: MainQuestView, QuestListPartsView, EventDailyTowerTop.html
   const mq = resolver.resolveMagica('js/view/quest/MainQuestView.js');
   assert.equal(mq.status, 200);
   assert.ok(mq.body.toString('utf8').includes('bySection'));
@@ -100,7 +105,7 @@ test('web-middleware full 15-patch pipeline against real 1.7.7 runtime-assets', 
 
   const dt = resolver.resolveMagica('template/event/dailytower/EventDailyTowerTop.html');
   assert.equal(dt.status, 200);
-  assert.ok(dt.body.toString('utf8').includes('Number(eventId)!==1199'));
+  assert.ok(dt.body.toString('utf8').includes('/^[1-9][0-9]*$/.test(String(shopId))'));
 
   // 9. Gacha + Help + SupportSelect + DeckFormation + GlobalMenuView
   const gachaCss = resolver.resolveMagica('css/gacha/GachaTop.css');
@@ -151,6 +156,131 @@ test('web-middleware full 15-patch pipeline against real 1.7.7 runtime-assets', 
     'resource/image_native/art/icon_skill_xxxx.png'
   );
   assert.ok(indexHtml.includes('/magica/css/test/isBrowser.css'));
+});
+
+test('v1.8.2 migrated patches: accomplish, galleryVoices, solo-party, ambient-clock, banners, raid-1129, activity-sim, story-collection', (t) => {
+  const resolver = createAssetResolver({ runtimeAssetsDir: RUNTIME_ASSETS });
+  t.after(() => resolver.close());
+
+  // 1. Selected branch badge reports 1.8.2
+  const branch = JSON.parse(resolver.resolveMagica('resource/image_web/debug/selectedBranch.json').body.toString('utf8'));
+  assert.equal(branch.webBranch, 'MAGIA-Windows 1.8.2');
+
+  // 2. CNAccomplishOriginal (EventAccomplishTop.js) matches exact upstream output SHA-256
+  const acc = resolver.resolveMagica('js/event/accomplish/EventAccomplishTop.js');
+  assert.equal(acc.status, 200);
+  assert.ok(acc.appliedPatches && acc.appliedPatches.includes('accomplish-original'));
+  assert.equal(
+    sha256Hex(acc.body),
+    '46dc2fb1a60bd385c4d9674a7e18042d5a358fc74d26b07bbcdd8b25ae08a4c9'
+  );
+  // Unknown bytes preserved verbatim
+  const unknownBuf = Buffer.from('/* custom accomplish */', 'utf8');
+  assert.equal(applyAccomplishOriginal(unknownBuf), unknownBuf);
+
+  // 3. CNOfflineFiles.archiveUnlockLabels (StoryCollection.js) matches exact upstream output SHA-256
+  const sc = resolver.resolveMagica('js/collection/StoryCollection.js');
+  assert.equal(sc.status, 200);
+  assert.ok(sc.appliedPatches && sc.appliedPatches.includes('story-collection:archive-unlock-labels'));
+  assert.equal(
+    sha256Hex(sc.body),
+    '906f1d3026bbc2aca5cb70809ab264b21521efdffac589bfcfe632678ed0ddfb'
+  );
+  assert.equal(archiveUnlockLabels(unknownBuf), unknownBuf);
+
+  // 4. CNGalleryVoice (galleryVoices sync bridge)
+  const synthetic = JSON.parse(
+    parseGalleryVoiceModes(
+      1001,
+      JSON.stringify({
+        story: {
+          group_1: [
+            { chara: [{ id: 100100, voice: 'vo_char_1001_00_01', textHome: 'Hello' }] },
+            { chara: [{ id: 100100, voice: 'vo_char_1001_00_02', textHome: '   ' }] },
+            { chara: [{ id: 100101, voice: 'vo_char_1001_00_03', textHome: 'Wrong model' }] },
+          ],
+        },
+      })
+    )
+  );
+  assert.equal(synthetic.vo_char_1001_00_01, 2);
+  assert.equal(synthetic.vo_char_1001_00_02, 1);
+  assert.equal(synthetic.vo_char_1001_00_03, undefined);
+
+  const real1001 = JSON.parse(resolver.getGalleryVoices(1001));
+  assert.ok(Object.keys(real1001).length >= 20, `expected >=20 gallery voices for 1001, got ${Object.keys(real1001).length}`);
+  assert.ok(Object.values(real1001).every((v) => v === 1 || v === 2));
+  assert.equal(resolver.getGalleryVoices(999), '{}');
+  assert.equal(resolver.getGalleryVoices(NaN), '{}');
+
+  // 5. CNOfflineSoloPartyView 5-man support position sync (questPositionId*)
+  const soloView = resolver.resolveMagica('js/formation/DeckFormationUtil.js');
+  assert.equal(soloView.status, 200);
+  assert.ok(soloView.appliedPatches && soloView.appliedPatches.includes('solo-party-view'));
+  assert.ok(soloView.body.toString('utf8').includes("next['questPositionId'+dest]=next.questPositionHelper"));
+
+  // 6. CNOfflineAmbientClock PatrolTop precisePatrolTimer + null remove guard
+  const patrol = resolver.resolveMagica('js/patrol/PatrolTop.js');
+  assert.equal(patrol.status, 200);
+  assert.ok(patrol.appliedPatches && patrol.appliedPatches.includes('ambient-clock:patrol'));
+  const patrolTxt = patrol.body.toString('utf8');
+  assert.ok(patrolTxt.includes('offlinePatrolDeadlines'));
+  assert.ok(patrolTxt.includes('f&&f.PatrolDeckView&&'));
+  assert.ok(patrolTxt.includes('cnAmbientPatrol'));
+
+  // 7. CNOfflineEventBanners (inactiveSide, sideTitles, SELECTION_WINDOW, displayOnlyLinks)
+  const bannerTxt = resolver.resolveMagica('js/view/user/BannerView.js').body.toString('utf8');
+  assert.ok(bannerTxt.includes('inactiveSide'));
+  assert.ok(bannerTxt.includes('sideTitles'));
+  assert.ok(bannerTxt.includes('CampaignSummerMissionTop'));
+  assert.ok(bannerTxt.includes('r.bannerId===328'));
+  const announceTxt = resolver.resolveMagica('js/view/system/AnnounceView.js').body.toString('utf8');
+  assert.ok(announceTxt.includes('r.bannerId===376'));
+
+  // 8. CNRaid1129Opening (EventSingleRaidSelect.html & EventSingleRaidTop.js)
+  const raidSel = resolver.resolveMagica('template/event/singleraid/EventSingleRaidSelect.html');
+  assert.equal(raidSel.status, 200);
+  assert.ok(raidSel.appliedPatches && raidSel.appliedPatches.includes('raid-1129:selection-text'));
+  assert.ok(raidSel.body.toString('utf8').includes('"区域"'));
+  assert.equal(applyRaid1129SelectionText(unknownBuf), unknownBuf);
+
+  const raidTop = resolver.resolveMagica('js/event/singleraid/EventSingleRaidTop.js');
+  assert.equal(raidTop.status, 200);
+  assert.ok(raidTop.appliedPatches && raidTop.appliedPatches.includes('raid-1129:single-raid-top'));
+  const raidTopTxt = raidTop.body.toString('utf8');
+  assert.ok(raidTopTxt.includes('bell1015WitnessPair'));
+  assert.ok(raidTopTxt.includes('recordedChallengeRanks'));
+
+  // 9. CNOfflineTemplateCompat 1.8.2 updates
+  const branchJs = resolver.resolveMagica('js/event/branch/EventBranchTop.js');
+  assert.equal(branchJs.status, 200);
+  assert.ok(branchJs.body.toString('utf8').includes('h.eventId===1058&&LR.accepts(h)'));
+
+  const gmJs = resolver.resolveMagica('js/view/user/GlobalMenuView.js').body.toString('utf8');
+  assert.ok(gmJs.includes('CN_ORDINARY_ACCOMPLISH_BADGE'));
+
+  const gbJs = resolver.resolveMagica('js/regularEvent/groupBattle/RegularEventGroupBattleTop.js').body.toString('utf8');
+  assert.ok(gbJs.includes('return a&&a.challenge&&a.challenge.groupId==b&&!a.receivedAt'));
+
+  const ajaxJs = resolver.resolveMagica('js/_common/ajaxControl.js').body.toString('utf8');
+  assert.ok(ajaxJs.includes('cnUnconfirmedResult'));
+
+  const arenaRes = resolver.resolveMagica('js/event/arenaMission/EventArenaMissionResult.js').body.toString('utf8');
+  assert.ok(arenaRes.includes('cnOfflineMissionResult'));
+
+  // 10. CNOfflineActivitySimulationTemplates (CollectionDetailView 32 charas / 655 battle voices)
+  const colDetail = resolver.resolveMagica('js/view/collection/CollectionDetailView.js');
+  assert.equal(colDetail.status, 200);
+  assert.ok(colDetail.appliedPatches && colDetail.appliedPatches.includes('activity-simulation'));
+  const colDetailTxt = colDetail.body.toString('utf8');
+  assert.ok(colDetailTxt.includes('cnHourglassCaptions'));
+  assert.ok(colDetailTxt.includes('galleryVoices'));
+
+  // 11. 1109 -> 1008 Kazumi coin art fallback + listNativeDirectory for story-studio
+  const coin1109 = resolver.resolveMagica('resource/image_web/item/event/event_singleraid_1109_exchange_1.png');
+  assert.equal(coin1109.status, 200);
+  const live2dDirs = resolver.listNativeDirectory('resource/image_native/live2d_v4');
+  assert.ok(live2dDirs.some((d) => d.isDir && d.name === '100100'));
 });
 
 test('TransformCache deduplicates by (path, sha256) and evicts oldest beyond maxEntries', () => {

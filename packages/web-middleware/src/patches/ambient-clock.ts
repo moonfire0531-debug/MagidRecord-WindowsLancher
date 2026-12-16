@@ -16,6 +16,27 @@ export function applyAmbientClockHome(js: string): string {
     .join('if(a.loginBonus)return 23;var cnAmbientNow=new Date(),c=cnAmbientNow.getHours(),e=cnAmbientNow.getMinutes();');
 }
 
+function precisePatrolTimer(js: string): string {
+  // Same verified original area controls. Only a current offline run may supply an exact deadline.
+  const start = 'startTimer:function(){this.model.isExpendition&&';
+  const click = 'select:function(a){a.preventDefault();if(!b.isScrolled())';
+  if (!js.includes(start) || !js.includes(click)) return js;
+  return js
+    .split(start)
+    .join(
+      'cnDue:function(){var xs=k&&k.offlinePatrolDeadlines;if(window.__MAGIA_OFFLINE_DOCUMENT__!==true||!this.model.canPlay||!this.model.isExpendition||!Array.isArray(xs))return null;for(var j=0;j<xs.length;j++){var r=xs[j];if(Array.isArray(r)&&r[0]===this.model.userPatrolResultId&&Number.isSafeInteger(r[1])&&r[1]>=0)return r[1]}return null},' +
+        'cnTick:function(){var left=this.cnDue()-Date.now();if(left<=0){this.compTimer();return}' +
+        "if(this.model.isEnd){this.model.isEnd=false;this.el.classList.remove('isEnd');this.el.getElementsByClassName('timerWrap')[0].className='timerWrap expendition';" +
+        "var root=this.rootView.el,bulk=root.querySelector('#lumpResultBtn');if(bulk&&!root.querySelector('.area.isEnd'))bulk.classList.add('off')}" +
+        'this.remainTime=(Math.ceil(left/1000)+1)*1000;this.timerInterval();this.timer=setTimeout(this.cnTick.bind(this),Math.min(1000,left))},' +
+        'startTimer:function(){if(this.cnDue()!==null){this.cnTick();return}this.model.isExpendition&&'
+    )
+    .split(click)
+    .join(
+      'select:function(a){var t=this.cnDue();if(t!==null&&(Date.now()>=t)!==!!this.model.isEnd){clearTimeout(this.timer);this.cnTick()}a.preventDefault();if(!b.isScrolled())'
+    );
+}
+
 export function applyAmbientClockPatrol(js: string): string {
   let out = js;
   const remove = 'remove:function(a){f.PatrolDeckView&&';
@@ -23,7 +44,7 @@ export function applyAmbientClockPatrol(js: string): string {
     out.includes(remove) &&
     sha256Hex(Buffer.from(out, 'utf8')) === 'ea9c207fc534634d8e0d268b894445f9718f38e7699c15201d39869b4a26292f'
   ) {
-    out = out.split(remove).join('remove:function(a){f&&f.PatrolDeckView&&');
+    out = precisePatrolTimer(out.split(remove).join('remove:function(a){f&&f.PatrolDeckView&&'));
   }
   const begin = 'var a=parseInt(k.currentTime.slice(11,13));b.patrolBgIndex=';
   const end = ';q.changeBg("web_patrol_top_0"+b.patrolBgIndex+".ExportJson");';

@@ -2,44 +2,109 @@
   {
     "path": "js/view/collection/CollectionDetailView.js",
     "before": "b28c8e83aa0d6a984436c85b4cbb69d7e3b1d30c1af32eb3601e6414d802e842",
-    "after": "d15b8f4358f9bc75e2a5cb87032ac640545a2fd8915f3c2ade02a6a45ac1e6a5",
+    "after": "f249ec99aac1b29aa7fc3124990c8f3a2558c552fa36ad8086353e603c2f2139",
     "edits": [
+      {
+        "start": 7508,
+        "end": 7508,
+        "replacement": "  var battle=view.el.querySelectorAll(\"#charaVoice [data-battle-cue],#charaVoice [data-battle-text],#charaVoice [data-battle-credit]\");\n  var visible=cnRarityDefault(view);\n  for(var n=0;n<battle.length;n++)battle[n].style.display=visible?\"\":\"none\";\n"
+      },
       {
         "start": 51872,
         "end": 51872,
         "replacement": ",\"1120\":{\"vo_char_1120_00_47\":[\"选择 Disc 1\",\"我知道了！\"],\"vo_char_1120_00_48\":[\"选择 Disc 2\",\"我能行的！\"],\"vo_char_1120_00_49\":[\"选择 Disc 3\",\"是这个吧！\"],\"vo_char_1120_00_51\":[\"选择 Connect 目标\",\"我来帮忙！\"],\"vo_char_1120_00_52\":[\"接受 Connect\",\"我试试看！\"],\"vo_char_1120_00_53\":[\"攻击 1\",\"请交给我吧！\"],\"vo_char_1120_00_54\":[\"攻击 2\",\"拜托了，小阿鲁！\"],\"vo_char_1120_00_55\":[\"攻击 3\",\"那就开始吧\"],\"vo_char_1120_00_57\":[\"攻击 5\",\"预备——！\"],\"vo_char_1120_00_58\":[\"攻击 6\",\"从这里开始！\"],\"vo_char_1120_00_59\":[\"攻击 7\",\"再来一次！\"],\"vo_char_1120_00_60\":[\"攻击 8\",\"这个也是！\"],\"vo_char_1120_00_61\":[\"攻击 9\",\"决出胜负了！\"],\"vo_char_1120_00_62\":[\"攻击 10\",\"结束了！\"],\"vo_char_1120_00_63\":[\"Magia 1\",\"小阿鲁，我们上！\"],\"vo_char_1120_00_64\":[\"Magia 2\",\"用寄宿于我身上的力量…\"],\"vo_char_1120_00_65\":[\"Magia 3\",\"保护大家吧！\"],\"vo_char_1120_00_69\":[\"接受 Connect 攻击\",\"我、我试试看！\"],\"vo_char_1120_00_70\":[\"技能（自身）\",\"呼…\"],\"vo_char_1120_00_71\":[\"技能（我方）\",\"请用\"],\"vo_char_1120_00_75\":[\"阵亡\",\"不要忘记我…\"],\"vo_char_1120_00_91\":[\"卡片 11205 · 动作标记 voice_91\",\"集结在这青色火焰之下吧！\"],\"vo_char_1120_00_92\":[\"卡片 11205 · 动作标记 voice_92\",\"河童\"],\"vo_char_1120_00_93\":[\"卡片 11205 · 动作标记 voice_93\",\"海异光\"],\"vo_char_1120_00_94\":[\"卡片 11205 · 动作标记 voice_94\",\"还有其他各位妖怪小阿鲁们！\"],\"vo_char_1120_00_95\":[\"卡片 11205 · 动作标记 voice_95\",\"来吧，请借给我力量！\"]}"
+      },
+      {
+        "start": 52927,
+        "end": 54481,
+        "replacement": "var captions=cnHourglassCaptions[String(id)];\nif(captions){\n // Add only verified recordings to the existing quest list. Magia already has its own rows.\n var quest=voice.querySelector(\".commonFrame3.quest\"),other=0,nums=\"①②③④⑤⑥⑦⑧⑨⑩\";\n if(quest){\n  var groups={};\n  if(window.CNOfflineHost&&window.CNOfflineHost.galleryVoices){\n   groups=JSON.parse(window.CNOfflineHost.galleryVoices(Number(id)));\n  }\n  view.cnBattleGroups=groups;\n  Object.keys(captions).sort(function(x,y){return Number(x.split(\"_\").pop())-Number(y.split(\"_\").pop());}).forEach(function(key){\n   var entry=captions[key],button=wrap.querySelector('[data-archive-voice=\"'+key+'\"]');\n   if(!button){\n    var label=entry[0];\n    if(label.indexOf(\"卡片 \")===0){label=\"战斗语音\"+(nums[other]||String(other+1));other++;}\n    else label=label.replace(/ (10|[1-9])$/,function(_,n){return nums[Number(n)-1];});\n    button=a.doc.createElement(\"div\");button.className=\"commonFrame4 voiceBtn\";\n    button.setAttribute(\"data-battle-cue\",key);button.textContent=label;quest.appendChild(button);\n   }\n   // Keep only missing captions beside their own playable keys.\n   if(groups[key]!==2){\n    var row=a.doc.createElement(\"p\");row.setAttribute(\"data-battle-text\",key);\n    row.style.cssText=\"margin:0 26px 8px;text-align:left;white-space:pre-line;line-height:1.5\";\n    row.textContent=entry[1];button.parentNode.insertBefore(row,button.nextSibling);\n   }\n  });\n  var credit=a.doc.createElement(\"p\");credit.setAttribute(\"data-battle-credit\",\"\");\n  credit.textContent=\"战斗语音字幕：沙漏\";credit.style.cssText=\"line-height:1.5;text-align:center\";quest.appendChild(credit);\n }\n}\n\n"
+      },
+      {
+        "start": 59471,
+        "end": 59471,
+        "replacement": "var battle=b.currentTarget.dataset.battleCue;\nif(battle!==undefined){\n var lines=cnHourglassCaptions[String(e)];\n if(!cnRarityDefault(this)||!lines||!Object.prototype.hasOwnProperty.call(lines,battle)||!this.el.contains(b.currentTarget))return;\n f=battle;\n}\n"
+      },
+      {
+        "start": 59642,
+        "end": 59642,
+        "replacement": "if((battle!==undefined||acue)&&cnHourglassCaptions[e]&&cnHourglassCaptions[e][f]&&!(this.cnBattleGroups&&this.cnBattleGroups[f]))g=true;"
       }
     ]
   },
   {
     "path": "js/view/collection/CollectionDetailView.js",
     "before": "b819e346904cf5bc5324661cf5cf909d9101a28fe9976001a1b3347d0066ecf0",
-    "after": "d15b8f4358f9bc75e2a5cb87032ac640545a2fd8915f3c2ade02a6a45ac1e6a5",
+    "after": "f249ec99aac1b29aa7fc3124990c8f3a2558c552fa36ad8086353e603c2f2139",
     "edits": [
+      {
+        "start": 7508,
+        "end": 7508,
+        "replacement": "  var battle=view.el.querySelectorAll(\"#charaVoice [data-battle-cue],#charaVoice [data-battle-text],#charaVoice [data-battle-credit]\");\n  var visible=cnRarityDefault(view);\n  for(var n=0;n<battle.length;n++)battle[n].style.display=visible?\"\":\"none\";\n"
+      },
       {
         "start": 50559,
         "end": 50559,
         "replacement": ",\"1116\":{\"vo_char_1116_00_48\":[\"选择 Disc 2\",\"是吗\"],\"vo_char_1116_00_49\":[\"选择 Disc 3\",\"不错\"],\"vo_char_1116_00_50\":[\"选择 Disc 4\",\"可以\"],\"vo_char_1116_00_51\":[\"选择 Connect 目标\",\"收下吧\"],\"vo_char_1116_00_52\":[\"接受 Connect\",\"我收下了\"],\"vo_char_1116_00_53\":[\"攻击 1\",\"真是血气方刚\"],\"vo_char_1116_00_54\":[\"攻击 2\",\"别那么害怕\"],\"vo_char_1116_00_55\":[\"攻击 3\",\"出血大优惠\"],\"vo_char_1116_00_56\":[\"攻击 4\",\"我在这边！\"],\"vo_char_1116_00_57\":[\"攻击 5\",\"出其不意！\"],\"vo_char_1116_00_58\":[\"攻击 6\",\"呼哈哈！\"],\"vo_char_1116_00_59\":[\"攻击 7\",\"还没完！\"],\"vo_char_1116_00_61\":[\"攻击 9\",\"晚安\"],\"vo_char_1116_00_63\":[\"Magia 1\",\"来吧，马上就是高潮了\"],\"vo_char_1116_00_64\":[\"Magia 2\",\"哼哼哼…哈哈哈哈哈！\"],\"vo_char_1116_00_65\":[\"Magia 3\",\"去找太阳祈祷吧\"],\"vo_char_1116_00_66\":[\"Magia 4\",\"连血迹都没有留下吗\"],\"vo_char_1116_00_67\":[\"Doppel\",\"我们到底…做了什么…！？\"],\"vo_char_1116_00_68\":[\"发动 Connect 攻击\",\"吸血鬼会帮助你的\"],\"vo_char_1116_00_69\":[\"接受 Connect 攻击\",\"定会回报这份血盟\"],\"vo_char_1116_00_71\":[\"技能（我方）\",\"怎么样\"],\"vo_char_1116_00_72\":[\"技能（敌方）\",\"别挣扎\"],\"vo_char_1116_00_75\":[\"阵亡\",\"沉眠之时…已至…\"]},\"1120\":{\"vo_char_1120_00_47\":[\"选择 Disc 1\",\"我知道了！\"],\"vo_char_1120_00_48\":[\"选择 Disc 2\",\"我能行的！\"],\"vo_char_1120_00_49\":[\"选择 Disc 3\",\"是这个吧！\"],\"vo_char_1120_00_51\":[\"选择 Connect 目标\",\"我来帮忙！\"],\"vo_char_1120_00_52\":[\"接受 Connect\",\"我试试看！\"],\"vo_char_1120_00_53\":[\"攻击 1\",\"请交给我吧！\"],\"vo_char_1120_00_54\":[\"攻击 2\",\"拜托了，小阿鲁！\"],\"vo_char_1120_00_55\":[\"攻击 3\",\"那就开始吧\"],\"vo_char_1120_00_57\":[\"攻击 5\",\"预备——！\"],\"vo_char_1120_00_58\":[\"攻击 6\",\"从这里开始！\"],\"vo_char_1120_00_59\":[\"攻击 7\",\"再来一次！\"],\"vo_char_1120_00_60\":[\"攻击 8\",\"这个也是！\"],\"vo_char_1120_00_61\":[\"攻击 9\",\"决出胜负了！\"],\"vo_char_1120_00_62\":[\"攻击 10\",\"结束了！\"],\"vo_char_1120_00_63\":[\"Magia 1\",\"小阿鲁，我们上！\"],\"vo_char_1120_00_64\":[\"Magia 2\",\"用寄宿于我身上的力量…\"],\"vo_char_1120_00_65\":[\"Magia 3\",\"保护大家吧！\"],\"vo_char_1120_00_69\":[\"接受 Connect 攻击\",\"我、我试试看！\"],\"vo_char_1120_00_70\":[\"技能（自身）\",\"呼…\"],\"vo_char_1120_00_71\":[\"技能（我方）\",\"请用\"],\"vo_char_1120_00_75\":[\"阵亡\",\"不要忘记我…\"],\"vo_char_1120_00_91\":[\"卡片 11205 · 动作标记 voice_91\",\"集结在这青色火焰之下吧！\"],\"vo_char_1120_00_92\":[\"卡片 11205 · 动作标记 voice_92\",\"河童\"],\"vo_char_1120_00_93\":[\"卡片 11205 · 动作标记 voice_93\",\"海异光\"],\"vo_char_1120_00_94\":[\"卡片 11205 · 动作标记 voice_94\",\"还有其他各位妖怪小阿鲁们！\"],\"vo_char_1120_00_95\":[\"卡片 11205 · 动作标记 voice_95\",\"来吧，请借给我力量！\"]}"
+      },
+      {
+        "start": 51614,
+        "end": 53168,
+        "replacement": "var captions=cnHourglassCaptions[String(id)];\nif(captions){\n // Add only verified recordings to the existing quest list. Magia already has its own rows.\n var quest=voice.querySelector(\".commonFrame3.quest\"),other=0,nums=\"①②③④⑤⑥⑦⑧⑨⑩\";\n if(quest){\n  var groups={};\n  if(window.CNOfflineHost&&window.CNOfflineHost.galleryVoices){\n   groups=JSON.parse(window.CNOfflineHost.galleryVoices(Number(id)));\n  }\n  view.cnBattleGroups=groups;\n  Object.keys(captions).sort(function(x,y){return Number(x.split(\"_\").pop())-Number(y.split(\"_\").pop());}).forEach(function(key){\n   var entry=captions[key],button=wrap.querySelector('[data-archive-voice=\"'+key+'\"]');\n   if(!button){\n    var label=entry[0];\n    if(label.indexOf(\"卡片 \")===0){label=\"战斗语音\"+(nums[other]||String(other+1));other++;}\n    else label=label.replace(/ (10|[1-9])$/,function(_,n){return nums[Number(n)-1];});\n    button=a.doc.createElement(\"div\");button.className=\"commonFrame4 voiceBtn\";\n    button.setAttribute(\"data-battle-cue\",key);button.textContent=label;quest.appendChild(button);\n   }\n   // Keep only missing captions beside their own playable keys.\n   if(groups[key]!==2){\n    var row=a.doc.createElement(\"p\");row.setAttribute(\"data-battle-text\",key);\n    row.style.cssText=\"margin:0 26px 8px;text-align:left;white-space:pre-line;line-height:1.5\";\n    row.textContent=entry[1];button.parentNode.insertBefore(row,button.nextSibling);\n   }\n  });\n  var credit=a.doc.createElement(\"p\");credit.setAttribute(\"data-battle-credit\",\"\");\n  credit.textContent=\"战斗语音字幕：沙漏\";credit.style.cssText=\"line-height:1.5;text-align:center\";quest.appendChild(credit);\n }\n}\n\n"
+      },
+      {
+        "start": 58158,
+        "end": 58158,
+        "replacement": "var battle=b.currentTarget.dataset.battleCue;\nif(battle!==undefined){\n var lines=cnHourglassCaptions[String(e)];\n if(!cnRarityDefault(this)||!lines||!Object.prototype.hasOwnProperty.call(lines,battle)||!this.el.contains(b.currentTarget))return;\n f=battle;\n}\n"
+      },
+      {
+        "start": 58329,
+        "end": 58329,
+        "replacement": "if((battle!==undefined||acue)&&cnHourglassCaptions[e]&&cnHourglassCaptions[e][f]&&!(this.cnBattleGroups&&this.cnBattleGroups[f]))g=true;"
       }
     ]
   },
   {
     "path": "js/view/collection/CollectionDetailView.js",
     "before": "894fa8d9bc6ae4747ac033f385adba9326ef0b09e0197bc0022dc9c81e7a84a2",
-    "after": "d15b8f4358f9bc75e2a5cb87032ac640545a2fd8915f3c2ade02a6a45ac1e6a5",
+    "after": "f249ec99aac1b29aa7fc3124990c8f3a2558c552fa36ad8086353e603c2f2139",
     "edits": [
+      {
+        "start": 7508,
+        "end": 7508,
+        "replacement": "  var battle=view.el.querySelectorAll(\"#charaVoice [data-battle-cue],#charaVoice [data-battle-text],#charaVoice [data-battle-credit]\");\n  var visible=cnRarityDefault(view);\n  for(var n=0;n<battle.length;n++)battle[n].style.display=visible?\"\":\"none\";\n"
+      },
       {
         "start": 49507,
         "end": 49507,
         "replacement": ",\"1113\":{\"vo_char_1113_00_47\":[\"选择 Disc 1\",\"是！\"],\"vo_char_1113_00_48\":[\"选择 Disc 2\",\"原来如此\"],\"vo_char_1113_00_51\":[\"选择 Connect 目标\",\"交给你了\"],\"vo_char_1113_00_52\":[\"接受 Connect\",\"交给我吧\"],\"vo_char_1113_00_53\":[\"攻击 1\",\"堂堂正正！\"],\"vo_char_1113_00_54\":[\"攻击 2\",\"做好觉悟吧！\"],\"vo_char_1113_00_55\":[\"攻击 3\",\"我可和之前不一样了！\"],\"vo_char_1113_00_61\":[\"攻击 9\",\"上啊！\"],\"vo_char_1113_00_63\":[\"Magia 1\",\"看好了，这就是龙真流秘传的奥义\"],\"vo_char_1113_00_64\":[\"Magia 2\",\"龙真贺岁铁槌！\"],\"vo_char_1113_00_67\":[\"Doppel\",\"福啊，来吧！\"],\"vo_char_1113_00_68\":[\"发动 Connect 攻击\",\"拜托你了\"],\"vo_char_1113_00_69\":[\"接受 Connect 攻击\",\"暂借你的力量一用\"],\"vo_char_1113_00_70\":[\"技能（自身）\",\"我能行的！\"],\"vo_char_1113_00_71\":[\"技能（我方）\",\"我相信你！\"],\"vo_char_1113_00_72\":[\"技能（敌方）\",\"不行！\"],\"vo_char_1113_00_74\":[\"濒危受击\",\"啊！\"],\"vo_char_1113_00_75\":[\"阵亡\",\"我还没……\"]},\"1116\":{\"vo_char_1116_00_48\":[\"选择 Disc 2\",\"是吗\"],\"vo_char_1116_00_49\":[\"选择 Disc 3\",\"不错\"],\"vo_char_1116_00_50\":[\"选择 Disc 4\",\"可以\"],\"vo_char_1116_00_51\":[\"选择 Connect 目标\",\"收下吧\"],\"vo_char_1116_00_52\":[\"接受 Connect\",\"我收下了\"],\"vo_char_1116_00_53\":[\"攻击 1\",\"真是血气方刚\"],\"vo_char_1116_00_54\":[\"攻击 2\",\"别那么害怕\"],\"vo_char_1116_00_55\":[\"攻击 3\",\"出血大优惠\"],\"vo_char_1116_00_56\":[\"攻击 4\",\"我在这边！\"],\"vo_char_1116_00_57\":[\"攻击 5\",\"出其不意！\"],\"vo_char_1116_00_58\":[\"攻击 6\",\"呼哈哈！\"],\"vo_char_1116_00_59\":[\"攻击 7\",\"还没完！\"],\"vo_char_1116_00_61\":[\"攻击 9\",\"晚安\"],\"vo_char_1116_00_63\":[\"Magia 1\",\"来吧，马上就是高潮了\"],\"vo_char_1116_00_64\":[\"Magia 2\",\"哼哼哼…哈哈哈哈哈！\"],\"vo_char_1116_00_65\":[\"Magia 3\",\"去找太阳祈祷吧\"],\"vo_char_1116_00_66\":[\"Magia 4\",\"连血迹都没有留下吗\"],\"vo_char_1116_00_67\":[\"Doppel\",\"我们到底…做了什么…！？\"],\"vo_char_1116_00_68\":[\"发动 Connect 攻击\",\"吸血鬼会帮助你的\"],\"vo_char_1116_00_69\":[\"接受 Connect 攻击\",\"定会回报这份血盟\"],\"vo_char_1116_00_71\":[\"技能（我方）\",\"怎么样\"],\"vo_char_1116_00_72\":[\"技能（敌方）\",\"别挣扎\"],\"vo_char_1116_00_75\":[\"阵亡\",\"沉眠之时…已至…\"]},\"1120\":{\"vo_char_1120_00_47\":[\"选择 Disc 1\",\"我知道了！\"],\"vo_char_1120_00_48\":[\"选择 Disc 2\",\"我能行的！\"],\"vo_char_1120_00_49\":[\"选择 Disc 3\",\"是这个吧！\"],\"vo_char_1120_00_51\":[\"选择 Connect 目标\",\"我来帮忙！\"],\"vo_char_1120_00_52\":[\"接受 Connect\",\"我试试看！\"],\"vo_char_1120_00_53\":[\"攻击 1\",\"请交给我吧！\"],\"vo_char_1120_00_54\":[\"攻击 2\",\"拜托了，小阿鲁！\"],\"vo_char_1120_00_55\":[\"攻击 3\",\"那就开始吧\"],\"vo_char_1120_00_57\":[\"攻击 5\",\"预备——！\"],\"vo_char_1120_00_58\":[\"攻击 6\",\"从这里开始！\"],\"vo_char_1120_00_59\":[\"攻击 7\",\"再来一次！\"],\"vo_char_1120_00_60\":[\"攻击 8\",\"这个也是！\"],\"vo_char_1120_00_61\":[\"攻击 9\",\"决出胜负了！\"],\"vo_char_1120_00_62\":[\"攻击 10\",\"结束了！\"],\"vo_char_1120_00_63\":[\"Magia 1\",\"小阿鲁，我们上！\"],\"vo_char_1120_00_64\":[\"Magia 2\",\"用寄宿于我身上的力量…\"],\"vo_char_1120_00_65\":[\"Magia 3\",\"保护大家吧！\"],\"vo_char_1120_00_69\":[\"接受 Connect 攻击\",\"我、我试试看！\"],\"vo_char_1120_00_70\":[\"技能（自身）\",\"呼…\"],\"vo_char_1120_00_71\":[\"技能（我方）\",\"请用\"],\"vo_char_1120_00_75\":[\"阵亡\",\"不要忘记我…\"],\"vo_char_1120_00_91\":[\"卡片 11205 · 动作标记 voice_91\",\"集结在这青色火焰之下吧！\"],\"vo_char_1120_00_92\":[\"卡片 11205 · 动作标记 voice_92\",\"河童\"],\"vo_char_1120_00_93\":[\"卡片 11205 · 动作标记 voice_93\",\"海异光\"],\"vo_char_1120_00_94\":[\"卡片 11205 · 动作标记 voice_94\",\"还有其他各位妖怪小阿鲁们！\"],\"vo_char_1120_00_95\":[\"卡片 11205 · 动作标记 voice_95\",\"来吧，请借给我力量！\"]}"
+      },
+      {
+        "start": 50562,
+        "end": 52116,
+        "replacement": "var captions=cnHourglassCaptions[String(id)];\nif(captions){\n // Add only verified recordings to the existing quest list. Magia already has its own rows.\n var quest=voice.querySelector(\".commonFrame3.quest\"),other=0,nums=\"①②③④⑤⑥⑦⑧⑨⑩\";\n if(quest){\n  var groups={};\n  if(window.CNOfflineHost&&window.CNOfflineHost.galleryVoices){\n   groups=JSON.parse(window.CNOfflineHost.galleryVoices(Number(id)));\n  }\n  view.cnBattleGroups=groups;\n  Object.keys(captions).sort(function(x,y){return Number(x.split(\"_\").pop())-Number(y.split(\"_\").pop());}).forEach(function(key){\n   var entry=captions[key],button=wrap.querySelector('[data-archive-voice=\"'+key+'\"]');\n   if(!button){\n    var label=entry[0];\n    if(label.indexOf(\"卡片 \")===0){label=\"战斗语音\"+(nums[other]||String(other+1));other++;}\n    else label=label.replace(/ (10|[1-9])$/,function(_,n){return nums[Number(n)-1];});\n    button=a.doc.createElement(\"div\");button.className=\"commonFrame4 voiceBtn\";\n    button.setAttribute(\"data-battle-cue\",key);button.textContent=label;quest.appendChild(button);\n   }\n   // Keep only missing captions beside their own playable keys.\n   if(groups[key]!==2){\n    var row=a.doc.createElement(\"p\");row.setAttribute(\"data-battle-text\",key);\n    row.style.cssText=\"margin:0 26px 8px;text-align:left;white-space:pre-line;line-height:1.5\";\n    row.textContent=entry[1];button.parentNode.insertBefore(row,button.nextSibling);\n   }\n  });\n  var credit=a.doc.createElement(\"p\");credit.setAttribute(\"data-battle-credit\",\"\");\n  credit.textContent=\"战斗语音字幕：沙漏\";credit.style.cssText=\"line-height:1.5;text-align:center\";quest.appendChild(credit);\n }\n}\n\n"
+      },
+      {
+        "start": 57106,
+        "end": 57106,
+        "replacement": "var battle=b.currentTarget.dataset.battleCue;\nif(battle!==undefined){\n var lines=cnHourglassCaptions[String(e)];\n if(!cnRarityDefault(this)||!lines||!Object.prototype.hasOwnProperty.call(lines,battle)||!this.el.contains(b.currentTarget))return;\n f=battle;\n}\n"
+      },
+      {
+        "start": 57277,
+        "end": 57277,
+        "replacement": "if((battle!==undefined||acue)&&cnHourglassCaptions[e]&&cnHourglassCaptions[e][f]&&!(this.cnBattleGroups&&this.cnBattleGroups[f]))g=true;"
       }
     ]
   },
   {
     "path": "js/view/collection/CollectionDetailView.js",
     "before": "f92095ce3851611b83ce10bf2afdd481620d99cef88e12bbb82756354d0ec61d",
-    "after": "d15b8f4358f9bc75e2a5cb87032ac640545a2fd8915f3c2ade02a6a45ac1e6a5",
+    "after": "f249ec99aac1b29aa7fc3124990c8f3a2558c552fa36ad8086353e603c2f2139",
     "edits": [
+      {
+        "start": 7508,
+        "end": 7508,
+        "replacement": "  var battle=view.el.querySelectorAll(\"#charaVoice [data-battle-cue],#charaVoice [data-battle-text],#charaVoice [data-battle-credit]\");\n  var visible=cnRarityDefault(view);\n  for(var n=0;n<battle.length;n++)battle[n].style.display=visible?\"\":\"none\";\n"
+      },
       {
         "start": 48071,
         "end": 48071,
@@ -49,18 +114,38 @@
         "start": 48169,
         "end": 48195,
         "replacement": "(!cnArchiveBits[String(id)]&&!cnHourglassCaptions[String(id)])"
+      },
+      {
+        "start": 49090,
+        "end": 50644,
+        "replacement": "var captions=cnHourglassCaptions[String(id)];\nif(captions){\n // Add only verified recordings to the existing quest list. Magia already has its own rows.\n var quest=voice.querySelector(\".commonFrame3.quest\"),other=0,nums=\"①②③④⑤⑥⑦⑧⑨⑩\";\n if(quest){\n  var groups={};\n  if(window.CNOfflineHost&&window.CNOfflineHost.galleryVoices){\n   groups=JSON.parse(window.CNOfflineHost.galleryVoices(Number(id)));\n  }\n  view.cnBattleGroups=groups;\n  Object.keys(captions).sort(function(x,y){return Number(x.split(\"_\").pop())-Number(y.split(\"_\").pop());}).forEach(function(key){\n   var entry=captions[key],button=wrap.querySelector('[data-archive-voice=\"'+key+'\"]');\n   if(!button){\n    var label=entry[0];\n    if(label.indexOf(\"卡片 \")===0){label=\"战斗语音\"+(nums[other]||String(other+1));other++;}\n    else label=label.replace(/ (10|[1-9])$/,function(_,n){return nums[Number(n)-1];});\n    button=a.doc.createElement(\"div\");button.className=\"commonFrame4 voiceBtn\";\n    button.setAttribute(\"data-battle-cue\",key);button.textContent=label;quest.appendChild(button);\n   }\n   // Keep only missing captions beside their own playable keys.\n   if(groups[key]!==2){\n    var row=a.doc.createElement(\"p\");row.setAttribute(\"data-battle-text\",key);\n    row.style.cssText=\"margin:0 26px 8px;text-align:left;white-space:pre-line;line-height:1.5\";\n    row.textContent=entry[1];button.parentNode.insertBefore(row,button.nextSibling);\n   }\n  });\n  var credit=a.doc.createElement(\"p\");credit.setAttribute(\"data-battle-credit\",\"\");\n  credit.textContent=\"战斗语音字幕：沙漏\";credit.style.cssText=\"line-height:1.5;text-align:center\";quest.appendChild(credit);\n }\n}\n\n"
+      },
+      {
+        "start": 55634,
+        "end": 55634,
+        "replacement": "var battle=b.currentTarget.dataset.battleCue;\nif(battle!==undefined){\n var lines=cnHourglassCaptions[String(e)];\n if(!cnRarityDefault(this)||!lines||!Object.prototype.hasOwnProperty.call(lines,battle)||!this.el.contains(b.currentTarget))return;\n f=battle;\n}\n"
+      },
+      {
+        "start": 55805,
+        "end": 55805,
+        "replacement": "if((battle!==undefined||acue)&&cnHourglassCaptions[e]&&cnHourglassCaptions[e][f]&&!(this.cnBattleGroups&&this.cnBattleGroups[f]))g=true;"
       }
     ]
   },
   {
     "path": "js/view/collection/CollectionDetailView.js",
     "before": "189fcc3eeebe9c0542b32f72a4128fc089a5c8d21245c2b1dc6873aca98d60f4",
-    "after": "d15b8f4358f9bc75e2a5cb87032ac640545a2fd8915f3c2ade02a6a45ac1e6a5",
+    "after": "f249ec99aac1b29aa7fc3124990c8f3a2558c552fa36ad8086353e603c2f2139",
     "edits": [
       {
         "start": 4231,
         "end": 4262,
         "replacement": "var cnCostumeVoiceBanksV1={\"100103\":\"03\",\"100104\":\"04\",\"100150\":\"50\",\"100153\":\"53\",\"100202\":\"02\",\"100250\":\"50\",\"100251\":\"51\",\"100303\":\"03\",\"100350\":\"50\",\"100351\":\"51\",\"100352\":\"52\",\"100354\":\"54\",\"100402\":\"02\",\"100451\":\"51\",\"100452\":\"52\",\"100502\":\"02\",\"100503\":\"03\",\"100550\":\"50\",\"100552\":\"52\",\"100650\":\"50\",\"100651\":\"51\",\"100702\":\"02\",\"100750\":\"50\",\"100850\":\"50\",\"100851\":\"51\",\"100950\":\"50\",\"100951\":\"51\",\"101051\":\"51\",\"101150\":\"50\",\"101152\":\"52\",\"101250\":\"50\",\"101402\":\"02\",\"101450\":\"50\",\"101550\":\"50\",\"101551\":\"51\",\"101651\":\"51\",\"101750\":\"50\",\"101850\":\"50\",\"101951\":\"51\",\"102105\":\"05\",\"102106\":\"06\",\"102202\":\"02\",\"102203\":\"03\",\"102250\":\"50\",\"102303\":\"03\",\"102350\":\"50\",\"102402\":\"02\",\"102403\":\"03\",\"102502\":\"02\",\"102551\":\"51\",\"102602\":\"02\",\"102650\":\"50\",\"102651\":\"51\",\"102702\":\"02\",\"102750\":\"50\",\"102751\":\"51\",\"102850\":\"50\",\"102950\":\"50\",\"103050\":\"50\",\"103150\":\"50\",\"103250\":\"50\",\"103350\":\"50\",\"103450\":\"50\",\"103550\":\"50\",\"103650\":\"50\",\"103902\":\"02\",\"103903\":\"03\",\"103950\":\"50\",\"103951\":\"51\",\"104050\":\"50\",\"104051\":\"51\",\"104201\":\"01\",\"104202\":\"02\",\"104203\":\"03\",\"104204\":\"04\",\"105302\":\"02\",\"110201\":\"01\",\"110202\":\"02\",\"110401\":\"01\",\"110701\":\"01\",\"110702\":\"02\",\"111201\":\"01\",\"111202\":\"02\",\"111801\":\"01\",\"111802\":\"02\",\"112101\":\"01\",\"112102\":\"02\",\"113701\":\"01\",\"113702\":\"02\",\"113902\":\"02\",\"120150\":\"50\",\"120151\":\"51\",\"120152\":\"52\",\"120301\":\"01\",\"120302\":\"02\",\"120901\":\"01\",\"120902\":\"02\",\"121003\":\"03\",\"121004\":\"04\",\"130101\":\"01\",\"130102\":\"02\",\"140101\":\"01\",\"140102\":\"02\",\"180101\":\"01\",\"180102\":\"02\",\"200151\":\"51\",\"200152\":\"52\",\"200350\":\"50\",\"200352\":\"52\",\"200451\":\"51\",\"200452\":\"52\",\"200550\":\"50\",\"200551\":\"51\",\"200553\":\"53\",\"200602\":\"02\",\"200650\":\"50\",\"200651\":\"51\",\"200653\":\"53\",\"200750\":\"50\",\"200751\":\"51\",\"210250\":\"50\",\"210251\":\"51\",\"210252\":\"52\",\"210401\":\"01\",\"210402\":\"02\",\"210701\":\"01\",\"210702\":\"02\",\"220350\":\"50\",\"250001\":\"01\",\"300250\":\"50\",\"300251\":\"51\",\"300351\":\"51\",\"300651\":\"51\",\"300750\":\"50\",\"300850\":\"50\",\"301051\":\"51\",\"301150\":\"50\",\"301151\":\"51\",\"301550\":\"50\",\"301650\":\"50\",\"301950\":\"50\",\"302551\":\"51\",\"302850\":\"50\",\"302950\":\"50\",\"303051\":\"51\",\"303250\":\"50\",\"303350\":\"50\",\"303551\":\"51\",\"303751\":\"51\",\"304650\":\"50\",\"304651\":\"51\",\"304750\":\"50\",\"304950\":\"50\",\"305251\":\"51\",\"305350\":\"50\",\"305701\":\"01\",\"305850\":\"50\",\"305950\":\"50\",\"350101\":\"01\",\"350102\":\"02\",\"350301\":\"01\",\"350302\":\"02\",\"350303\":\"03\",\"350401\":\"01\",\"350402\":\"02\",\"350501\":\"01\",\"350502\":\"02\",\"350503\":\"03\",\"390101\":\"01\",\"390201\":\"01\",\"402150\":\"50\",\"402250\":\"50\",\"402350\":\"50\",\"402450\":\"50\",\"402451\":\"51\",\"402650\":\"50\",\"412103\":\"03\"};\nfunction cnCostumeActionsV1(view){\n var pane=view.el.querySelector('#charaVoice .home');if(!pane)return;\n var prior=pane.querySelectorAll('[data-cn-costume-slot]');for(var j=0;j<prior.length;j++)pane.removeChild(prior[j]);\n var id=String(view.model.toJSON().charaId)+view.live2dId;\n if(!cnCostumeVoiceBanksV1[id]||cnCostumeVoiceBanksV1[id]!==view.voicePrefixNo)return;\n [['32','GvG 语音'],['41','隐藏点击语音']].forEach(function(row){\n   if(pane.querySelector('[data-voice=\"'+row[0]+'\"]'))return;\n   var el=a.doc.createElement('div');el.className='commonFrame4 voiceBtn';el.setAttribute('data-voice',row[0]);el.setAttribute('data-cn-costume-slot',id);el.textContent=row[1];pane.appendChild(el);\n });\n}\nfunction cnRarityRefresh(view){\n  cnCostumeActionsV1(view);"
+      },
+      {
+        "start": 4263,
+        "end": 4263,
+        "replacement": "  var battle=view.el.querySelectorAll(\"#charaVoice [data-battle-cue],#charaVoice [data-battle-text],#charaVoice [data-battle-credit]\");\n  var visible=cnRarityDefault(view);\n  for(var n=0;n<battle.length;n++)battle[n].style.display=visible?\"\":\"none\";\n"
       },
       {
         "start": 11322,
@@ -75,24 +160,39 @@
       {
         "start": 12337,
         "end": 12337,
-        "replacement": "\nvar captions=cnHourglassCaptions[String(id)];\nif(captions){\n var refs=a.doc.createElement(\"details\"), summary=a.doc.createElement(\"summary\"), total=0;\n refs.className=\"commonFrame3 cnHourglassReference\";\n refs.style.cssText=\"height:auto;padding:12px 20px;text-align:left\";\n summary.style.cssText=\"display:list-item;cursor:pointer;line-height:1.6\";\n refs.appendChild(summary);\n function hgLine(key,label,text){\n  var row=a.doc.createElement(\"p\");row.className=\"cnHourglassCaption\";row.setAttribute(\"data-cn-caption-cue\",key);\n  row.style.cssText=\"display:block;position:static;width:auto;height:auto;margin:6px 8px;line-height:1.5;font-size:16px;white-space:pre-wrap;word-break:break-word;text-align:left\";\n  row.textContent=label+\"：\"+text;return row;\n }\n Object.keys(captions).forEach(function(key){\n  var entry=captions[key],b=wrap.querySelector('[data-archive-voice=\"'+key+'\"]');\n  if(b){\n   var line=hgLine(key,b.textContent,entry[1]);line.setAttribute(\"data-cn-audition-caption\",\"1\");\n   b.parentNode.parentNode.appendChild(line);\n  }else{\n   var slot=key.split(\"_\").pop();refs.appendChild(hgLine(key,entry[0]+\" (\"+slot+\")\",entry[1]));total++;\n  }\n });\n var credit=a.doc.createElement(\"p\");credit.textContent=\"战斗语音字幕：沙漏\";credit.style.cssText=\"display:block;line-height:1.5;text-align:center\";wrap.appendChild(credit);\n if(total){summary.textContent=\"战斗字幕对照（\"+total+\"条 · 无试听键）\";\n  refs.addEventListener(\"toggle\",function(){if(refs.parentNode)a.scrollRefresh(null,null,true);});wrap.appendChild(refs);}\n}\n"
+        "replacement": "\nvar captions=cnHourglassCaptions[String(id)];\nif(captions){\n // Add only verified recordings to the existing quest list. Magia already has its own rows.\n var quest=voice.querySelector(\".commonFrame3.quest\"),other=0,nums=\"①②③④⑤⑥⑦⑧⑨⑩\";\n if(quest){\n  var groups={};\n  if(window.CNOfflineHost&&window.CNOfflineHost.galleryVoices){\n   groups=JSON.parse(window.CNOfflineHost.galleryVoices(Number(id)));\n  }\n  view.cnBattleGroups=groups;\n  Object.keys(captions).sort(function(x,y){return Number(x.split(\"_\").pop())-Number(y.split(\"_\").pop());}).forEach(function(key){\n   var entry=captions[key],button=wrap.querySelector('[data-archive-voice=\"'+key+'\"]');\n   if(!button){\n    var label=entry[0];\n    if(label.indexOf(\"卡片 \")===0){label=\"战斗语音\"+(nums[other]||String(other+1));other++;}\n    else label=label.replace(/ (10|[1-9])$/,function(_,n){return nums[Number(n)-1];});\n    button=a.doc.createElement(\"div\");button.className=\"commonFrame4 voiceBtn\";\n    button.setAttribute(\"data-battle-cue\",key);button.textContent=label;quest.appendChild(button);\n   }\n   // Keep only missing captions beside their own playable keys.\n   if(groups[key]!==2){\n    var row=a.doc.createElement(\"p\");row.setAttribute(\"data-battle-text\",key);\n    row.style.cssText=\"margin:0 26px 8px;text-align:left;white-space:pre-line;line-height:1.5\";\n    row.textContent=entry[1];button.parentNode.insertBefore(row,button.nextSibling);\n   }\n  });\n  var credit=a.doc.createElement(\"p\");credit.setAttribute(\"data-battle-credit\",\"\");\n  credit.textContent=\"战斗语音字幕：沙漏\";credit.style.cssText=\"line-height:1.5;text-align:center\";quest.appendChild(credit);\n }\n}\n\n"
       },
       {
         "start": 16050,
         "end": 16116,
         "replacement": "if(!a.isScrolled()){var cs=b.currentTarget.dataset.cnCostumeSlot;if(cs!==undefined&&(cs!==String(this.model.toJSON().charaId)+this.live2dId||cnCostumeVoiceBanksV1[cs]!==this.voicePrefixNo||!this.el.contains(b.currentTarget)))return;var e=this.model.toJSON().charaId,f=\"vo_char_\""
+      },
+      {
+        "start": 17115,
+        "end": 17115,
+        "replacement": "var battle=b.currentTarget.dataset.battleCue;\nif(battle!==undefined){\n var lines=cnHourglassCaptions[String(e)];\n if(!cnRarityDefault(this)||!lines||!Object.prototype.hasOwnProperty.call(lines,battle)||!this.el.contains(b.currentTarget))return;\n f=battle;\n}\n"
+      },
+      {
+        "start": 17286,
+        "end": 17286,
+        "replacement": "if((battle!==undefined||acue)&&cnHourglassCaptions[e]&&cnHourglassCaptions[e][f]&&!(this.cnBattleGroups&&this.cnBattleGroups[f]))g=true;"
       }
     ]
   },
   {
     "path": "js/view/collection/CollectionDetailView.js",
     "before": "eb39b715dbb51ffae8898078ddf18d49bb8e1ffa7ed4a4dc301a592b60754827",
-    "after": "d15b8f4358f9bc75e2a5cb87032ac640545a2fd8915f3c2ade02a6a45ac1e6a5",
+    "after": "f249ec99aac1b29aa7fc3124990c8f3a2558c552fa36ad8086353e603c2f2139",
     "edits": [
       {
         "start": 4231,
         "end": 4262,
         "replacement": "var cnCostumeVoiceBanksV1={\"100103\":\"03\",\"100104\":\"04\",\"100150\":\"50\",\"100153\":\"53\",\"100202\":\"02\",\"100250\":\"50\",\"100251\":\"51\",\"100303\":\"03\",\"100350\":\"50\",\"100351\":\"51\",\"100352\":\"52\",\"100354\":\"54\",\"100402\":\"02\",\"100451\":\"51\",\"100452\":\"52\",\"100502\":\"02\",\"100503\":\"03\",\"100550\":\"50\",\"100552\":\"52\",\"100650\":\"50\",\"100651\":\"51\",\"100702\":\"02\",\"100750\":\"50\",\"100850\":\"50\",\"100851\":\"51\",\"100950\":\"50\",\"100951\":\"51\",\"101051\":\"51\",\"101150\":\"50\",\"101152\":\"52\",\"101250\":\"50\",\"101402\":\"02\",\"101450\":\"50\",\"101550\":\"50\",\"101551\":\"51\",\"101651\":\"51\",\"101750\":\"50\",\"101850\":\"50\",\"101951\":\"51\",\"102105\":\"05\",\"102106\":\"06\",\"102202\":\"02\",\"102203\":\"03\",\"102250\":\"50\",\"102303\":\"03\",\"102350\":\"50\",\"102402\":\"02\",\"102403\":\"03\",\"102502\":\"02\",\"102551\":\"51\",\"102602\":\"02\",\"102650\":\"50\",\"102651\":\"51\",\"102702\":\"02\",\"102750\":\"50\",\"102751\":\"51\",\"102850\":\"50\",\"102950\":\"50\",\"103050\":\"50\",\"103150\":\"50\",\"103250\":\"50\",\"103350\":\"50\",\"103450\":\"50\",\"103550\":\"50\",\"103650\":\"50\",\"103902\":\"02\",\"103903\":\"03\",\"103950\":\"50\",\"103951\":\"51\",\"104050\":\"50\",\"104051\":\"51\",\"104201\":\"01\",\"104202\":\"02\",\"104203\":\"03\",\"104204\":\"04\",\"105302\":\"02\",\"110201\":\"01\",\"110202\":\"02\",\"110401\":\"01\",\"110701\":\"01\",\"110702\":\"02\",\"111201\":\"01\",\"111202\":\"02\",\"111801\":\"01\",\"111802\":\"02\",\"112101\":\"01\",\"112102\":\"02\",\"113701\":\"01\",\"113702\":\"02\",\"113902\":\"02\",\"120150\":\"50\",\"120151\":\"51\",\"120152\":\"52\",\"120301\":\"01\",\"120302\":\"02\",\"120901\":\"01\",\"120902\":\"02\",\"121003\":\"03\",\"121004\":\"04\",\"130101\":\"01\",\"130102\":\"02\",\"140101\":\"01\",\"140102\":\"02\",\"180101\":\"01\",\"180102\":\"02\",\"200151\":\"51\",\"200152\":\"52\",\"200350\":\"50\",\"200352\":\"52\",\"200451\":\"51\",\"200452\":\"52\",\"200550\":\"50\",\"200551\":\"51\",\"200553\":\"53\",\"200602\":\"02\",\"200650\":\"50\",\"200651\":\"51\",\"200653\":\"53\",\"200750\":\"50\",\"200751\":\"51\",\"210250\":\"50\",\"210251\":\"51\",\"210252\":\"52\",\"210401\":\"01\",\"210402\":\"02\",\"210701\":\"01\",\"210702\":\"02\",\"220350\":\"50\",\"250001\":\"01\",\"300250\":\"50\",\"300251\":\"51\",\"300351\":\"51\",\"300651\":\"51\",\"300750\":\"50\",\"300850\":\"50\",\"301051\":\"51\",\"301150\":\"50\",\"301151\":\"51\",\"301550\":\"50\",\"301650\":\"50\",\"301950\":\"50\",\"302551\":\"51\",\"302850\":\"50\",\"302950\":\"50\",\"303051\":\"51\",\"303250\":\"50\",\"303350\":\"50\",\"303551\":\"51\",\"303751\":\"51\",\"304650\":\"50\",\"304651\":\"51\",\"304750\":\"50\",\"304950\":\"50\",\"305251\":\"51\",\"305350\":\"50\",\"305701\":\"01\",\"305850\":\"50\",\"305950\":\"50\",\"350101\":\"01\",\"350102\":\"02\",\"350301\":\"01\",\"350302\":\"02\",\"350303\":\"03\",\"350401\":\"01\",\"350402\":\"02\",\"350501\":\"01\",\"350502\":\"02\",\"350503\":\"03\",\"390101\":\"01\",\"390201\":\"01\",\"402150\":\"50\",\"402250\":\"50\",\"402350\":\"50\",\"402450\":\"50\",\"402451\":\"51\",\"402650\":\"50\",\"412103\":\"03\"};\nfunction cnCostumeActionsV1(view){\n var pane=view.el.querySelector('#charaVoice .home');if(!pane)return;\n var prior=pane.querySelectorAll('[data-cn-costume-slot]');for(var j=0;j<prior.length;j++)pane.removeChild(prior[j]);\n var id=String(view.model.toJSON().charaId)+view.live2dId;\n if(!cnCostumeVoiceBanksV1[id]||cnCostumeVoiceBanksV1[id]!==view.voicePrefixNo)return;\n [['32','GvG 语音'],['41','隐藏点击语音']].forEach(function(row){\n   if(pane.querySelector('[data-voice=\"'+row[0]+'\"]'))return;\n   var el=a.doc.createElement('div');el.className='commonFrame4 voiceBtn';el.setAttribute('data-voice',row[0]);el.setAttribute('data-cn-costume-slot',id);el.textContent=row[1];pane.appendChild(el);\n });\n}\nfunction cnRarityRefresh(view){\n  cnCostumeActionsV1(view);"
+      },
+      {
+        "start": 4263,
+        "end": 4263,
+        "replacement": "  var battle=view.el.querySelectorAll(\"#charaVoice [data-battle-cue],#charaVoice [data-battle-text],#charaVoice [data-battle-credit]\");\n  var visible=cnRarityDefault(view);\n  for(var n=0;n<battle.length;n++)battle[n].style.display=visible?\"\":\"none\";\n"
       },
       {
         "start": 44826,
@@ -105,9 +205,51 @@
         "replacement": "(!cnArchiveBits[String(id)]&&!cnHourglassCaptions[String(id)])"
       },
       {
+        "start": 45845,
+        "end": 47399,
+        "replacement": "var captions=cnHourglassCaptions[String(id)];\nif(captions){\n // Add only verified recordings to the existing quest list. Magia already has its own rows.\n var quest=voice.querySelector(\".commonFrame3.quest\"),other=0,nums=\"①②③④⑤⑥⑦⑧⑨⑩\";\n if(quest){\n  var groups={};\n  if(window.CNOfflineHost&&window.CNOfflineHost.galleryVoices){\n   groups=JSON.parse(window.CNOfflineHost.galleryVoices(Number(id)));\n  }\n  view.cnBattleGroups=groups;\n  Object.keys(captions).sort(function(x,y){return Number(x.split(\"_\").pop())-Number(y.split(\"_\").pop());}).forEach(function(key){\n   var entry=captions[key],button=wrap.querySelector('[data-archive-voice=\"'+key+'\"]');\n   if(!button){\n    var label=entry[0];\n    if(label.indexOf(\"卡片 \")===0){label=\"战斗语音\"+(nums[other]||String(other+1));other++;}\n    else label=label.replace(/ (10|[1-9])$/,function(_,n){return nums[Number(n)-1];});\n    button=a.doc.createElement(\"div\");button.className=\"commonFrame4 voiceBtn\";\n    button.setAttribute(\"data-battle-cue\",key);button.textContent=label;quest.appendChild(button);\n   }\n   // Keep only missing captions beside their own playable keys.\n   if(groups[key]!==2){\n    var row=a.doc.createElement(\"p\");row.setAttribute(\"data-battle-text\",key);\n    row.style.cssText=\"margin:0 26px 8px;text-align:left;white-space:pre-line;line-height:1.5\";\n    row.textContent=entry[1];button.parentNode.insertBefore(row,button.nextSibling);\n   }\n  });\n  var credit=a.doc.createElement(\"p\");credit.setAttribute(\"data-battle-credit\",\"\");\n  credit.textContent=\"战斗语音字幕：沙漏\";credit.style.cssText=\"line-height:1.5;text-align:center\";quest.appendChild(credit);\n }\n}\n\n"
+      },
+      {
         "start": 51112,
         "end": 51178,
         "replacement": "if(!a.isScrolled()){var cs=b.currentTarget.dataset.cnCostumeSlot;if(cs!==undefined&&(cs!==String(this.model.toJSON().charaId)+this.live2dId||cnCostumeVoiceBanksV1[cs]!==this.voicePrefixNo||!this.el.contains(b.currentTarget)))return;var e=this.model.toJSON().charaId,f=\"vo_char_\""
+      },
+      {
+        "start": 52177,
+        "end": 52177,
+        "replacement": "var battle=b.currentTarget.dataset.battleCue;\nif(battle!==undefined){\n var lines=cnHourglassCaptions[String(e)];\n if(!cnRarityDefault(this)||!lines||!Object.prototype.hasOwnProperty.call(lines,battle)||!this.el.contains(b.currentTarget))return;\n f=battle;\n}\n"
+      },
+      {
+        "start": 52348,
+        "end": 52348,
+        "replacement": "if((battle!==undefined||acue)&&cnHourglassCaptions[e]&&cnHourglassCaptions[e][f]&&!(this.cnBattleGroups&&this.cnBattleGroups[f]))g=true;"
+      }
+    ]
+  },
+  {
+    "path": "js/view/collection/CollectionDetailView.js",
+    "before": "d15b8f4358f9bc75e2a5cb87032ac640545a2fd8915f3c2ade02a6a45ac1e6a5",
+    "after": "f249ec99aac1b29aa7fc3124990c8f3a2558c552fa36ad8086353e603c2f2139",
+    "edits": [
+      {
+        "start": 7508,
+        "end": 7508,
+        "replacement": "  var battle=view.el.querySelectorAll(\"#charaVoice [data-battle-cue],#charaVoice [data-battle-text],#charaVoice [data-battle-credit]\");\n  var visible=cnRarityDefault(view);\n  for(var n=0;n<battle.length;n++)battle[n].style.display=visible?\"\":\"none\";\n"
+      },
+      {
+        "start": 54577,
+        "end": 56131,
+        "replacement": "var captions=cnHourglassCaptions[String(id)];\nif(captions){\n // Add only verified recordings to the existing quest list. Magia already has its own rows.\n var quest=voice.querySelector(\".commonFrame3.quest\"),other=0,nums=\"①②③④⑤⑥⑦⑧⑨⑩\";\n if(quest){\n  var groups={};\n  if(window.CNOfflineHost&&window.CNOfflineHost.galleryVoices){\n   groups=JSON.parse(window.CNOfflineHost.galleryVoices(Number(id)));\n  }\n  view.cnBattleGroups=groups;\n  Object.keys(captions).sort(function(x,y){return Number(x.split(\"_\").pop())-Number(y.split(\"_\").pop());}).forEach(function(key){\n   var entry=captions[key],button=wrap.querySelector('[data-archive-voice=\"'+key+'\"]');\n   if(!button){\n    var label=entry[0];\n    if(label.indexOf(\"卡片 \")===0){label=\"战斗语音\"+(nums[other]||String(other+1));other++;}\n    else label=label.replace(/ (10|[1-9])$/,function(_,n){return nums[Number(n)-1];});\n    button=a.doc.createElement(\"div\");button.className=\"commonFrame4 voiceBtn\";\n    button.setAttribute(\"data-battle-cue\",key);button.textContent=label;quest.appendChild(button);\n   }\n   // Keep only missing captions beside their own playable keys.\n   if(groups[key]!==2){\n    var row=a.doc.createElement(\"p\");row.setAttribute(\"data-battle-text\",key);\n    row.style.cssText=\"margin:0 26px 8px;text-align:left;white-space:pre-line;line-height:1.5\";\n    row.textContent=entry[1];button.parentNode.insertBefore(row,button.nextSibling);\n   }\n  });\n  var credit=a.doc.createElement(\"p\");credit.setAttribute(\"data-battle-credit\",\"\");\n  credit.textContent=\"战斗语音字幕：沙漏\";credit.style.cssText=\"line-height:1.5;text-align:center\";quest.appendChild(credit);\n }\n}\n\n"
+      },
+      {
+        "start": 61121,
+        "end": 61121,
+        "replacement": "var battle=b.currentTarget.dataset.battleCue;\nif(battle!==undefined){\n var lines=cnHourglassCaptions[String(e)];\n if(!cnRarityDefault(this)||!lines||!Object.prototype.hasOwnProperty.call(lines,battle)||!this.el.contains(b.currentTarget))return;\n f=battle;\n}\n"
+      },
+      {
+        "start": 61292,
+        "end": 61292,
+        "replacement": "if((battle!==undefined||acue)&&cnHourglassCaptions[e]&&cnHourglassCaptions[e][f]&&!(this.cnBattleGroups&&this.cnBattleGroups[f]))g=true;"
       }
     ]
   },
@@ -1113,7 +1255,7 @@
   {
     "path": "js/event/dailytower/EventDailyTowerTop.js",
     "before": "0b924d28d7ac97687af12bda2ce4dbb72e6e881edfed62530dfd77cf321572ed",
-    "after": "a0fdf7a1f4a03d507b3d4fb44f8d45670c5163361e6e34b44a816ed94e8333b8",
+    "after": "8cc1db853d205bc4d7e4b8323b7484ff9053cafaa8d34193a4c84e4d6c7b06a4",
     "edits": [
       {
         "start": 4356,
@@ -1134,6 +1276,11 @@
         "start": 6813,
         "end": 6813,
         "replacement": ")"
+      },
+      {
+        "start": 8460,
+        "end": 8469,
+        "replacement": "(function(u,rows){var s=u.section,e=s.eventId,f=(4000+e)*100+90;if([1010,1021,1028,1030,1040,1045,1054].indexOf(e)<0||s.sectionId!==f+1||s.parameter!=='DAILYTOWERTYPE=CHALLENGE'||typeof u.cnSameEditionChallengeAfter==='number'||!u.userId||rows.length!==2)return s;var v=rows[0]===u?rows[1]:rows[0],p=v&&v.section;return p&&v.userId===u.userId&&v.cnEarlierChallengeCaption===true&&v.canPlay===true&&v.sectionId===f&&p.sectionId===f&&p.eventId===e&&p.parameter===s.parameter?p:s;})(f,g[a])"
       },
       {
         "start": 8786,

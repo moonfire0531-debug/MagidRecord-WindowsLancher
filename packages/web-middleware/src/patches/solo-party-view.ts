@@ -106,5 +106,19 @@ export function applySoloPartyView(input: Buffer): Buffer {
   }
 
   const result = Buffer.from(s, 'utf8');
-  return sha256Hex(result) === entry.want ? result : input;
+  if (sha256Hex(result) !== entry.want) return input;
+  if (entry.kind !== 1) return result;
+  // The four visible positions are rebuilt first. The hidden card must
+  // follow the support when the player moves it; keep its gear and leader.
+  const end = 'else delete next[k];});return next;};';
+  const at = s.indexOf(end);
+  if (at < 0 || at !== s.lastIndexOf(end)) return input;
+  return Buffer.from(
+    s
+      .split(end)
+      .join(
+        "else delete next[k];});if(Number.isInteger(next.questPositionHelper))next['questPositionId'+dest]=next.questPositionHelper;return next;};"
+      ),
+    'utf8'
+  );
 }

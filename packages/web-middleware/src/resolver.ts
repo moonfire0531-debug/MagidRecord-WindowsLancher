@@ -8,6 +8,7 @@ import {
   mergeEventBanners,
   type TextLocalizationMapping,
 } from './patches/announcements';
+import { resolveGalleryVoiceModes } from './patches/gallery-voices';
 import { handlesInGameDataGuard } from './patches/in-game-data-guard';
 import { mightTransformPath, runWebMiddlewarePipeline } from './patches/pipeline';
 import {
@@ -15,7 +16,7 @@ import {
   getRemainingDisplayBootstrapScript,
 } from './patches/remaining-display';
 import { TransformCache } from './transform-cache';
-import type { AssetResolver, AssetResolverOptions, AssetResponse } from './types';
+import type { AssetResolver, AssetResolverOptions, AssetResponse, NativeDirectoryEntry } from './types';
 import { ZipVfs, type ZipVfsStats } from './zip-vfs';
 
 /**
@@ -86,6 +87,8 @@ function rerunEventItemArt(relPath: string): string | null {
     case 'resource/image_web/common/treasure/event/event_dailytower_1117_key_close.png':
     case 'resource/image_web/common/treasure/event/event_dailytower_1117_key_open.png':
       return relPath.replace('_1117_', '_1080_');
+    case 'resource/image_web/item/event/event_singleraid_1109_exchange_1.png':
+      return 'resource/image_web/item/event/event_singleraid_1008_exchange_1.png';
     case 'resource/image_web/item/event/event_dailytower_1127_key.png':
     case 'resource/image_web/item/event/event_dailytower_1127_exchange_1.png':
     case 'resource/image_web/common/icon/event/icon_event_dailytower_1127_key_f.png':
@@ -122,7 +125,7 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
     path.join(apkMagia, 'shared-localization', 'files', 'magica'),
     path.join(supplements, 'frontend-supplement', 'files'),
     path.join(apkOffline, 'frontend'),
-    // High-priority targeted native repairs shipped with v1.7.7 APK (e.g. matsuri-motion0, font-char-repair)
+    // High-priority targeted native repairs shipped with v1.8.2 APK (e.g. matsuri-motion0, font-char-repair)
     path.join(apkOffline, 'matsuri-motion0', 'files', 'madomagi'),
     path.join(apkOffline, 'font-char-repair', 'files', 'madomagi'),
     path.join(apkOffline, 'atlas-repair', 'files', 'madomagi'),
@@ -208,6 +211,53 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
       return readRawLayer(`resource/${rel}`);
     }
     return null;
+  }
+
+  function listNativeDirectory(dirRelPath: string): NativeDirectoryEntry[] {
+    const rel = normalizeNativeRel(dirRelPath);
+    if (rel === null) return [];
+    const candidates = [rel];
+    if (!rel.startsWith('resource/')) {
+      candidates.push(`resource/${rel}`);
+    }
+    const found = new Map<string, boolean>();
+    for (const base of candidates) {
+      const prefix = base ? (base.endsWith('/') ? base : `${base}/`) : '';
+      // 1. Scan ZipVfs virtual index
+      for (const key of zipVfs.listKeys(prefix)) {
+        const rest = key.slice(prefix.length);
+        if (!rest) continue;
+        const slash = rest.indexOf('/');
+        if (slash >= 0) {
+          const dirName = rest.slice(0, slash);
+          if (dirName) found.set(dirName, true);
+        } else if (!found.has(rest)) {
+          found.set(rest, false);
+        }
+      }
+      // 2. Scan disk roots (single level, non-recursive)
+      for (const root of lookupRoots) {
+        const dirPath = prefix ? path.join(root, prefix) : root;
+        try {
+          const stat = fs.statSync(dirPath);
+          if (!stat.isDirectory()) continue;
+          const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+          for (const entry of entries) {
+            if (!entry.name || entry.name.startsWith('.')) continue;
+            if (entry.isDirectory()) {
+              found.set(entry.name, true);
+            } else if (entry.isFile() && !found.has(entry.name)) {
+              found.set(entry.name, false);
+            }
+          }
+        } catch {
+          // directory does not exist in this layer
+        }
+      }
+    }
+    return [...found.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, isDir]) => ({ name, isDir }));
   }
 
   /**
@@ -530,8 +580,34 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
       return {
         status: 200,
         mime: 'application/json; charset=utf-8',
-        body: Buffer.from(JSON.stringify({ webBranch: 'MAGIA-Windows 1.7.7' }), 'utf8'),
+        body: Buffer.from(JSON.stringify({ webBranch: 'MAGIA-Windows 1.8.2' }), 'utf8'),
         sourceLayer: 'middleware-debug-branch',
+      };
+    }
+
+    // 3c. Explicit branch event atlas & banner routing from native layer (CNOfflineFiles.java:246-253)
+    if (
+      rel === 'resource/image_native/scene/event/evt_branch_anime0.png' ||
+      rel === 'resource/image_native/scene/event/evt_branch_anime180.png' ||
+      rel === 'resource/image_native/scene/event/evt_branch_anime190.png' ||
+      rel === 'resource/image_native/bg/web/web_ev_1032_202510.png'
+    ) {
+      const atlasHit = readNativeResource(rel);
+      if (atlasHit && atlasHit.body.length > 0) {
+        return {
+          status: 200,
+          mime: 'image/png',
+          body: atlasHit.body,
+          sourceLayer: `${atlasHit.sourceLayer}+branch-atlas`,
+        };
+      }
+      return {
+        status: 404,
+        mime: 'application/json; charset=utf-8',
+        body: Buffer.from(
+          JSON.stringify({ resultCode: 'error', errorCode: 'offline_resource_missing', path: rel }),
+          'utf8'
+        ),
       };
     }
 
@@ -702,12 +778,18 @@ export function createAssetResolver(options: AssetResolverOptions): AssetResolve
     return zipVfs.stats;
   }
 
+  function getGalleryVoices(owner: number): string {
+    return resolveGalleryVoiceModes(owner, readNativeResource);
+  }
+
   return {
     resolveMagica,
     resolveLicenseHtml,
     hasNativeResource,
     readNativeResource,
+    listNativeDirectory,
     resolveBase64FallbackPath,
+    getGalleryVoices,
     getCatalogPath: () => path.join(apkOffline, 'catalog.json'),
     getCalendarPath: () => path.join(apkOffline, 'calendar.json'),
     lookupRoots,

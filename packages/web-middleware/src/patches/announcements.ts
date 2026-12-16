@@ -40,7 +40,9 @@ const TITLES_SCRIPT = `/* Only the three reviewed offline banner surfaces; image
     for(var j=0;j<(news||[]).length;j++)if(String(news[j].id)===String(id)&&plain(news[j].subject))return plain(news[j].subject);
     return specials[p]||'';
   }
-  function bind(img,label,kind,archive){
+  // The original IMG (including its original link, classes and animation) owns
+  // both the artwork and the alt text. Never create a sibling, frame or button.
+  function bind(img,label,kind,archive,passive){
     if(!label)return;img.alt=label;
     if(img.__cnOfflineBannerAlt)return;img.__cnOfflineBannerAlt=true;
     var keys=['width','height','font-size','text-align','display'],saved=null,alternate=false;
@@ -51,10 +53,13 @@ const TITLES_SCRIPT = `/* Only the three reviewed offline banner surfaces; image
       if(broken){img.style.display='inline-block';img.style.fontSize='14px';img.style.textAlign='center';}
     }
     function restore(){if(!saved)return;keys.forEach(function(k,i){if(saved[i][0])img.style.setProperty(k,saved[i][0],saved[i][1]);else img.style.removeProperty(k);});saved=null;}
+    var originalPath=passive?pathname(img):'/magica/resource/image_web/banner/announce/banner_0426_s.png';
     function fail(){
-      if(archive&&!alternate&&pathname(img)==='/magica/resource/image_web/banner/announce/banner_0426_s.png'){
+      if(archive&&!alternate&&pathname(img)===originalPath){
         alternate=true;putBox(false);img.style.objectFit='contain';img.src=archive;return;
       }
+      // No supported offline destination and no artwork: do not leave a broken hotspot.
+      if(passive&&img.parentNode===passive){if(passive.parentNode)passive.parentNode.removeChild(passive);return;}
       putBox(true);
     }
     img.addEventListener('error',fail);img.addEventListener('load',function(){
@@ -65,17 +70,101 @@ const TITLES_SCRIPT = `/* Only the three reviewed offline banner surfaces; image
     });
     if(img.complete&&!img.naturalWidth&&img.getAttribute('src'))fail();
   }
+  // 1077 has no matching route or dated offline catalog for these exact editions.
+  // Confirm path, link, window and side slot, not just an image number reused by later editions.
+  var inactiveSide={
+    376:["0351","#/RegularEventTop","2020-03-04 15:00:00","2020-03-16 14:59:59","心魔战 振动的海蓝宝石之踵"],
+    433:["0385","#/RegularEventTop","2020-05-22 15:10:00","2020-06-03 14:59:59","心魔战 顺从的红宝石之脐"],
+    466:["0399","#CampaignQuizTop","2020-08-17 15:10:00","2020-09-07 14:59:59","魔法纪录奇迹问答"],
+    536:["0448","#/CampaignBoxGachaTop","2020-12-28 15:00:00","2021-01-19 14:59:59","2021年御神签箱"],
+    629:["0492","#/CampaignSummerMissionTop","2021-06-28 15:10:00","2021-08-13 14:59:59","夏日任务"],
+    743:["0553","#/CampaignBoxGachaTop","2022-01-11 00:00:00","2022-01-18 14:59:59","时女拾遗物语 御神签箱"],
+    880:["0617","#CampaignQuizTop","2022-08-22 15:10:00","2022-09-05 14:59:59","魔法纪录奇迹问答"],
+    962:["0643","#/CampaignBoxGachaTop","2023-01-10 15:00:00","2023-01-17 14:59:59","新春☆初梦Scramble 御神签箱"],
+    1142:["0721","#/CampaignBoxGachaTop","2024-01-01 00:00:00","2024-01-19 14:59:59","新年龙突猛进！御神签箱"]
+  };
+  // Exact source descriptions only. Never change the shared data, image or destination.
+  // Suffix, link, original dates, announcement flag, original text, Chinese IMG alt.
+  var sideTitles={
+    585:["0470","#/CampaignSumoTop","2021-04-01 00:00:00","2021-04-14 14:59:59",false,"マジカル紙相撲 鏡場所","魔法纸相扑 镜界赛场"],
+    674:["0515","#/MissionTop/1251","2021-09-13 15:10:00","2021-09-21 23:59:59",false,"ミッションストーリー【お月見はゆらねむパジャマパーティー】","任务剧情【赏月就要在熟睡的睡衣派对】"],
+    702:["0532","#/MissionTop","2021-11-12 00:00:00","2021-11-19 23:59:59",true,"正直になりたい神楽燦","神乐灿想要变得直率"],
+    784:["0578","#/CampaignSumoTop","2022-04-01 00:00:00","2022-04-18 14:59:59",false,"相撲豪華版","相扑豪华版"],
+    1002:["0656","#/CampaignSumoTop","2024-03-25 16:00:00","2024-03-25 16:10:00",false,"相撲超豪華版","相扑超豪華版"],
+    1241:["0748","#/EventWitchExchangePage","2024-07-12 15:00:00","2024-07-19 14:59:59",false,"右上：アリナのアトリエ ストーリー追加ミニバナー","右上：阿莉娜的工作室 追加剧情小横幅"]
+  };
   window.__cnOfflineBannerTitles={
     home:function(root,rows){var images=root.querySelectorAll('img.mypageBanner');for(var j=0;j<images.length;j++)bind(images[j],title(images[j],rows,[]),'Carousel');},
     side:function(root,row){var img=root.querySelector('img');if(!img)return;var label=plain(row.description),archive=null;
+      var entry=sideTitles[row.bannerId];
+      if(entry&&window.__MAGIA_OFFLINE_DOCUMENT__===true&&typeof row.bannerId==='number'&&
+          row.showMypageSub===true&&row.showMypage===false&&row.showAnnounce===entry[4]&&
+          row.outerBannerLink===''&&!row.announcementId&&row.description===entry[5]&&
+          row.imagePath==='/magica/resource/image_web/banner/announce/banner_'+entry[0]&&
+          row.bannerLink===entry[1]&&row.startAt===entry[2]&&row.endAt===entry[3]&&
+          root.getAttribute('data-href')===entry[1]&&pathname(img)===row.imagePath+'_s.png')label=entry[6];
       if(row.bannerId===513&&row.imagePath==='/magica/resource/image_web/banner/announce/banner_0426'&&row.bannerLink==='#/MissionTop'){
         archive='/magica/resource/image_web/announcement_archive/54d4c33b0c9a42065767ca2d29a1622584fefc7df8693f3f842310ae5c08c6e1.png';
         if(label==='ストーリーミッション')label='剧情任务';
-      }bind(img,label,'Side',archive);},
+      }
+      var spec=inactiveSide[row.bannerId],passive=null;
+      if(spec&&row.showMypageSub===true&&row.imagePath==='/magica/resource/image_web/banner/announce/banner_'+spec[0]&&
+          row.bannerLink===spec[1]&&row.startAt===spec[2]&&row.endAt===spec[3]&&
+          root.getAttribute('data-href')===spec[1]&&pathname(img)===row.imagePath+'_s.png'){
+        // The original image remains. There must be no linkBtn, delegated tap, sound or input lock.
+        root.classList.remove('linkBtn','TE','se_decide');root.removeAttribute('data-href');
+        passive=root;
+        if(!label||/[ぁ-ヿ]/.test(label))label=spec[4];
+        if(row.bannerId===466)archive='/magica/resource/image_web/announcement_archive/da08d5e411642b578c6a6a6eb8de3645c88a5f66403a44c3dc43db6e81c7b9a6.png';
+        if(row.bannerId===376||row.bannerId===433)archive=row.imagePath+'_m.png';
+      }
+      bind(img,label,'Side',archive,passive);},
     announce:function(root,rows,news){var images=root.querySelectorAll('#announceBannerArea .pickUpEvent img');for(var j=0;j<images.length;j++)bind(images[j],title(images[j],rows,news),'Announce');}
   };
 })();
 `;
+
+// Keep original art and swipes. Suppress only the out-of-window delegated tap.
+const SELECTION_WINDOW = `(function(v,env,control){
+if(window.__MAGIA_OFFLINE_DOCUMENT__!==true)return;
+var home=control.getPageJson(),main=home.cnHistoricalSelectionWindow,more=home.cnHistoricalSelectionWindows;
+if(!main||home.cnHistoricalOrdinaryActivityOff===true)return;
+function bind(p){
+var map=p.bannerLink==='#EventSingleRaidTop'||p.bannerLink==='#/EventSingleRaidTop',pre=home.cnHistoricalBannerPreview;
+var daily=p.bannerLink==='#/EventDailyTowerTop'||(p.eventId===1091&&p.bannerId===387&&p.bannerLink==='#/EventDailyTowerTop\\t');
+if(pre&&(pre.bannerId!==p.bannerId||pre.imagePath!==p.imagePath||pre.bannerLink!==p.bannerLink||
+   (!map&&(pre.openWallMs!==p.openWallMs||[180,265,460].indexOf(p.bannerId)<0))))return;
+function timestamp(n){return typeof n==='number'&&isFinite(n)&&Math.floor(n)===n;}
+if(!timestamp(p.openWallMs)||!timestamp(p.closeWallMs)||!timestamp(p.selectedAt)||p.openWallMs>=p.closeWallMs)return;
+var rows=v.model||[],row=null,node=null,i;
+for(i=0;i<rows.length;i++){
+ var r=rows[i];if(!r||r.bannerId!==p.bannerId)continue;
+ if(row||r.showMypage!==true||r.startAt!==p.startAt||r.endAt!==p.endAt||r.outerBannerLink||
+    (p.eventId===1121&&p.bannerId===542?r.announcementId!==2239:!!r.announcementId)||
+    r.imagePath!==p.imagePath||r.bannerLink!==p.bannerLink||(!map&&!daily&&!/^#\\/Event(Tower|Accomplish)Top$/.test(r.bannerLink)))return;
+ row=r;
+}
+if(!row)return;
+var imgs=v.el.querySelectorAll('img.mypageBanner.linkBtn.se_decide'),src=row.imagePath+'_m.png',href=row.bannerLink;
+for(i=0;i<imgs.length;i++){
+ if(imgs[i].getAttribute('src')!==src||imgs[i].getAttribute('data-href')!==href)continue;
+ if(node)return;node=imgs[i];
+}
+if(!node)return;
+node.addEventListener(env.cgti,function(){
+ var at=Math.max(Date.now(),p.selectedAt);
+ if(at<p.closeWallMs&&(map||pre||at>=p.openWallMs))return;
+ if(node.getAttribute('src')!==src||node.getAttribute('data-href')!==href||
+    !node.classList.contains('linkBtn')||!node.classList.contains('se_decide'))return;
+ node.classList.remove('linkBtn');node.classList.remove('se_decide');
+ setTimeout(function(){if(node.getAttribute('src')===src&&node.getAttribute('data-href')===href){
+  node.classList.add('linkBtn');node.classList.add('se_decide');
+ }},0);
+},true);
+}
+bind(main);
+if(Array.isArray(more))for(var j=0;j<more.length;j++)if(more[j]&&more[j].bannerId!==main.bannerId)bind(more[j]);
+})(this,a,h);`;
 
 const PREVIEW_CLICK = `(function(v,env,control){var p=control.getPageJson().cnHistoricalBannerPreview;
 if(!p||typeof p.openWallMs!=='number'||!isFinite(p.openWallMs))return;
@@ -95,6 +184,28 @@ else{new env.PopupClass({title:'活动预告',content:'本期活动将于 '+p.op
 },true);break;}
 })(this,a,h);`;
 
+function displayOnlyLinks(notice: boolean): string {
+  const rows = notice ? 'a' : 'c';
+  const lib = notice ? 'k' : 'g';
+  return (
+    `if(window.__MAGIA_OFFLINE_DOCUMENT__===true${notice ? '&&this.readDay<Infinity' : ''})` +
+    `${rows}=${rows}.map(function(r){` +
+    `if(!r||r.announcementId||r.outerBannerLink${notice ? '||r.showAnnounce!==true' : ''})return r;` +
+    "var path='/magica/resource/image_web/banner/announce/banner_';" +
+    "var retired=r.bannerLink==='#/RegularEventTop'&&(" +
+    '(r.bannerId===328&&r.showMypage===true&&r.showMypageSub===false&&r.showAnnounce===true&&' +
+    "r.imagePath===path+'0314'&&r.startAt==='2019-12-26 15:10:00'&&r.endAt==='2019-12-31 14:59:59')" +
+    (notice
+      ? '||(r.bannerId===376&&r.showMypage===false&&r.showMypageSub===true&&' +
+        "r.imagePath===path+'0351'&&r.startAt==='2020-03-04 15:00:00'&&r.endAt==='2020-03-16 14:59:59')"
+      : '') +
+    ');var summer=r.bannerId===863&&r.showMypage===true&&r.showMypageSub===false&&' +
+    "r.imagePath===path+'0604'&&r.startAt==='2022-07-29 15:10:00'&&r.endAt==='2022-08-29 14:59:59'&&" +
+    "r.bannerLink==='#/CampaignSummerMissionTop';" +
+    `return retired||summer?${lib}.extend({},r,{bannerLink:''}):r;});`
+  );
+}
+
 export function applyResilientBannerScript(relPath: string, script: string): string {
   if (!script || script.startsWith('/* CN_OFFLINE_BANNER_TITLES_V2 */')) return script;
   const hash = sha256Hex(Buffer.from(script, 'utf8'));
@@ -112,6 +223,8 @@ export function applyResilientBannerScript(relPath: string, script: string): str
       .join(
         "if(h.getPageJson().cnHistoricalArenaMissionBannerOff===true)c=c.map(function(r){return r.bannerId===25&&r.imagePath==='/magica/resource/image_web/banner/announce/banner_0018'&&r.bannerLink==='#/EventArenaMissionTop'&&!r.announcementId&&!r.outerBannerLink?g.extend({},r,{bannerLink:''}):r});this.$el.html(this.template({model:c,"
       )
+      .split('this.$el.html(this.template({model:c,')
+      .join(`${displayOnlyLinks(false)}this.$el.html(this.template({model:c,`)
       .split('this.bannaerLength=this.el.getElementsByClassName')
       .join(
         'window.__cnOfflineBannerTitles&&window.__cnOfflineBannerTitles.home(this.el,this.model);this.bannaerLength=this.el.getElementsByClassName'
@@ -121,12 +234,14 @@ export function applyResilientBannerScript(relPath: string, script: string): str
         'window.__cnOfflineBannerTitles&&window.__cnOfflineBannerTitles.side(f,b),a.doc.getElementById("sideBigBtns").appendChild(f),c=!0'
       )
       .split('return this},bannerTouch:function')
-      .join(`${PREVIEW_CLICK}return this},bannerTouch:function`);
+      .join(`${SELECTION_WINDOW}${PREVIEW_CLICK}return this},bannerTouch:function`);
   } else if (
     relPath === 'js/view/system/AnnounceView.js' &&
     hash === '5692d3147da283bba87a73904fb1b69e765c4c2d9973a136b9ef18082703c2c6'
   ) {
     out = out
+      .split('this.$el.html(this.template({model:this.newestList,')
+      .join(`${displayOnlyLinks(true)}this.$el.html(this.template({model:this.newestList,`)
       .split('this.el.style.width="100%"')
       .join(
         'window.__cnOfflineBannerTitles&&window.__cnOfflineBannerTitles.announce(this.el,a,this.model);this.el.style.width="100%"'

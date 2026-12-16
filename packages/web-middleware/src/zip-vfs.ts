@@ -188,6 +188,18 @@ export class ZipVfs {
     return this.entries.has(relPath);
   }
 
+  public listKeys(prefix = ''): string[] {
+    const result: string[] = [];
+    if (!prefix) {
+      for (const key of this.entries.keys()) result.push(key);
+      return result;
+    }
+    for (const key of this.entries.keys()) {
+      if (key.startsWith(prefix)) result.push(key);
+    }
+    return result;
+  }
+
   public read(relPath: string): { data: Buffer; packName: string } | null {
     const entry = this.entries.get(relPath);
     if (!entry) return null;

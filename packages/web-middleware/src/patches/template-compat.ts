@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /**
- * Migrated from Android CNOfflineTemplateCompat.java (synced to v1.7.7).
- * Covers 25+ frontend modules including 1.7.6-1.7.7 additions:
+ * Migrated from Android CNOfflineTemplateCompat.java (synced to v1.8.2).
+ * Covers 25+ frontend modules including 1.7.6-1.8.2 additions:
  *   - archivePanelCompat (RetainedSelectionEntry.js)
- *   - dailyTowerShopLink (EventDailyTowerTop.html)
- *   - mainQuestPage (MainQuestView.js)
- *   - materialQuestEntry (QuestListPartsView.js)
+ *   - dailyTowerShopLink (EventDailyTowerTop.html, regex guard)
+ *   - lostRecordBranch + summerParts (EventBranchTop.js/html)
+ *   - arenaMissionResultScript local result restore (EventArenaMissionResult.js)
+ *   - diaryRerunBadgeWindow + ordinaryAccomplishBadge (GlobalMenuView.js)
+ *   - RegularEventGroupBattleTop.js null challenge guard
+ *   - ajaxControl.js cnUnconfirmedResult (500/504 compose/patrol prompt)
  */
 import { countOccurrences, occursOnce, sha256Hex } from '../hash';
 
@@ -19,7 +22,8 @@ export function archivePanelCompat(source: Buffer): Buffer {
 
 export function dailyTowerShopLink(html: string): string {
   const link = '<div class="shopLinkBtn se_decide TE linkBtn" data-href="#/ShopTop/<%= shopId %>"></div>';
-  const guard = '<% if(Number(eventId)!==1199 || Number(shopId)>0){ %>';
+  const guard = '<% if(/^[1-9][0-9]*$/.test(String(shopId))){ %>';
+  if (html.includes('<% if(Number(eventId)!==1199 || Number(shopId)>0){ %>')) return html;
   if (
     html.includes(guard) ||
     countOccurrences(html, link) !== 1 ||
@@ -269,7 +273,32 @@ export function handlesLostRecordBranch(relPath: string): boolean {
   return relPath === 'js/event/branch/EventBranchTop.js' || relPath === 'template/event/branch/EventBranchTop.html';
 }
 
-export function lostRecordBranch(relPath: string, text: string): string {
+function summerParts(page: string, nl: string): string {
+  const change = '          this.el.className = "partChange";';
+  const init = `      mapInit: function()${nl}      {${nl}        if(LR.accepts(h)){${nl}          f.eventMaster=h;${nl}          z();`;
+  const mount = `          },u);${nl}          a.androidKeyStop=false;this.initFlag=true;`;
+  const restored = mount.replace('},u);', '},u,m);');
+  if (!page.includes(change) || !page.includes(init) || (!page.includes(mount) && !page.includes(restored))) {
+    return page;
+  }
+  const remount =
+    `          if(h.eventId===1058&&LR.accepts(h)){${nl}` +
+    `            if(p){p.removeView();p=null;}${nl}` +
+    `            u=null;m=m===1?2:1;H();${nl}` +
+    `            this.partChangeRender();this.el.className='';${nl}` +
+    `            this.$('#EventBranch').addClass('lr-local-map');${nl}` +
+    `            r=w=false;this.mapInit(true);return;${nl}` +
+    `          }${nl}`;
+  return page
+    .split(change)
+    .join(remount + change)
+    .split(init)
+    .join(init.replace('function()', 'function(remount)').replace('z();', 'if(!remount)z();'))
+    .split(mount)
+    .join(restored);
+}
+
+function lostRecordBranchBase(relPath: string, text: string): string {
   if (!handlesLostRecordBranch(relPath)) return text;
   const changes: Array<[string, string]> =
     relPath === 'js/event/branch/EventBranchTop.js'
@@ -376,6 +405,46 @@ export function lostRecordBranch(relPath: string, text: string): string {
   return result;
 }
 
+export function lostRecordBranch(relPath: string, text: string): string {
+  const old = lostRecordBranchBase(relPath, text);
+  if (!old || !handlesLostRecordBranch(relPath)) return old;
+  const changes: ReadonlyArray<readonly [string, string]> = relPath.endsWith('.js')
+    ? [
+        [
+          "\n            if(p){p.removeView();p=null;}r=false;a.removeClass(a.doc.querySelector('#questDetail'),'open');\n",
+          "\n            if(p){p.removeView();p=null;}r=false;a.removeClass(a.doc.querySelector('#questDetail'),'open');if(LR.accepts(h))a.removeClass(a.doc.querySelector('.chartCautionText'),'show');\n",
+        ],
+        [
+          "      else d.changeBg(\"web_black.jpg\");\n      a.setStyle(J + K + (LR.accepts(h)?LR.css:''));\n",
+          "      else d.changeBg([1049,1083].includes(+h.eventId)?\"web_ev_1049_23011.ExportJson\":\"web_black.jpg\");\n      a.setStyle(J + K + (LR.accepts(h)?([1049,1083].includes(+h.eventId)?LR.recordCss:LR.css):''));\n",
+        ],
+        [
+          '          b.cnLocalMap=LR.accepts(h);\n',
+          "          b.cnLocalMap=LR.accepts(h);\n          if(b.cnLocalMap&&[1049,1083].includes(+h.eventId)){\n            var type=k.point.cnArchiveCharaId?'剧情':k.point.cnNodeLabel.indexOf('自由')===0?'自由':'挑战';\n            b.recordTypeTitle=type;\n          }\n",
+        ],
+      ]
+    : [
+        [
+          "\t<% var bgQuestStyle     = model.cnLocalMap ? '' : 'background: url(/magica/resource/image_web/event/branch/' + model.eventId + '/bg_quest_' + model.branchCharaId + '.png) left top no-repeat;' %>\n",
+          "\t<% var bgQuestStyle     = model.cnLocalMap && !((model.recordTypeTitle || model.eventId===1058) && model.branchCharaId) ? '' : 'background: url(/magica/resource/image_web/event/branch/' + model.eventId + '/bg_quest_' + model.branchCharaId + '.png) left top no-repeat;' %>\n",
+        ],
+        [
+          '\t\t<%= model.pointModel.point.title %>\n',
+          '\t\t<%= model.recordTypeTitle || model.pointModel.point.title %>\n',
+        ],
+      ];
+  const crlf = old.includes('\r\n');
+  let out = old;
+  for (const [rawFrom, rawTo] of changes) {
+    const from = crlf ? rawFrom.replace(/\n/g, '\r\n') : rawFrom;
+    const to = crlf ? rawTo.replace(/\n/g, '\r\n') : rawTo;
+    const i = out.indexOf(from);
+    if (i < 0 || i !== out.lastIndexOf(from) || out.includes(to)) return old;
+    out = out.slice(0, i) + to + out.slice(i + from.length);
+  }
+  return relPath.endsWith('.js') ? summerParts(out, crlf ? '\r\n' : '\n') : out;
+}
+
 export function arenaMissionResultScript(script: string): string {
   const marker = 'cnOfflineArenaMissionHistoryV1';
   const before =
@@ -387,7 +456,37 @@ export function arenaMissionResultScript(script: string): string {
     `      if (this.model.eventModel && this.model.eventModel.eventId === 1006 && this.model.eventModel.cnOfflineArenaMission === true) {${nl}` +
     `        a.historyArr = this.model.nowCleared ? ["MyPage", "EventArenaMissionTop"] : ["MyPage", "EventArenaMissionTop", "EventArenaMissionStage/" + this.model.playedStageModel.stageId];${nl}` +
     `      } else {${nl}${before}${nl}      }`;
-  return script.split(before).join(after);
+  const projected = script.split(before).join(after);
+  // Restore only the original local result and its existing exit, never a playable match.
+  if (sha256Hex(Buffer.from(script, 'utf8')) !== 'c9754b9c9e8fc4daf1715db5eefce991401e6ff3c1011b9cce888f3a03309371') {
+    return projected;
+  }
+  const stage = '      this.model.playedStageModel = a.eventArenaMissionStage;';
+  const header = 'this.model.oldUserEventArenaMission = a.userEventArenaMission;';
+  const exit =
+    'this.backLink = this.model.nowCleared ? "#/EventArenaMissionTop" : "#/EventArenaMissionStage/" + this.model.playedStageModel.stageId';
+  if (!projected.includes(stage) || !projected.includes(header) || !projected.includes(exit)) return projected;
+  return projected
+    .split(stage)
+    .join(
+      `      var cnLast = h.getPageJson().cnOfflineMissionResult, cnPlayed = this.model.userQuestBattleResultList;${nl}` +
+        `      if (!this.model.eventModel || this.model.eventModel.eventId !== 1006 || this.model.eventModel.cnOfflineArenaMission !== true ||${nl}` +
+        `          !cnLast || !cnPlayed || cnPlayed.length !== 1 || cnLast.id !== cnPlayed[0].id) cnLast = null;${nl}` +
+        '      this.model.playedStageModel = cnLast ? cnLast.beforeStage : a.eventArenaMissionStage;'
+    )
+    .split(header)
+    .join('this.model.oldUserEventArenaMission = cnLast ? cnLast.beforeHeader : a.userEventArenaMission;')
+    .split(exit)
+    .join(
+      `${exit};${nl}` +
+        `      if (cnLast && cnLast.route === "home") {${nl}` +
+        `        a.historyArr = ["MyPage"];${nl}` +
+        `        this.backLink = "#/MyPage";${nl}` +
+        `      } else if (cnLast && cnLast.route === "event") {${nl}` +
+        `        a.historyArr = ["MyPage", "EventArenaMissionTop"];${nl}` +
+        `        this.backLink = "#/EventArenaMissionTop";${nl}` +
+        '      }'
+    );
 }
 
 export function arenaMissionStageScript(script: string): string {
@@ -515,19 +614,43 @@ function christmasRerunHomeBadge(js: string): string {
     );
 }
 
+function diaryRerunBadgeWindow(original: string, js: string): string {
+  const site = 'd=null,d=b.eventList.filter(function(a,b){if("TOWER"==a.eventType||"DAILYTOWER"==a.eventType';
+  if (js.includes('cnDiaryBadgeTime') || !occursOnce(js, site)) return js;
+  if (original.length !== 29643 && original.length !== 28533) return js;
+  const hex = sha256Hex(Buffer.from(original, 'utf8'));
+  if (
+    hex !== 'ce060736e18448449c641b9ed88ad06354068d5875461780484f4de12bb01533' &&
+    hex !== 'e6094bf6c032f3a89f3ceae67a71e114b633b0b1c990559fee24ac0c5c0b04db'
+  ) {
+    return js;
+  }
+  const gate =
+    'cnDiaryBadgeTime=b.currentTime,d=null,d=b.eventList.filter(function(a,b){' +
+    "if(a.eventId===1035&&a.eventType==='TOWER'&&!a.cnOfflineForced&&!a.cnOfflineOriginalPeriod&&a.startAt==='2018/09/10 15:10:00'" +
+    "&&a.endAt==='2018/09/18 14:59:59'&&a.closeAt==='2018/09/25 15:00:00'" +
+    "&&typeof cnDiaryBadgeTime==='string'&&/^2018\\x2f09\\x2f(?:1[89]|2[0-5]) (?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/.test(cnDiaryBadgeTime)" +
+    '&&cnDiaryBadgeTime>a.endAt&&cnDiaryBadgeTime<=a.closeAt)return false;' +
+    'if("TOWER"==a.eventType||"DAILYTOWER"==a.eventType';
+  return js.split(site).join(gate);
+}
+
 function ordinaryAccomplishBadge(js: string): string {
   const site = 'v[this.eventType]&&(this.el.dataset.href=v[this.eventType]);';
   if (js.includes('CN_ORDINARY_ACCOMPLISH_BADGE') || !js.includes('ACCOMPLISH:"#/RegularEventAccomplishTop"') || !occursOnce(js, site)) {
     return js;
   }
   const add =
-    '/*CN_ORDINARY_ACCOMPLISH_BADGE*/if(this.model.get("eventType")==="ACCOMPLISH"&&!this.model.get("regularEventType")&&[1019,1027,1042,1085,1106].indexOf(this.model.get("eventId"))!==-1){this.el.dataset.href="#/EventAccomplishTop";var mark=this.el.querySelector(".endAtText");if(mark){var hint=mark.ownerDocument.createElement("span");hint.className="cnSelectionHint";hint.textContent=this.model.get("cnSelectionReview")===true?"只读回看":"选关查看";hint.style.cssText="position:absolute;bottom:2px;left:17px;width:94px;line-height:17px;text-align:center;color:white;background:#57445a;border-radius:8px;font-size:13px;pointer-events:none;z-index:100";this.el.appendChild(hint);}this.el.setAttribute("aria-label",(this.model.get("name")||"活动")+" · 仅查看选关");}';
+    '/*CN_ORDINARY_ACCOMPLISH_BADGE*/if(this.model.get("eventType")==="ACCOMPLISH"&&!this.model.get("regularEventType")&&[1019,1027,1042,1085,1106].indexOf(this.model.get("eventId"))!==-1){this.el.dataset.href="#/EventAccomplishTop";this.el.setAttribute("aria-label",(this.model.get("name")||"活动"));}';
   return js.split(site).join(site + add);
 }
 
 export function groupBattle(relPath: string, text: string): string {
   if (relPath === 'js/view/user/GlobalMenuView.js') {
-    return christmasRerunHomeBadge(ordinaryAccomplishBadge(witchBadgeHitboxScript(apMenuClockScript(resumePageContract(text)))))
+    return diaryRerunBadgeWindow(
+      text,
+      christmasRerunHomeBadge(ordinaryAccomplishBadge(witchBadgeHitboxScript(apMenuClockScript(resumePageContract(text)))))
+    )
       .split('c=b>d?c+" open":c+" close"')
       .join('c=b>=d?c+" open":c+" close"')
       .split('d<g&&d>f||d<l&&d>h?')
@@ -540,7 +663,21 @@ export function groupBattle(relPath: string, text: string): string {
       .join('b<h&&b>=e?');
   }
   if (relPath === 'js/regularEvent/groupBattle/RegularEventGroupBattleTop.js') {
-    return text
+    let out = text;
+    const list = 'return a.challenge.groupId==b&&!a.receivedAt';
+    const badge = 'return a.challenge.groupId==c';
+    if (
+      countOccurrences(out, list) === 1 &&
+      countOccurrences(out, badge) === 1 &&
+      sha256Hex(Buffer.from(out, 'utf8')) === 'ce05778ca01d8b87ead55681587b9d890fea245a13a1b819386bc0374f67520c'
+    ) {
+      out = out
+        .split(list)
+        .join('return a&&a.challenge&&a.challenge.groupId==b&&!a.receivedAt')
+        .split(badge)
+        .join('return a&&a.challenge&&a.challenge.groupId==c');
+    }
+    return out
       .split('b>g?v="close"')
       .join('b>=g?v="close"')
       .split('this.dailyIndex=1')
@@ -1135,6 +1272,53 @@ export function recoveryTopScript(script: string): string {
   return out;
 }
 
+function tutorialPreparationFormationScript(script: string): string {
+  const marker = '/*CN_OFFLINE_TUTORIAL_PREPARATION_V1*/';
+  const anchor = 'a.responseSetStorage(response);var section=a.storage.userSectionList.findWhere({sectionId:row.questBattle.sectionId})';
+  if (script.includes(marker) || !script.includes('t.offlineRestartQuest=function(response)') || !occursOnce(script, anchor)) {
+    return script;
+  }
+  return script
+    .split(anchor)
+    .join(
+      `a.responseSetStorage(response);${marker}if(response.offlineTutorialPreparation===true){require(['js/util/TutorialUtil.js'],function(tutorial){a.tutorialUtil=tutorial;a.tutorialId=tutorial.getResumeId();tutorial.tutorialResume();});return;}var section=a.storage.userSectionList.findWhere({sectionId:row.questBattle.sectionId})`
+    );
+}
+
+function ordinaryArenaPreparationFormationScript(script: string): string {
+  const marker = '/*CN_OFFLINE_ARENA_PREPARATION_V1*/';
+  const anchor = 'prm=response.offlineRecoveryStartParams;if(!row||!prm||prm.questBattleId!==row.questBattleId';
+  if (script.includes(marker) || !occursOnce(script, anchor)) return script;
+  return script
+    .split(anchor)
+    .join(
+      `prm=response.offlineRecoveryStartParams;${marker}if(response.offlineArenaPreparation===true){var arenaRow=response.userArenaBattleResultList&&response.userArenaBattleResultList[0];if(!row||!arenaRow||!prm||row.battleType!=='ARENA'||arenaRow.userQuestBattleResultId!==row.id||arenaRow.arenaBattleType!==prm.arenaBattleType||arenaRow.opponentUserId!==prm.opponentUserId||['FREE_RANK','SIMULATE'].indexOf(prm.arenaBattleType)<0)throw Error('offline_recovery_state_mismatch');a.responseSetStorage(response);a.resumeData=null;a.androidKeyStop=true;a.acpTimeCure&&(clearInterval(a.acpTimeCure),a.acpTimeCure=null);a.globalMenuView&&a.globalMenuView.trigger('removeView');h.setWebView(false);$("#commandDiv").on('nativeCallback',function(event,data){$("#commandDiv").off();data&&data.webData&&a.responseSetStorage(data.webData);location.href='#/QuestBackground';});h.startArena({questId:row.id,replayId:row.replayId,resultUrl:'/magica/index.html#/ArenaResult',retireUrl:prm.arenaBattleType==='FREE_RANK'?'/magica/index.html#/ArenaFreeRank':'/magica/index.html#/ArenaSimulate',tips:{type:2}});return;}if(!row||!prm||prm.questBattleId!==row.questBattleId`
+    );
+}
+
+function missionPreparationFormationScript(script: string): string {
+  const hook = 'if(response.offlineArenaPreparation===true){';
+  if (script.includes('if(response.offlineArenaMissionPreparation===true){') || !occursOnce(script, hook)) {
+    return script;
+  }
+  return script
+    .split(hook)
+    .join(
+      `if(response.offlineArenaMissionPreparation===true){var er=response.userEventArenaMissionBattleResultList&&response.userEventArenaMissionBattleResultList[0],ar=response.userArenaBattleResultList&&response.userArenaBattleResultList[0];if(!row||!er||!ar||!prm||row.battleType!=='ARENA_EVENT'||er.eventId!==1006||er.stageId!==Number(prm.stageId)||er.userQuestBattleResultId!==row.id||ar.userQuestBattleResultId!==row.id||ar.arenaBattleType!=='EVENT'||ar.opponentUserId!==prm.opponentUserId)throw Error('offline_recovery_state_mismatch');a.responseSetStorage(response);a.resumeData=null;a.androidKeyStop=true;a.acpTimeCure&&(clearInterval(a.acpTimeCure),a.acpTimeCure=null);a.globalMenuView&&a.globalMenuView.trigger('removeView');h.setWebView(false);$('#commandDiv').on('nativeCallback',function(event,data){$('#commandDiv').off();data&&data.webData&&a.responseSetStorage(data.webData);location.href='#/QuestBackground';});h.startArena({questId:row.id,replayId:row.replayId,resultUrl:'/magica/index.html#/EventArenaMissionResult',retireUrl:'/magica/index.html#/EventArenaMissionTop',tips:{type:2}});return;}${hook}`
+    );
+}
+
+function arenaPreparationFormationScript(script: string): string {
+  const out = missionPreparationFormationScript(ordinaryArenaPreparationFormationScript(script));
+  const hook = 'if(response.offlineArenaMissionPreparation===true){';
+  if (out.includes('if(response.offlineRankingPreparation===') || !occursOnce(out, hook)) return out;
+  return out
+    .split(hook)
+    .join(
+      `if(response.offlineRankingPreparation==='ORIGINAL_ARENA_RANKING'||response.offlineRankingPreparation==='LOCAL_ARENA_RANKING'){var ar=response.userArenaBattleResultList&&response.userArenaBattleResultList[0],local=response.offlineRankingPreparation==='LOCAL_ARENA_RANKING';if(!row||!ar||!prm||row.battleType!=='ARENA'||row.questBattleStatus!=='CREATED'||ar.userQuestBattleResultId!==row.id||ar.userId!==row.userId||ar.arenaBattleStatus!=='CREATED'||ar.arenaBattleType!=='RANKING'||prm.arenaBattleType!=='RANKING'||ar.opponentUserId!==prm.opponentUserId||ar.arenaBattleOpponentTeamType!==prm.arenaBattleOpponentTeamType||local!==(response.cnOfflineRanking===true)||local&&(!row.replayId||row.replayId!==ar.replayId))throw Error('offline_recovery_state_mismatch');a.responseSetStorage(response);a.resumeData=null;a.androidKeyStop=true;a.acpTimeCure&&(clearInterval(a.acpTimeCure),a.acpTimeCure=null);a.globalMenuView&&a.globalMenuView.trigger('removeView');h.setWebView(false);$('#commandDiv').on('nativeCallback',function(event,data){$('#commandDiv').off();data&&data.webData&&a.responseSetStorage(data.webData);location.href='#/QuestBackground';});h.startArena({questId:row.id,replayId:row.replayId,resultUrl:'/magica/index.html#/EventArenaRankingResult',retireUrl:'/magica/index.html#/EventArenaRankingTop',tips:{type:2}});return;}${hook}`
+    );
+}
+
 export function recoveryFormationScript(script: string): string {
   let out = script;
   const hash = sha256Hex(Buffer.from(out, 'utf8'));
@@ -1152,7 +1336,21 @@ export function recoveryFormationScript(script: string): string {
       .split(from)
       .join('!("extermination"===c.deckCatType&&"EXTERMINATION"===a.questBattleModel.questType)&&' + from);
   }
-  return out;
+  const marker = '/*CN_OFFLINE_PENDING_RECOVERY_V1*/';
+  if (out.includes(marker)) return arenaPreparationFormationScript(tutorialPreparationFormationScript(out));
+  const tail = ';return t});';
+  if (!occursOnce(out, tail) || (contextFormation === 0 && !out.includes('I=function(c)')) || !out.includes('function G(c)')) {
+    return out;
+  }
+  return arenaPreparationFormationScript(
+    tutorialPreparationFormationScript(
+      out
+        .split(tail)
+        .join(
+          `;${marker}t.offlineRestartQuest=function(response){var row=response.userQuestBattleResultList[0],prm=response.offlineRecoveryStartParams;if(!row||!prm||prm.questBattleId!==row.questBattleId||prm.deckType!==row.deckType)throw Error('offline_recovery_state_mismatch');a.responseSetStorage(response);var section=a.storage.userSectionList.findWhere({sectionId:row.questBattle.sectionId}),progress=a.storage.userQuestBattleList.findWhere({questBattleId:row.questBattleId});if(!section||!progress)throw Error('offline_recovery_state_mismatch');section=section.toJSON();a.questBattleModel=JSON.parse(JSON.stringify(progress.toJSON()));a.questBattleModel.questBattle=row.questBattle;a.questBattleModel.questType=section.section.questType;a.questBattleModel.ap=row.questBattle.ap!==undefined?row.questBattle.ap:section.section.ap;a.questBattleModel.isLoop=false;a.resumeData=null;a.androidKeyStop=true;a.apiQuestPrm=JSON.parse(JSON.stringify(prm));a.questHelperId=prm.helperUserId||null;response.isLoop=false;$("#commandDiv").on("nativeCallback",function(event,data){$("#commandDiv").off();G(data);location.href="#/QuestBackground";});I(response);};return t});`
+        )
+    )
+  );
 }
 
 export function profileLifecycleAndWarmScript(relPath: string, script: string): string {
@@ -1192,7 +1390,7 @@ export function profileLifecycleAndWarmScript(relPath: string, script: string): 
         )
         .split(errAnchor)
         .join(
-          'if(cnPatrolHome)cnPatrolHome.pending=p;\na.error=function(a){\nif(cnPatrolHome && p===cnPatrolHome.pending && a.status===503 && !(a.responseJSON && a.responseJSON.resultCode==="maintenance") && c.location==="PatrolTop" && location.hash==="#/PatrolTop" && c.pageObj===cnPatrolHome.target && c.prevPageObj===cnPatrolHome.home && c.doc.getElementById("MyPage")===cnPatrolHome.root && c.historyArr[c.historyArr.length-1]==="PatrolTop"){\n a.collectionEntryRecovered=true;\n c.pageObj=cnPatrolHome.home;c.prevPageObj=null;p=cnPatrolHome.json;u=cnPatrolHome.pure;\n if(cnPatrolHome.old && cnPatrolHome.rows && !c.storage.userPatrolList){cnPatrolHome.old.reset(cnPatrolHome.rows,{silent:true});c.storage.userPatrolList=cnPatrolHome.old;}\n c.historyArr.pop();c.location="MyPage";collectionHistoryRestore("MyPage");\n f("#MyPage .linkBtn").each(function(){this.linkBtnFlg=false;});c.loading.hide();c.ready.hide();c.tapBlock(false);c.androidKeyStop=false;c.androidKeyForceStop=false;\n new c.PopupClass({title:"巡逻暂未打开",popupId:"resultCodeError",content:"巡逻页面加载失败。已返回主页，可以重试或进入其他页面。",closeBtnText:"关闭"});return;\n}\nif(collectionRecovery'
+          'if(cnPatrolHome)cnPatrolHome.pending=p;\na.error=function(a){\nif(cnPatrolHome && p===cnPatrolHome.pending && a.status===503 && !(a.responseJSON && a.responseJSON.resultCode==="maintenance") && c.location==="PatrolTop" && location.hash==="#/PatrolTop" && c.pageObj===cnPatrolHome.target && c.prevPageObj===cnPatrolHome.home && c.doc.getElementById("MyPage")===cnPatrolHome.root && c.historyArr[c.historyArr.length-1]==="PatrolTop"){\n a.collectionEntryRecovered=true;\n c.pageObj=cnPatrolHome.home;c.prevPageObj=null;p=cnPatrolHome.json;u=cnPatrolHome.pure;\n if(cnPatrolHome.old && cnPatrolHome.rows && !c.storage.userPatrolList){cnPatrolHome.old.reset(cnPatrolHome.rows,{silent:true});c.storage.userPatrolList=cnPatrolHome.old;}\n c.historyArr.pop();c.location="MyPage";collectionHistory.navigate("MyPage",{replace:true});location.replace("#/MyPage");\n f("#MyPage .linkBtn").each(function(){this.linkBtnFlg=false;});c.loading.hide();c.ready.hide();c.tapBlock(false);c.androidKeyStop=false;c.androidKeyForceStop=false;\n new c.PopupClass({title:"巡逻暂未打开",popupId:"resultCodeError",content:"巡逻页面加载失败。已返回主页，可以重试或进入其他页面。",closeBtnText:"关闭"});return;\n}\nif(collectionRecovery'
         );
     }
 
@@ -1224,7 +1422,7 @@ export function profileLifecycleAndWarmScript(relPath: string, script: string): 
       const reqAnchor = 'function w(a,b,e){';
       const compAnchor = 'if(b.collectionEntryRecovered)return;';
       if (occursOnce(out, reqAnchor) && occursOnce(out, compAnchor)) {
-        const fn =
+        let fn =
           'function cnP0RequestError(req,x){\n' +
           ' if(x.cnP0ErrorHandled)return true;\n' +
           ' if(window.__MAGIA_OFFLINE_DOCUMENT__!==true||!req||!x.responseJSON||x.responseJSON.resultCode!=="error"||(x.status!==409&&x.status!==503))return false;\n' +
@@ -1248,6 +1446,23 @@ export function profileLifecycleAndWarmScript(relPath: string, script: string): 
           ' new c.PopupClass({title:title,popupId:"resultCodeError",content:msg,canClose:true,closeBtnText:"返回首页"},null,null,function(){\n' +
           '  if(window.isBrowser&&window.isDebug){location.href="#/TopPage";location.reload();}else d.nativeReload("#/TopPage");\n' +
           ' });return true;\n}\n';
+        const unexpected =
+          '{title:"意外错误",popupId:"resultCodeError",content:"发生意外错误。\\x3cbr /\\x3e非常抱歉给您带来不便。["+a+"]",decideBtnText:"返回首页",canClose:!1}';
+        const popup = `new c.PopupClass(${unexpected},null,C)`;
+        if (countOccurrences(out, popup) === 1) {
+          fn +=
+            'function cnUnconfirmedResult(req,x,p){\n' +
+            ' if(window.__MAGIA_OFFLINE_DOCUMENT__!==true||!req||req.type!=="POST")return p;\n' +
+            ' var b=x.responseJSON;if(!b||b.resultCode!=="error")return p;\n' +
+            ' var timed=x.status===504&&b.errorCode==="offline_service_execution_timeout";\n' +
+            ' if(!timed&&!(x.status===500&&b.errorCode==="offline_dispatch_failed"))return p;\n' +
+            ' var u;try{u=new URL(req.url,location.href);}catch(e){return p;}if(u.origin!==location.origin)return p;\n' +
+            ' var piece=u.pathname==="/magica/api/userPiece/compose";if(!piece&&u.pathname!=="/magica/api/patrol/end")return p;\n' +
+            ' p.title=(piece?"记忆强化或界限突破":"巡逻领取")+"：结果未确认";\n' +
+            ' p.content=(timed?"离线处理超时":"未收到完整的操作结果")+"（"+x.status+"），操作可能已保存。<br>请返回首页，核对"+(piece?"记忆和材料":"巡逻队伍和奖励")+"后再决定是否重试。";\n' +
+            ' return p;\n}\n';
+          out = out.split(popup).join(`new c.PopupClass(cnUnconfirmedResult(arguments[2],b,${unexpected}),null,C)`);
+        }
         out = out
           .split(reqAnchor)
           .join(`${fn}${reqAnchor}if(cnP0RequestError(a,b))return;`)
