@@ -119,4 +119,76 @@ test('MediaDecoderService decodes real BGM HCA (with sample loop points), ACB SE
   assert.ok(opMovie && opMovie.ok, 'USM OP movie decode should succeed');
   assert.equal(opMovie.mime, 'video/webm');
   assert.ok(fs.statSync(opMovie.filePath).size > 1000000);
+
+  // 6. Real fullvoice lookup & decode (both with and without 'fullvoice/' prefix)
+  assert.equal(svc.hasVoice('section_101707/vo_full_101707-1-10'), true);
+  assert.equal(svc.hasVoice('fullvoice/section_101707/vo_full_101707-1-10'), true);
+  const fullVoA = await svc.decodeAudio('voice', 'section_101707/vo_full_101707-1-10');
+  assert.ok(fullVoA && fullVoA.ok, 'fullvoice decode without prefix should succeed');
+  assert.ok(fullVoA.durationSeconds > 0.2);
+  const fullVoB = await svc.decodeAudio('voice', 'fullvoice/section_101707/vo_full_101707-1-10');
+  assert.ok(fullVoB && fullVoB.ok, 'fullvoice decode with prefix should succeed');
+  assert.equal(fullVoB.fromCache, true);
+});
+
+test('MediaDecoderService supports bare .hca fallback (surround) and StoryMovieUnit 3-level movie lookup', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'magia-media-mock-'));
+  t.after(() => {
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  });
+
+  const virtualFiles = new Map([
+    ['resource/sound_native/surround/ambient_rain.ogg', Buffer.from('OggS-mock')],
+    ['resource/sound_native/fullvoice/section_999/vo_full_999.ogg', Buffer.from('OggS-fv')],
+    ['resource/sound_native/surround/bare_no_suffix.hca', Buffer.from('HCA-mock')],
+    ['resource/image_native/movie/story_clip.webm', Buffer.from('WEBM-story')],
+    ['resource/movie/char/story_clip.webm', Buffer.from('WEBM-char')],
+    ['resource/movie/other/fallback_clip.webm', Buffer.from('WEBM-other')],
+  ]);
+
+  const queried = [];
+  const mockResolver = {
+    hasNativeResource(relPath) {
+      queried.push(relPath);
+      return virtualFiles.has(relPath);
+    },
+    readNativeResource(relPath) {
+      queried.push(relPath);
+      const body = virtualFiles.get(relPath);
+      return body ? { body, sourceLayer: 'mock' } : null;
+    },
+  };
+
+  const svc = new MediaDecoderService({
+    resolver: mockResolver,
+    cacheDir,
+    vgmstreamPath: VGMSTREAM,
+  });
+
+  // fullvoice generic check
+  assert.equal(svc.hasVoice('section_999/vo_full_999'), true);
+  assert.equal(svc.hasVoice('fullvoice/section_999/vo_full_999'), true);
+  const fv = await svc.decodeAudio('voice', 'section_999/vo_full_999');
+  assert.ok(fv && fv.ok && fv.mime === 'audio/ogg');
+
+  // surround bare .hca probing order (_hca.hca first, then .hca)
+  queried.length = 0;
+  try {
+    await svc.decodeAudio('surround', 'bare_no_suffix');
+  } catch {
+    // vgmstream fails on mock HCA bytes — we only verify the lookup attempted both paths
+  }
+  assert.ok(queried.includes('resource/sound_native/surround/bare_no_suffix_hca.hca'));
+  assert.ok(queried.includes('resource/sound_native/surround/bare_no_suffix.hca'));
+
+  // StoryMovieUnit 3-level lookup: image_native/movie wins over movie/char and movie/other
+  assert.equal(svc.hasMovie('story_clip.usm'), true);
+  assert.equal(svc.hasMovie('fallback_clip.usm'), true);
+  assert.equal(svc.hasMovie('missing_clip.usm'), false);
+  const mov1 = await svc.decodeMovie('story_clip.usm');
+  assert.ok(mov1 && mov1.ok);
+  assert.equal(mov1.sourcePath, 'resource/image_native/movie/story_clip.webm');
+  const mov2 = await svc.decodeMovie('fallback_clip.usm');
+  assert.ok(mov2 && mov2.ok);
+  assert.equal(mov2.sourcePath, 'resource/movie/other/fallback_clip.webm');
 });

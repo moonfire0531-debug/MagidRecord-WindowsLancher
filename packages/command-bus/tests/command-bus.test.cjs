@@ -77,7 +77,7 @@ test('critical T1/T2/T3 audited code fixes are exact', () => {
   assert.equal(getStubSceneCallbackArg(351), undefined);
   assert.equal(getStubSceneCallbackArg(353), undefined);
   assert.equal(getStubSceneCallbackArg(361), undefined);
-  assert.equal(getStubSceneCallbackArg(331), 'OP020');
+  assert.equal(getStubSceneCallbackArg(331), 'prologue');
   assert.deepEqual(getStubSceneCallbackArg(263), { alternativeIdList: [] });
 
   // Ghost code 320 and pop code 233 must NOT be in AUTO_CALLBACK_SCENE_CODES

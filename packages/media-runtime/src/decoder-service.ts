@@ -85,17 +85,31 @@ export class MediaDecoderService {
   }
 
   /**
-   * Checks whether a voice asset exists in VFS (supports generic overrides + primary/fallback `.hca`).
+   * Checks whether a voice asset exists in VFS (supports generic overrides + primary/fallback `.hca`,
+   * including `voice/`, `fullvoice/`, and `sound_native/` relative keys).
    */
   public hasVoice(voiceName: string): boolean {
     const clean = sanitizeKey(voiceName);
     if (!clean) return false;
-    const base = clean.endsWith('_hca.hca') ? clean.slice(0, -8) : clean;
-    for (const g of GENERIC_AUDIO_EXTS) {
-      if (this.resolver.hasNativeResource(`resource/sound_native/voice/${base}${g.ext}`)) return true;
+    const base = clean.endsWith('_hca.hca')
+      ? clean.slice(0, -8)
+      : clean.endsWith('.hca')
+        ? clean.slice(0, -4)
+        : clean;
+    const dirs = [
+      'resource/sound_native/voice',
+      'resource/sound_native/fullvoice',
+      'resource/sound_native',
+    ];
+    for (const dir of dirs) {
+      for (const g of GENERIC_AUDIO_EXTS) {
+        if (this.resolver.hasNativeResource(`${dir}/${base}${g.ext}`)) return true;
+      }
     }
-    if (this.resolver.hasNativeResource(`resource/sound_native/voice/${base}_hca.hca`)) return true;
-    if (this.resolver.hasNativeResource(`resource/sound_native/${base}_hca.hca`)) return true;
+    for (const dir of dirs) {
+      if (this.resolver.hasNativeResource(`${dir}/${base}_hca.hca`)) return true;
+      if (this.resolver.hasNativeResource(`${dir}/${base}.hca`)) return true;
+    }
     return false;
   }
 
@@ -134,17 +148,28 @@ export class MediaDecoderService {
     return parts;
   }
 
+  private buildMovieCandidates(clean: string): string[] {
+    const candidates: string[] = [clean];
+    if (!clean.startsWith('resource/')) {
+      // StoryMovieUnit 3-level search order: image_native/movie -> movie/char -> movie/other
+      candidates.push(`resource/image_native/movie/${clean}`);
+      candidates.push(`resource/movie/char/${clean}`);
+      candidates.push(`resource/movie/other/${clean}`);
+    }
+    return candidates;
+  }
+
   public hasMovie(rawPath: string): boolean {
     const clean = sanitizeKey(rawPath);
     if (!clean) return false;
-    const stem = clean.endsWith('.usm') ? clean.slice(0, -4) : clean;
-    for (const g of GENERIC_VIDEO_EXTS) {
-      if (this.resolver.hasNativeResource(`${stem}${g.ext}`)) return true;
-    }
-    if (this.resolver.hasNativeResource(clean)) return true;
-    if (!clean.startsWith('resource/')) {
-      if (this.resolver.hasNativeResource(`resource/movie/other/${clean}`)) return true;
-      if (this.resolver.hasNativeResource(`resource/movie/char/${clean}`)) return true;
+    const candidates = this.buildMovieCandidates(clean);
+    for (const cand of candidates) {
+      const stem = cand.endsWith('.usm') ? cand.slice(0, -4) : cand;
+      for (const g of GENERIC_VIDEO_EXTS) {
+        if (this.resolver.hasNativeResource(`${stem}${g.ext}`)) return true;
+      }
+      if (this.resolver.hasNativeResource(cand)) return true;
+      if (!cand.endsWith('.usm') && this.resolver.hasNativeResource(`${cand}.usm`)) return true;
     }
     return false;
   }
@@ -172,10 +197,18 @@ export class MediaDecoderService {
       return this.decodeSeCue(cleanKey);
     }
 
-    const base = cleanKey.endsWith('_hca.hca') ? cleanKey.slice(0, -8) : cleanKey;
+    const base = cleanKey.endsWith('_hca.hca')
+      ? cleanKey.slice(0, -8)
+      : cleanKey.endsWith('.hca')
+        ? cleanKey.slice(0, -4)
+        : cleanKey;
     const dirMap: Record<Exclude<AudioTrackKind, 'se'>, readonly string[]> = {
       bgm: ['resource/sound_native/bgm'],
-      voice: ['resource/sound_native/voice', 'resource/sound_native'],
+      voice: [
+        'resource/sound_native/voice',
+        'resource/sound_native/fullvoice',
+        'resource/sound_native',
+      ],
       jingle: ['resource/sound_native/jingle'],
       surround: ['resource/sound_native/surround'],
     };
@@ -242,17 +275,19 @@ export class MediaDecoderService {
       }
     }
 
-    // 2. Locate CRIWARE .hca asset
+    // 2. Locate CRIWARE .hca asset (try both _hca.hca and bare .hca for surround/fullvoice compatibility)
     let hcaPath = '';
     let hcaHit: { body: Buffer; sourceLayer: string } | null = null;
     for (const dir of dirs) {
-      const candidate = `${dir}/${base}_hca.hca`;
-      const hit = this.resolver.readNativeResource(candidate);
-      if (hit) {
-        hcaPath = candidate;
-        hcaHit = hit;
-        break;
+      for (const candidate of [`${dir}/${base}_hca.hca`, `${dir}/${base}.hca`]) {
+        const hit = this.resolver.readNativeResource(candidate);
+        if (hit) {
+          hcaPath = candidate;
+          hcaHit = hit;
+          break;
+        }
       }
+      if (hcaHit) break;
     }
     if (!hcaHit) return null;
 
@@ -453,11 +488,7 @@ export class MediaDecoderService {
   }
 
   private async decodeMovieInternal(clean: string): Promise<DecodedMovieResult | null> {
-    const candidates: string[] = [clean];
-    if (!clean.startsWith('resource/')) {
-      candidates.push(`resource/movie/other/${clean}`);
-      candidates.push(`resource/movie/char/${clean}`);
-    }
+    const candidates = this.buildMovieCandidates(clean);
 
     // 1. Generic .mp4/.webm override check (expansion packs)
     for (const cand of candidates) {
@@ -504,12 +535,16 @@ export class MediaDecoderService {
     let sourcePath = '';
     let usmHit: { body: Buffer; sourceLayer: string } | null = null;
     for (const cand of candidates) {
-      const hit = this.resolver.readNativeResource(cand);
-      if (hit) {
-        sourcePath = cand;
-        usmHit = hit;
-        break;
+      const tries = cand.endsWith('.usm') ? [cand] : [cand, `${cand}.usm`];
+      for (const target of tries) {
+        const hit = this.resolver.readNativeResource(target);
+        if (hit) {
+          sourcePath = target;
+          usmHit = hit;
+          break;
+        }
       }
+      if (usmHit) break;
     }
     if (!usmHit) return null;
 

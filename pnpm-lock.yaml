@@ -260,6 +260,16 @@ importers:
         specifier: 6.5.10
         version: 6.5.10
 
+  packages/story-engine:
+    dependencies:
+      '@magia/stage-live2d':
+        specifier: workspace:*
+        version: link:../stage-live2d
+    devDependencies:
+      '@magia/web-middleware':
+        specifier: workspace:*
+        version: link:../web-middleware
+
   packages/web-middleware: {}
 
 packages:

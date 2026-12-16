@@ -433,7 +433,7 @@ export function getStubSceneCallbackArg(code: number): unknown {
     return { alternativeIdList: [] };
   }
   if (code === GameCommandCode.SCENE_PUSH_PROLOGUE) {
-    return 'OP020';
+    return 'prologue';
   }
   return undefined;
 }

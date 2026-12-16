@@ -1,0 +1,20 @@
+{
+  "name": "@magia/story-engine",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "Pure TypeScript isomorphic ADV story engine core (parsers, priority scheduler, 5-state TurnQueue, Action DSL, Prologue 7-step machine, resource resolver, StorySaveData, CN/JP layout)",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/story-engine.test.cjs tests/corpus-regression.test.cjs"
+  },
+  "dependencies": {
+    "@magia/stage-live2d": "workspace:*"
+  },
+  "devDependencies": {
+    "@magia/web-middleware": "workspace:*"
+  }
+}
