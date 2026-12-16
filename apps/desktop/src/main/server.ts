@@ -16,16 +16,20 @@ import {
   parseCocosPlist,
 } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
+import { createStoryStudioHandler, type StoryStudioHandler } from './story-studio';
 
 export interface DesktopServerOptions {
   host?: string;
   port?: number;
   repoRoot?: string;
+  runtimeAssetsDir?: string;
+  overridesDir?: string;
   rendererDir: string;
   resolver: AssetResolver;
   runtime: OfflineRuntimeManager;
   launcher?: LauncherController;
   mediaDecoder?: MediaDecoderService;
+  storyStudio?: StoryStudioHandler;
 }
 
 export interface RunningDesktopServer {
@@ -33,6 +37,7 @@ export interface RunningDesktopServer {
   readonly host: string;
   readonly port: number;
   readonly origin: string;
+  readonly storyStudio: StoryStudioHandler;
   close(): Promise<void>;
 }
 
@@ -96,6 +101,17 @@ export async function startDesktopAssetServer(
   const desktopLauncherDir = getDesktopShellDir();
   const vendorOverlayDir = getVendorOverlayDir();
   const repoRoot = options.repoRoot ? path.resolve(options.repoRoot) : path.resolve(rendererDir, '..', '..', '..', '..');
+  const runtimeAssetsDir = options.runtimeAssetsDir
+    ? path.resolve(options.runtimeAssetsDir)
+    : path.join(repoRoot, 'runtime-assets');
+  const storyStudio =
+    options.storyStudio ||
+    createStoryStudioHandler({
+      repoRoot,
+      runtimeAssetsDir,
+      overridesDir: options.overridesDir,
+      resolver: options.resolver,
+    });
 
   function resolveVendorBrowserBundle(kind: 'pixi' | 'live2d' | 'cubism-core'): string | null {
     if (kind === 'cubism-core') {
@@ -131,6 +147,24 @@ export async function startDesktopAssetServer(
     const pathname = parsed.pathname;
 
     try {
+      // Story Studio (映写台 · 剧情编辑器) static & VFS routes (both /_story-studio/* and root-relative)
+      if (storyStudio.isStudioPath(pathname, parsed.searchParams)) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
+        const rel = storyStudio.extractRelativePath(pathname, parsed.searchParams);
+        const out = rel ? storyStudio.handle(rel, parsed.searchParams) : { status: 404, mime: 'text/plain; charset=utf-8', body: Buffer.alloc(0) };
+        res.writeHead(out.status, {
+          'Content-Type': out.mime,
+          'Content-Length': req.method === 'HEAD' ? 0 : out.body.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(req.method === 'HEAD' ? undefined : out.body);
+        return;
+      }
+
       // Root redirects to Launcher or Dual-Layer shell
       if (pathname === '/' || pathname === '/index.html') {
         res.writeHead(302, { Location: options.launcher ? '/_launcher/desktop.html' : '/_shell/shell.html' });
@@ -159,6 +193,13 @@ export async function startDesktopAssetServer(
         if (pathname === '/_launcher/api/download' && req.method === 'POST' && options.launcher) {
           const body = (await readJsonBody(req)) as Record<string, unknown>;
           const snap = await options.launcher.handleDownloadAction(body as never);
+          sendJson(res, 200, snap);
+          return;
+        }
+        if (pathname === '/_launcher/api/story-studio' && req.method === 'POST' && options.launcher) {
+          const snap = await options.launcher.handleOverlayCommand(
+            JSON.stringify({ command: 'storyStudio', token: options.launcher.token })
+          );
           sendJson(res, 200, snap);
           return;
         }
@@ -607,6 +648,7 @@ export async function startDesktopAssetServer(
     host,
     port,
     origin,
+    storyStudio,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));

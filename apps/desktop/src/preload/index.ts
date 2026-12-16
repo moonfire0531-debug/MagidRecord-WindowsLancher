@@ -34,6 +34,9 @@ const offlineHostBridge = {
   reportFailure(code: string): void {
     syncCall('reportFailure', { code: String(code || '') });
   },
+  galleryVoices(owner: number): string {
+    return String(syncCall('galleryVoices', { owner: Number(owner) }) || '{}');
+  },
 };
 
 const desktopHostApi = {
@@ -43,6 +46,7 @@ const desktopHostApi = {
     ipcRenderer.invoke('magia:switchSession', opts),
   openLauncher: () => ipcRenderer.invoke('magia:openLauncher'),
   openSaveEditor: (slotId?: string) => ipcRenderer.invoke('magia:openSaveEditor', slotId),
+  openStoryStudio: () => ipcRenderer.invoke('magia:openStoryStudio'),
   getLauncherState: () => ipcRenderer.invoke('magia:launcher:state'),
   launcherCommand: (rawJson: string) => ipcRenderer.invoke('magia:launcher:command', rawJson),
   importLocalPack: (filePath?: string) => ipcRenderer.invoke('magia:launcher:importPack', filePath || ''),

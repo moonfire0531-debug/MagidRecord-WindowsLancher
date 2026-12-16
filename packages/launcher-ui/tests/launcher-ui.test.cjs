@@ -16,7 +16,7 @@ const BUNDLED_PROGRESS = path.join(RUNTIME_ASSETS, 'supplements', 'data', 'bundl
 const EXTERNAL_PACKS = path.join(RUNTIME_ASSETS, 'external-packs');
 const BINDING_PATH = path.join(RUNTIME_ASSETS, 'apk-extracted', 'assets', 'magia', 'current-resource-binding.json');
 
-test('LauncherController integrates real 1.7.7 calendar, 4-axis activityOverride, slot ops, and launch', async (t) => {
+test('LauncherController integrates real 1.8.2 calendar, 4-axis activityOverride, storyStudio, slot ops, and launch', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'magia-launcher-test-'));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
@@ -30,6 +30,7 @@ test('LauncherController integrates real 1.7.7 calendar, 4-axis activityOverride
   });
 
   let launchedReq = null;
+  let storyStudioOpened = 0;
   const ctrl = new LauncherController({
     slotLibrary,
     runtimeManager,
@@ -40,6 +41,9 @@ test('LauncherController integrates real 1.7.7 calendar, 4-axis activityOverride
     callbacks: {
       onLaunchGame: (req) => {
         launchedReq = req;
+      },
+      onOpenStoryStudio: () => {
+        storyStudioOpened += 1;
       },
     },
   });
@@ -116,4 +120,10 @@ test('LauncherController integrates real 1.7.7 calendar, 4-axis activityOverride
   assert.equal(launchedReq.slotId, newId);
   assert.equal(launchedReq.template, 'progress');
   assert.equal(launchedReq.ownQuestSupport, true);
+
+  // 5. Story Studio command invokes onOpenStoryStudio without touching active slot
+  await ctrl.handleOverlayCommand(
+    JSON.stringify({ version: 1, token: ctrl.token, command: 'storyStudio', preset: newId })
+  );
+  assert.equal(storyStudioOpened, 1);
 });

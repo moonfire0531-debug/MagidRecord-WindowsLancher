@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /**
- * Desktop host controller for the upstream 1.7.7 launcher overlay (vendor-overlay/)
+ * Desktop host controller for the upstream 1.8.2 launcher overlay (vendor-overlay/)
  * plus Windows desktop extensions (resource pack inventory/import, expansion guard,
- * save editor handoff, and CNHistoryReminderPolicy).
+ * save editor handoff, story-studio editor, and CNHistoryReminderPolicy).
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -49,6 +49,7 @@ export interface LauncherHostCallbacks {
   onLaunchGame: (req: LaunchRequest) => Promise<void> | void;
   onBackToGame?: () => Promise<void> | void;
   onOpenSaveEditor?: (slotId: string) => Promise<void> | void;
+  onOpenStoryStudio?: () => Promise<void> | void;
   onPickImportArchive?: () => Promise<string | null>;
   onPickExportArchive?: (suggestedName: string) => Promise<string | null>;
   onPickLocalPack?: () => Promise<string | null>;
@@ -602,6 +603,12 @@ export class LauncherController {
           await this.callbacks.onBackToGame();
         }
         return this.emitState();
+      }
+      case 'storyStudio': {
+        if (this.callbacks.onOpenStoryStudio) {
+          await this.callbacks.onOpenStoryStudio();
+        }
+        return this.getSnapshot();
       }
       default:
         return this.getSnapshot();

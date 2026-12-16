@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Desktop Game WebView Bridge (runs inside #gameFrame before runtime.js & start.js)
- * Strictly aligned with reverse-engineered T1/T2/T3 specs (libmadomagi_native.so v1.7.7).
+ * Strictly aligned with reverse-engineered T1/T2/T3 specs (libmadomagi_native.so v1.8.2).
  */
 (function (root) {
   'use strict';
@@ -49,7 +49,7 @@
   });
 
   root.g_sns = 'win-offline-user';
-  root.app_ver = '1.7.7';
+  root.app_ver = '1.8.2';
 
   // Bind CNOfflineHost synchronously to Electron's ipcRenderer.sendSync preload bridge in parent shell
   if (root.parent && root.parent !== root && root.parent.CNOfflineHost) {
@@ -264,8 +264,8 @@
       return;
     }
     if (codeNum === 21) {
-      root.app_ver = '1.7.7';
-      if (typeof root.appVersionGet === 'function') root.appVersionGet('1.7.7');
+      root.app_ver = '1.8.2';
+      if (typeof root.appVersionGet === 'function') root.appVersionGet('1.8.2');
       return;
     }
     if (codeNum === 22) {

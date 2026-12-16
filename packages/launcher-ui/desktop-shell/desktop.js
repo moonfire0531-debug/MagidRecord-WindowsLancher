@@ -398,6 +398,17 @@
     }
   }
 
+  document.getElementById('btnStoryStudio').addEventListener('click', async () => {
+    try {
+      if (window.magiaDesktop && typeof window.magiaDesktop.openStoryStudio === 'function') {
+        await window.magiaDesktop.openStoryStudio();
+      } else {
+        await apiPost('/_launcher/api/story-studio', {});
+      }
+    } catch (err) {
+      await showModal({ title: '打开映写台失败', message: String(err && err.message ? err.message : err) });
+    }
+  });
   document.getElementById('btnToggleDrawer').addEventListener('click', () => {
     drawer.hidden = !drawer.hidden;
   });

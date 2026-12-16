@@ -11,7 +11,7 @@ import type {
 
 export const KNOWN_PACKS: readonly PackDescriptor[] = [
   { fileName: 'cn_js_delta_v2.zip', category: 'js', required: true, description: 'JS 增量补丁包 (JSxx)' },
-  { fileName: 'cn_js_update_v2.zip', category: 'js', required: true, description: 'JS 全量基础包 (full104)' },
+  { fileName: 'cn_js_update_v2.zip', category: 'js', required: true, description: 'JS 全量基础包 (full104/full105)' },
   { fileName: 'cn_offline_delta.zip', category: 'offline', required: true, description: '离线增量补丁包 (Packxx)' },
   { fileName: 'cn_offline_update.zip', category: 'offline', required: true, description: '离线基础数据包 (Pack17)' },
   { fileName: 'cn_magica_resource.zip', category: 'core', required: true, description: '核心前端与通用资源' },

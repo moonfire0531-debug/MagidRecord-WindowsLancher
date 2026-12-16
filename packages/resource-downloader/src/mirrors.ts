@@ -107,7 +107,7 @@ function probeSingleUrl(
           method: 'GET',
           headers: {
             Range: `bytes=0-${Math.max(0, maxBytes - 1)}`,
-            'User-Agent': 'MAGIA-Windows-Downloader/1.7.7',
+            'User-Agent': 'MAGIA-Windows-Downloader/1.8.2',
           },
         },
         (res) => {

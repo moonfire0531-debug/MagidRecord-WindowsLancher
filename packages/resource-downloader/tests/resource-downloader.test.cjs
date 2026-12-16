@@ -58,14 +58,15 @@ function makeTestZip(entries) {
   return Buffer.concat([...locals, cdBuf, eocd]);
 }
 
-test('scanExternalPacks discovers all 18 real packs & 1.7.7 resource binding', () => {
+test('scanExternalPacks discovers all 18 real packs & 1.8.2 resource binding', () => {
   const report = scanExternalPacks(EXTERNAL_PACKS, { bindingPath: BINDING_PATH });
   assert.equal(report.totalCount, 18);
   assert.equal(report.presentCount, 18);
   assert.equal(report.missingRequired.length, 0);
   assert.ok(report.totalBytes > 10_000_000_000);
-  assert.ok(report.binding && report.binding.contentVersion === '1.7.7');
-  assert.equal(report.binding.pack18Version, 65);
+  assert.ok(report.binding && report.binding.contentVersion === '1.8.2');
+  assert.equal(report.binding.pack18Version, 68);
+  assert.equal(report.binding.resourceSourceCommit, 'ae285d079da19f8b33e476016a864762b8b36766');
 });
 
 test('3-piece JSxx/Packxx envelope extraction, SHA-256 verification, and pairing lock', async (t) => {
@@ -148,4 +149,28 @@ test('3-piece JSxx/Packxx envelope extraction, SHA-256 verification, and pairing
     () => importLocalPackFile(badShaEnvelopePath, destPacksDir),
     /envelope_payload_sha256_mismatch/
   );
+
+  // Nested apk_fixed_resource.source_commit in version_js_delta_v2.json (1.8.2 format)
+  const v182EnvelopePath = path.join(tmpDir, 'magia-1.8.0-JS101-import.zip');
+  fs.writeFileSync(
+    v182EnvelopePath,
+    makeTestZip([
+      ['cn_js_delta_v2.zip', innerJsPayload],
+      [
+        'version_js_delta_v2.json',
+        Buffer.from(
+          JSON.stringify({
+            version: 101,
+            sha256: innerJsSha,
+            apk_fixed_resource: { source_commit: commitA },
+          })
+        ),
+      ],
+      ['manifest_js_delta_v2.json', Buffer.from(JSON.stringify({ files: [] }))],
+    ])
+  );
+  const v182Insp = inspectLocalPackZip(v182EnvelopePath);
+  assert.equal(v182Insp.kind, 'js-envelope');
+  assert.equal(v182Insp.sourceCommit, commitA);
+  assert.equal(v182Insp.expectedSha256, innerJsSha);
 });

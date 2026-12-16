@@ -10,6 +10,7 @@ import { SaveEditorHost } from '@magia/save-editor';
 import { SlotLibrary, type SlotWriterLease } from '@magia/slot-store';
 import { createAssetResolver } from '@magia/web-middleware';
 import { startDesktopAssetServer, type RunningDesktopServer } from './server';
+import { createStoryStudioHandler } from './story-studio';
 
 interface CliOptions {
   profile: string;
@@ -73,6 +74,7 @@ function resolveRepoRoot(): string {
 
 let mainWindow: BrowserWindow | null = null;
 let saveEditorWindow: BrowserWindow | null = null;
+let storyStudioWindow: BrowserWindow | null = null;
 let runningServer: RunningDesktopServer | null = null;
 
 async function bootstrap(): Promise<void> {
@@ -263,6 +265,68 @@ async function bootstrap(): Promise<void> {
     await saveEditorWindow.loadURL(session.url);
   }
 
+  let studioExportChunks: Buffer[] | null = null;
+  let studioExportWriting = false;
+  let studioForceClosing = false;
+
+  async function requestStoryStudioLeave(): Promise<void> {
+    if (!storyStudioWindow || storyStudioWindow.isDestroyed() || studioForceClosing) return;
+    try {
+      const ok = await storyStudioWindow.webContents.executeJavaScript(
+        'window.studioLeave ? Boolean(window.studioLeave()) : true'
+      );
+      if (ok && storyStudioWindow && !storyStudioWindow.isDestroyed()) {
+        studioForceClosing = true;
+        storyStudioWindow.close();
+      }
+    } catch {
+      if (storyStudioWindow && !storyStudioWindow.isDestroyed()) {
+        studioForceClosing = true;
+        storyStudioWindow.close();
+      }
+    }
+  }
+
+  async function openStoryStudioWindow(): Promise<void> {
+    if (!runningServer) return;
+    if (storyStudioWindow && !storyStudioWindow.isDestroyed()) {
+      if (storyStudioWindow.isMinimized()) storyStudioWindow.restore();
+      storyStudioWindow.focus();
+      return;
+    }
+    studioForceClosing = false;
+    studioExportChunks = null;
+    studioExportWriting = false;
+    storyStudioWindow = new BrowserWindow({
+      width: 1280,
+      height: 800,
+      minWidth: 960,
+      minHeight: 620,
+      title: '映写台 · 剧情编辑器',
+      icon: appIcon,
+      backgroundColor: '#151320',
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.resolve(__dirname, '..', 'preload', 'story-studio-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    storyStudioWindow.on('close', (ev) => {
+      if (studioForceClosing) return;
+      ev.preventDefault();
+      void requestStoryStudioLeave();
+    });
+    storyStudioWindow.on('closed', () => {
+      storyStudioWindow = null;
+      studioExportChunks = null;
+      studioExportWriting = false;
+      studioForceClosing = false;
+    });
+    await storyStudioWindow.loadURL(`${runningServer.origin}/_story-studio/story-editor/`);
+  }
+
   function pushLauncherState(): void {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('magia:launcher:statePush', launcher.getSnapshot());
@@ -289,6 +353,9 @@ async function bootstrap(): Promise<void> {
       },
       onOpenSaveEditor: async (slotId) => {
         await openSaveEditorForSlot(slotId);
+      },
+      onOpenStoryStudio: async () => {
+        await openStoryStudioWindow();
       },
       onPickImportArchive: async () => {
         const res = await dialog.showOpenDialog({
@@ -396,16 +463,26 @@ async function bootstrap(): Promise<void> {
   const DEFAULT_DESKTOP_PORT = 47831;
   const preferredPort = opts.port > 0 ? opts.port : isAutomatedSmoke ? 0 : DEFAULT_DESKTOP_PORT;
 
+  const storyStudioHandler = createStoryStudioHandler({
+    repoRoot,
+    runtimeAssetsDir,
+    overridesDir: path.join(userDataDir, 'overrides'),
+    resolver,
+  });
+
   const rendererDir = path.resolve(__dirname, '..', 'renderer');
   runningServer = await startDesktopAssetServer({
     host: '127.0.0.1',
     port: preferredPort,
     repoRoot,
+    runtimeAssetsDir,
+    overridesDir: path.join(userDataDir, 'overrides'),
     rendererDir,
     resolver,
     runtime,
     launcher,
     mediaDecoder,
+    storyStudio: storyStudioHandler,
   });
   console.log(`[Desktop] Local asset server listening on ${runningServer.origin}`);
 
@@ -452,6 +529,10 @@ async function bootstrap(): Promise<void> {
       if (op === 'reportFailure') {
         console.error('[Desktop] Offline startup failure reported by frontend:', msg.payload?.code);
         event.returnValue = true;
+        return;
+      }
+      if (op === 'galleryVoices') {
+        event.returnValue = resolver.getGalleryVoices(Number(msg.payload?.owner));
         return;
       }
       if (op === 'clipboardSet') {
@@ -609,6 +690,79 @@ async function bootstrap(): Promise<void> {
     const target = slotId || slotLibrary.getSelectedSlotId();
     await openSaveEditorForSlot(target);
     return true;
+  });
+
+  ipcMain.handle('magia:openStoryStudio', async () => {
+    await openStoryStudioWindow();
+    return true;
+  });
+
+  // Standalone StudioDocument IPC bridge for「映写台 · 剧情编辑器」(CNStoryStudio.Export)
+  ipcMain.on('magia:studio:hasModelEngine', (event) => {
+    event.returnValue = storyStudioHandler.hasModelEngine();
+  });
+  ipcMain.on('magia:studio:back', () => {
+    void requestStoryStudioLeave();
+  });
+  ipcMain.on('magia:studio:start', (event) => {
+    if (studioForceClosing || studioExportChunks !== null || studioExportWriting) {
+      event.returnValue = false;
+      return;
+    }
+    studioExportChunks = [];
+    event.returnValue = true;
+  });
+  ipcMain.on('magia:studio:add', (event, part: unknown) => {
+    if (studioForceClosing || studioExportWriting || studioExportChunks === null) {
+      event.returnValue = false;
+      return;
+    }
+    if (typeof part !== 'string' || part.length > 65536) {
+      studioExportChunks = null;
+      event.returnValue = false;
+      return;
+    }
+    try {
+      studioExportChunks.push(Buffer.from(part, 'base64'));
+      event.returnValue = true;
+    } catch {
+      studioExportChunks = null;
+      event.returnValue = false;
+    }
+  });
+  ipcMain.on('magia:studio:choose', (_event, rawName: unknown) => {
+    if (!storyStudioWindow || storyStudioWindow.isDestroyed() || studioExportChunks === null || studioExportWriting) {
+      return;
+    }
+    const name = String(rawName || 'story-export.json').replace(/[/\\]/g, '_');
+    const chunks = studioExportChunks;
+    studioExportWriting = true;
+    const filters = name.endsWith('.zip')
+      ? [{ name: 'ZIP Archive', extensions: ['zip'] }]
+      : name.endsWith('.studio')
+        ? [{ name: 'Story Studio Project', extensions: ['studio'] }]
+        : [{ name: 'JSON Script', extensions: ['json'] }];
+    void dialog
+      .showSaveDialog(storyStudioWindow, {
+        title: '导出映写台文件',
+        defaultPath: name,
+        filters,
+      })
+      .then((res) => {
+        if (res.canceled || !res.filePath) return;
+        const payload = Buffer.concat(chunks);
+        const tmp = `${res.filePath}.tmp.${process.pid}`;
+        fs.mkdirSync(path.dirname(res.filePath), { recursive: true });
+        fs.writeFileSync(tmp, payload);
+        fs.renameSync(tmp, res.filePath);
+      })
+      .catch((err) => {
+        console.error('[Desktop] Story studio export failed:', err);
+      })
+      .finally(() => {
+        studioExportChunks = null;
+        studioExportWriting = false;
+      });
   });
 
   ipcMain.handle('magia:launcher:state', () => launcher.getSnapshot());
@@ -1844,6 +1998,55 @@ async function runM2FeatureSmoke(ctx: {
       throw new Error(`ExportJson bg speedScale check failed: ${JSON.stringify(bgSpeedCheck)}`);
     }
     checks.animatedBgSpeed = bgSpeedCheck;
+
+    // 8. v1.8.2 CNOfflineHost.galleryVoices sync bridge & /_story-studio/* routes health check
+    const v182Check = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const gvParentRaw = window.CNOfflineHost && typeof window.CNOfflineHost.galleryVoices === 'function'
+        ? window.CNOfflineHost.galleryVoices(1001)
+        : '';
+      const gvFrameRaw = f && f.contentWindow && f.contentWindow.CNOfflineHost && typeof f.contentWindow.CNOfflineHost.galleryVoices === 'function'
+        ? f.contentWindow.CNOfflineHost.galleryVoices(1001)
+        : '';
+      const gvParsed = gvFrameRaw ? JSON.parse(gvFrameRaw) : {};
+      const editorRes = await fetch('/_story-studio/story-editor/');
+      const editorHtml = await editorRes.text();
+      const listRes = await fetch('/_story-studio/list.json');
+      const listJson = await listRes.json();
+      const bgRes = await fetch('/_story-studio/installed/bg/index.json');
+      const bgJson = await bgRes.json();
+      const acbRes = await fetch('/_story-studio/story/official/magireco.acb');
+      const acbBuf = await acbRes.arrayBuffer();
+      const spriteRes = await fetch('/_story-studio/story/official/adv_choice_b.png');
+      const spriteBuf = new Uint8Array(await spriteRes.arrayBuffer());
+      const fontRes = await fetch('/_story-studio/fonts/mbm_20160902.ttf');
+      const fontBuf = await fontRes.arrayBuffer();
+      return {
+        gvCount: Object.keys(gvParsed).length,
+        gvMatch: gvParentRaw === gvFrameRaw && gvFrameRaw.length > 2,
+        editorOk: editorRes.status === 200 && editorHtml.includes('映写台'),
+        modelCount: Object.keys((listJson && listJson.local && listJson.local.models) || {}).length,
+        bgCount: bgJson ? bgJson.count : 0,
+        bgPageLen: bgJson && Array.isArray(bgJson.items) ? bgJson.items.length : 0,
+        acbBytes: acbBuf.byteLength,
+        spritePngOk: spriteRes.status === 200 && spriteBuf.length > 100 && spriteBuf[0] === 0x89 && spriteBuf[1] === 0x50,
+        fontBytes: fontBuf.byteLength,
+      };
+    })()`);
+    if (
+      v182Check.gvCount < 20 ||
+      !v182Check.gvMatch ||
+      !v182Check.editorOk ||
+      v182Check.modelCount < 50 ||
+      v182Check.bgCount < 100 ||
+      v182Check.bgPageLen !== 8 ||
+      v182Check.acbBytes < 1000 ||
+      !v182Check.spritePngOk ||
+      v182Check.fontBytes < 10000
+    ) {
+      throw new Error(`v1.8.2 galleryVoices / story-studio check failed: ${JSON.stringify(v182Check)}`);
+    }
+    checks.v182BridgeAndStudio = v182Check;
 
     const ok = ctx.pageErrors.length === 0;
     console.log(

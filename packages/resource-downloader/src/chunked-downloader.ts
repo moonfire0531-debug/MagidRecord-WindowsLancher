@@ -177,7 +177,7 @@ function fetchRangeBuffer(
           method: 'GET',
           headers: {
             Range: `bytes=${offset}-${endByte}`,
-            'User-Agent': 'MAGIA-Windows-Downloader/1.7.7',
+            'User-Agent': 'MAGIA-Windows-Downloader/1.8.2',
           },
         },
         (res) => {

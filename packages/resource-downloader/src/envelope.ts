@@ -144,6 +144,10 @@ function extractCommitFromManifest(manifest: Record<string, unknown>): string | 
       return (manifest[key] as string).trim();
     }
   }
+  const fixed = manifest.apk_fixed_resource;
+  if (fixed && typeof fixed === 'object' && !Array.isArray(fixed)) {
+    return extractCommitFromManifest(fixed as Record<string, unknown>);
+  }
   return undefined;
 }
 
@@ -183,14 +187,15 @@ export function inspectLocalPackZip(filePath: string): EnvelopeInspection {
     let expectedSha256: string | undefined;
     let sourceCommit: string | undefined;
 
-    const jsonMeta = entries.find(
-      (e) => e.name.endsWith('.json') && /(?:manifest|meta|release|binding)/i.test(e.name)
+    const jsonMetas = entries.filter(
+      (e) => e.name.endsWith('.json') && /(?:manifest|meta|release|binding|version)/i.test(e.name)
     );
-    if (jsonMeta) {
+    for (const jsonMeta of jsonMetas) {
       try {
-        manifest = JSON.parse(readSmallZipEntry(filePath, jsonMeta).toString('utf8')) as Record<string, unknown>;
-        sourceCommit = extractCommitFromManifest(manifest);
-        expectedSha256 = extractShaFromManifest(manifest, targetPackName);
+        const parsed = JSON.parse(readSmallZipEntry(filePath, jsonMeta).toString('utf8')) as Record<string, unknown>;
+        if (!manifest) manifest = parsed;
+        if (!sourceCommit) sourceCommit = extractCommitFromManifest(parsed);
+        if (!expectedSha256) expectedSha256 = extractShaFromManifest(parsed, targetPackName);
       } catch {
         // ignore malformed optional metadata
       }
