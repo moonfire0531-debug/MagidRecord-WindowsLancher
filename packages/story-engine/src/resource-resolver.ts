@@ -207,26 +207,35 @@ export function isEnemyCharaId(id: number): boolean {
 }
 
 /**
- * Resolves Live2D model path (`resource/image_native/live2d/<id>/model.model3.json`
- * with Cubism 2 `model.json` fallback and `model.2048/texture_00.png` texture fallback).
+ * Resolves Live2D model path prioritizing Cubism 4 `live2d_v4/` in this repo's ZipVfs:
+ * 1. `resource/image_native/live2d_v4/<id>/model.model3.json`
+ * 2. `resource/image_native/live2d/<id>/model.model3.json`
+ * 3. `resource/image_native/live2d/<id>/model.json`
+ * with `<baseDir>/model.2048/texture_00.png` texture fallback.
  */
 export function resolveLive2dModelPaths(
   charaId: number | string,
   exists?: ResourceExistsFn
 ): ResolvedLive2dResource {
   const id = cleanPath(String(charaId));
-  const baseDir = `resource/image_native/live2d/${id}`;
-  const v4 = `${baseDir}/model.model3.json`;
-  const v2 = `${baseDir}/model.json`;
-  const fallbackTexturePath = `${baseDir}/model.2048/texture_00.png`;
+  const v4Dir = `resource/image_native/live2d_v4/${id}`;
+  const legacyDir = `resource/image_native/live2d/${id}`;
+  const v4Model = `${v4Dir}/model.model3.json`;
+  const legacyV4Model = `${legacyDir}/model.model3.json`;
+  const legacyV2Model = `${legacyDir}/model.json`;
+  const v4FallbackTexture = `${v4Dir}/model.2048/texture_00.png`;
+  const legacyFallbackTexture = `${legacyDir}/model.2048/texture_00.png`;
 
-  if (!exists || exists(v4)) {
-    return { modelPath: v4, isCubism4: true, fallbackTexturePath };
+  if (!exists || exists(v4Model)) {
+    return { modelPath: v4Model, isCubism4: true, fallbackTexturePath: v4FallbackTexture };
   }
-  if (exists(v2)) {
-    return { modelPath: v2, isCubism4: false, fallbackTexturePath };
+  if (exists(legacyV4Model)) {
+    return { modelPath: legacyV4Model, isCubism4: true, fallbackTexturePath: legacyFallbackTexture };
   }
-  return { modelPath: v4, isCubism4: true, fallbackTexturePath };
+  if (exists(legacyV2Model)) {
+    return { modelPath: legacyV2Model, isCubism4: false, fallbackTexturePath: legacyFallbackTexture };
+  }
+  return { modelPath: v4Model, isCubism4: true, fallbackTexturePath: v4FallbackTexture };
 }
 
 /**

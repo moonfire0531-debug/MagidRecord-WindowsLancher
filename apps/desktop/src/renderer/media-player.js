@@ -482,9 +482,23 @@
       source.start();
     }
 
-    stopVoice() {
+    stopVoice(voiceName) {
       // T3 §2.4: manual 121 stopVoice MUST NOT fire nativeCallback()
-      // Increment epoch so any in-flight async decode/fetch is also cancelled cleanly
+      const target = typeof voiceName === 'string' ? voiceName.trim() : '';
+      if (target) {
+        const entry = this.activeVoices.get(target);
+        if (entry) {
+          this.activeVoices.delete(target);
+          entry.stoppedManually = true;
+          entry.callbacks.length = 0;
+          try {
+            entry.source.onended = null;
+            entry.source.stop();
+          } catch {}
+        }
+        return;
+      }
+      // No argument: stop all voices and increment epoch so any in-flight async decode/fetch is cancelled cleanly
       this.voiceStopEpoch += 1;
       for (const entry of this.activeVoices.values()) {
         entry.stoppedManually = true;

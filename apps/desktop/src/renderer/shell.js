@@ -39,6 +39,7 @@
   const movieFreezeCanvas = document.getElementById('movieFreezeCanvas');
   const movieTouchPrompt = document.getElementById('movieTouchPrompt');
   const topIntroSkipCatcher = document.getElementById('topIntroSkipCatcher');
+  const storyStageLayer = document.getElementById('storyStageLayer');
   const startupSplashOverlay = document.getElementById('startupSplashOverlay');
   const startupSplashCard = document.getElementById('startupSplashCard');
   const startupSplashImg = document.getElementById('startupSplashImg');
@@ -89,6 +90,14 @@
     mediaRuntime,
   });
   window.__MAGIA_EMOTION_BOARD__ = emotionBoardView;
+
+  const storyPlayer = new window.DesktopStoryPlayer({
+    storyStageLayer,
+    stageRuntime,
+    mediaRuntime,
+    validateEditBoxText: (text) => validateEditBoxText(text),
+  });
+  window.__MAGIA_STORY_PLAYER__ = storyPlayer;
 
   let toastTimer = null;
   let fontCharSet = null;
@@ -290,6 +299,39 @@
     },
     stopSurround() {
       mediaRuntime.stopSurround();
+    },
+    hasVoice(voiceName) {
+      return window.MagiaDesktop && typeof window.MagiaDesktop.hasVoice === 'function'
+        ? window.MagiaDesktop.hasVoice(voiceName)
+        : false;
+    },
+    getStorySaveData() {
+      return window.MagiaDesktop && typeof window.MagiaDesktop.getStorySaveData === 'function'
+        ? window.MagiaDesktop.getStorySaveData()
+        : null;
+    },
+    writeStorySaveData(data) {
+      return window.MagiaDesktop && typeof window.MagiaDesktop.writeStorySaveData === 'function'
+        ? window.MagiaDesktop.writeStorySaveData(data)
+        : false;
+    },
+    consumeStorySaveData() {
+      return window.MagiaDesktop && typeof window.MagiaDesktop.consumeStorySaveData === 'function'
+        ? window.MagiaDesktop.consumeStorySaveData()
+        : null;
+    },
+    storyCommand(code, payloadObj, callbacks) {
+      if (code === 261) {
+        void storyPlayer.startAdvStory(payloadObj, callbacks, { isQuest: false });
+      } else if (code === 262) {
+        void storyPlayer.startAdvStory(payloadObj, callbacks, { isQuest: true });
+      } else if (code === 263) {
+        void storyPlayer.startBranchStory(payloadObj, callbacks);
+      } else if (code === 264) {
+        void storyPlayer.startStoredStory(callbacks);
+      } else if (code === 331) {
+        void storyPlayer.startPrologue(payloadObj, callbacks);
+      }
     },
   };
 

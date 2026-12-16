@@ -16,6 +16,8 @@ import {
   parseCocosPlist,
 } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
+import { createStoryApiHandler } from './story-api';
+import { createStorySpriteAtlas, type StorySpriteAtlas } from './story-sprite-atlas';
 import { createStoryStudioHandler, type StoryStudioHandler } from './story-studio';
 
 export interface DesktopServerOptions {
@@ -30,6 +32,7 @@ export interface DesktopServerOptions {
   launcher?: LauncherController;
   mediaDecoder?: MediaDecoderService;
   storyStudio?: StoryStudioHandler;
+  spriteAtlas?: StorySpriteAtlas;
 }
 
 export interface RunningDesktopServer {
@@ -104,6 +107,12 @@ export async function startDesktopAssetServer(
   const runtimeAssetsDir = options.runtimeAssetsDir
     ? path.resolve(options.runtimeAssetsDir)
     : path.join(repoRoot, 'runtime-assets');
+  const spriteAtlas = options.spriteAtlas || createStorySpriteAtlas(options.resolver);
+  const storyApi = createStoryApiHandler({
+    rendererDir,
+    resolver: options.resolver,
+    spriteAtlas,
+  });
   const storyStudio =
     options.storyStudio ||
     createStoryStudioHandler({
@@ -111,6 +120,7 @@ export async function startDesktopAssetServer(
       runtimeAssetsDir,
       overridesDir: options.overridesDir,
       resolver: options.resolver,
+      spriteAtlas,
     });
 
   function resolveVendorBrowserBundle(kind: 'pixi' | 'live2d' | 'cubism-core'): string | null {
@@ -538,6 +548,18 @@ export async function startDesktopAssetServer(
           });
           return;
         }
+      }
+
+      // ADV Story Engine routes: isomorphic bundle + /_story/api/*
+      const storyApiOut = storyApi.handle(pathname, parsed.searchParams);
+      if (storyApiOut) {
+        res.writeHead(storyApiOut.status, {
+          'Content-Type': storyApiOut.mime,
+          'Content-Length': req.method === 'HEAD' ? 0 : storyApiOut.body.length,
+          'Cache-Control': storyApiOut.cacheControl || 'no-store',
+        });
+        res.end(req.method === 'HEAD' ? undefined : storyApiOut.body);
+        return;
       }
 
       // Dual-layer shell & game bridge static files (same origin as /magica/*)

@@ -17,7 +17,8 @@
     "dev": "pnpm --filter @magia/desktop dev",
     "smoke": "pnpm --filter @magia/desktop smoke",
     "smoke-m1": "pnpm --filter @magia/desktop smoke-m1",
-    "smoke-m2": "pnpm --filter @magia/desktop smoke-m2"
+    "smoke-m2": "pnpm --filter @magia/desktop smoke-m2",
+    "smoke-m3": "pnpm --filter @magia/desktop smoke-m3"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

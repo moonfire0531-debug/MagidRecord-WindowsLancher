@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const srcDir = path.resolve(__dirname, '..', 'src', 'renderer');
 const dstDir = path.resolve(__dirname, '..', 'dist', 'renderer');
 
@@ -12,3 +13,67 @@ for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
     fs.copyFileSync(path.join(srcDir, entry.name), path.join(dstDir, entry.name));
   }
 }
+
+/**
+ * Zero-dependency CJS-to-browser IIFE wrapper for `@magia/story-engine`
+ * (and `@magia/stage-live2d/dist/archive-caption.js`), exposing `window.MagiaStoryEngine`.
+ * Ensures renderer code consumes the single authoritative M3.1 TS core without duplication.
+ */
+function buildStoryEngineBrowserBundle() {
+  const stageDist = path.join(repoRoot, 'packages', 'stage-live2d', 'dist');
+  const storyDist = path.join(repoRoot, 'packages', 'story-engine', 'dist');
+
+  const modules = [
+    {
+      id: '@magia/stage-live2d/dist/archive-caption',
+      file: path.join(stageDist, 'archive-caption.js'),
+    },
+    { id: './constants', file: path.join(storyDist, 'constants.js') },
+    { id: './types', file: path.join(storyDist, 'types.js') },
+    { id: './action-easing', file: path.join(storyDist, 'action-easing.js') },
+    { id: './text-parser', file: path.join(storyDist, 'text-parser.js') },
+    { id: './json-parser', file: path.join(storyDist, 'json-parser.js') },
+    { id: './layout', file: path.join(storyDist, 'layout.js') },
+    { id: './prologue', file: path.join(storyDist, 'prologue.js') },
+    { id: './resource-resolver', file: path.join(storyDist, 'resource-resolver.js') },
+    { id: './save-data', file: path.join(storyDist, 'save-data.js') },
+    { id: './turn-queue', file: path.join(storyDist, 'turn-queue.js') },
+    { id: './index', file: path.join(storyDist, 'index.js') },
+  ];
+
+  const parts = [];
+  parts.push('/* SPDX-License-Identifier: GPL-3.0-only */');
+  parts.push('/* Auto-generated browser IIFE bundle for @magia/story-engine (zero third-party bundler) */');
+  parts.push('(function (root) {');
+  parts.push('  "use strict";');
+  parts.push('  var __factories = Object.create(null);');
+  parts.push('  var __cache = Object.create(null);');
+  parts.push('  function __require(id) {');
+  parts.push('    if (Object.prototype.hasOwnProperty.call(__cache, id)) return __cache[id].exports;');
+  parts.push('    var factory = __factories[id];');
+  parts.push('    if (!factory) throw new Error("[MagiaStoryEngine] Unknown module: " + id);');
+  parts.push('    var mod = { exports: {} };');
+  parts.push('    __cache[id] = mod;');
+  parts.push('    factory(mod, mod.exports, __require);');
+  parts.push('    return mod.exports;');
+  parts.push('  }');
+
+  for (const mod of modules) {
+    if (!fs.existsSync(mod.file)) {
+      throw new Error(`Missing compiled module for story-engine bundle: ${mod.file}. Run pnpm build from repo root.`);
+    }
+    const raw = fs.readFileSync(mod.file, 'utf8').replace(/^\/\/# sourceMappingURL=.*$/gm, '');
+    parts.push(`  __factories[${JSON.stringify(mod.id)}] = function (module, exports, require) {`);
+    parts.push(raw);
+    parts.push('  };');
+  }
+
+  parts.push('  var api = __require("./index");');
+  parts.push('  api.ArchiveCaption = __require("@magia/stage-live2d/dist/archive-caption");');
+  parts.push('  root.MagiaStoryEngine = api;');
+  parts.push('})(typeof window !== "undefined" ? window : globalThis);');
+
+  fs.writeFileSync(path.join(dstDir, 'story-engine.bundle.js'), parts.join('\n'), 'utf8');
+}
+
+buildStoryEngineBrowserBundle();

@@ -646,8 +646,12 @@ test('PrologueStateMachine executes exact 7 steps and ALWAYS emits final "prolog
     PROLOGUE_FINAL_SIGNAL,
   ]);
 
-  // 2. Resume from OP040 with pending common download -> OP050..OP080 -> OP999 -> prologue
-  const p2 = new PrologueStateMachine({ beginningId: 'OP040', commonDownloadPending: true });
+  // 2. Fresh account beginningId='OP020' starts at Step 1 (000001-1) per PrologueSceneLayer::init
+  const pOp020 = new PrologueStateMachine({ beginningId: 'OP020' });
+  assert.equal(pOp020.getCurrentStep().target, '000001-1');
+
+  // 3. Resume from OP050 with pending common download -> OP050..OP080 -> OP999 -> prologue
+  const p2 = new PrologueStateMachine({ beginningId: 'OP050', commonDownloadPending: true });
   assert.equal(p2.getCurrentStep().target, 'resource/image_native/scene/quest/prologueBattle2.json');
   p2.completeCurrentStep(); // OP050
   p2.completeCurrentStep(); // OP060
@@ -660,7 +664,7 @@ test('PrologueStateMachine executes exact 7 steps and ALWAYS emits final "prolog
   assert.deepEqual([...doneSignals], ['prologue']);
   assert.equal(p2.isComplete, true);
 
-  // 3. skipAll always emits 'prologue'
+  // 4. skipAll always emits 'prologue'
   const p3 = new PrologueStateMachine({ beginningId: 'OP020' });
   assert.deepEqual([...p3.skipAll()], ['prologue']);
   assert.equal(p3.isComplete, true);
@@ -740,7 +744,19 @@ test('StoryResourceUtility paths, Live2D vs Enemy Y-offset halving, CN/JP layout
   assert.equal(isEnemyCharaId(6001), true);
   assert.equal(
     resolveLive2dModelPaths(100100).modelPath,
+    'resource/image_native/live2d_v4/100100/model.model3.json'
+  );
+  assert.equal(
+    resolveLive2dModelPaths(100100, (p) => p === 'resource/image_native/live2d/100100/model.model3.json').modelPath,
     'resource/image_native/live2d/100100/model.model3.json'
+  );
+  assert.deepEqual(
+    resolveLive2dModelPaths(100100, (p) => p === 'resource/image_native/live2d/100100/model.json'),
+    {
+      modelPath: 'resource/image_native/live2d/100100/model.json',
+      isCubism4: false,
+      fallbackTexturePath: 'resource/image_native/live2d/100100/model.2048/texture_00.png',
+    }
   );
   assert.equal(
     resolveEnemySpritePath(6001, 1),

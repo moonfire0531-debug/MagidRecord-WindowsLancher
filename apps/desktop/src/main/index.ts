@@ -8,8 +8,10 @@ import { MediaDecoderService } from '@magia/media-runtime';
 import { buildContentClock, OfflineRuntimeManager } from '@magia/offline-core';
 import { SaveEditorHost } from '@magia/save-editor';
 import { SlotLibrary, type SlotWriterLease } from '@magia/slot-store';
+import { FileStorySaveStore, validateStorySaveData } from '@magia/story-engine';
 import { createAssetResolver } from '@magia/web-middleware';
 import { startDesktopAssetServer, type RunningDesktopServer } from './server';
+import { createStorySpriteAtlas } from './story-sprite-atlas';
 import { createStoryStudioHandler } from './story-studio';
 
 interface CliOptions {
@@ -21,6 +23,7 @@ interface CliOptions {
   smokeTest: boolean;
   smokeM1: boolean;
   smokeM2: boolean;
+  smokeM3: boolean;
   direct: boolean;
 }
 
@@ -34,6 +37,7 @@ function parseCli(argv: string[]): CliOptions {
     smokeTest: false,
     smokeM1: false,
     smokeM2: false,
+    smokeM3: false,
     direct: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -57,6 +61,8 @@ function parseCli(argv: string[]): CliOptions {
       opts.smokeM1 = true;
     } else if (a === '--smoke-m2') {
       opts.smokeM2 = true;
+    } else if (a === '--smoke-m3') {
+      opts.smokeM3 = true;
     } else if (a === '--direct') {
       opts.direct = true;
     }
@@ -79,7 +85,7 @@ let runningServer: RunningDesktopServer | null = null;
 
 async function bootstrap(): Promise<void> {
   const opts = parseCli(process.argv.slice(1));
-  const isAutomatedSmoke = opts.smokeTest || opts.smokeM1 || opts.smokeM2;
+  const isAutomatedSmoke = opts.smokeTest || opts.smokeM1 || opts.smokeM2 || opts.smokeM3;
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
   const userDataDir = path.join(repoRoot, 'user-data');
@@ -463,11 +469,13 @@ async function bootstrap(): Promise<void> {
   const DEFAULT_DESKTOP_PORT = 47831;
   const preferredPort = opts.port > 0 ? opts.port : isAutomatedSmoke ? 0 : DEFAULT_DESKTOP_PORT;
 
+  const sharedSpriteAtlas = createStorySpriteAtlas(resolver);
   const storyStudioHandler = createStoryStudioHandler({
     repoRoot,
     runtimeAssetsDir,
     overridesDir: path.join(userDataDir, 'overrides'),
     resolver,
+    spriteAtlas: sharedSpriteAtlas,
   });
 
   const rendererDir = path.resolve(__dirname, '..', 'renderer');
@@ -483,6 +491,7 @@ async function bootstrap(): Promise<void> {
     launcher,
     mediaDecoder,
     storyStudio: storyStudioHandler,
+    spriteAtlas: sharedSpriteAtlas,
   });
   console.log(`[Desktop] Local asset server listening on ${runningServer.origin}`);
 
@@ -601,6 +610,46 @@ async function bootstrap(): Promise<void> {
       }
       if (op === 'getFontCharWhitelist') {
         event.returnValue = getFontCharWhitelist();
+        return;
+      }
+      if (op === 'getStorySaveData') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = '';
+          return;
+        }
+        const store = new FileStorySaveStore(activeLease.nativeDir);
+        const data = store.read();
+        event.returnValue = data ? JSON.stringify(data) : '';
+        return;
+      }
+      if (op === 'writeStorySaveData') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = false;
+          return;
+        }
+        const validated = validateStorySaveData(msg.payload?.data);
+        if (!validated) {
+          event.returnValue = false;
+          return;
+        }
+        const store = new FileStorySaveStore(activeLease.nativeDir);
+        store.write(validated);
+        event.returnValue = true;
+        return;
+      }
+      if (op === 'consumeStorySaveData') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = '';
+          return;
+        }
+        const store = new FileStorySaveStore(activeLease.nativeDir);
+        const data = store.consume();
+        event.returnValue = data ? JSON.stringify(data) : '';
+        return;
+      }
+      if (op === 'hasVoice') {
+        const voiceName = typeof msg.payload?.voiceName === 'string' ? msg.payload.voiceName : '';
+        event.returnValue = voiceName ? mediaDecoder.hasVoice(voiceName) : false;
         return;
       }
       event.returnValue = JSON.stringify({ status: 400, body: { errorCode: 'unknown_sync_op' } });
@@ -928,6 +977,18 @@ async function bootstrap(): Promise<void> {
       runningServer,
       runtime,
       slotLibrary,
+      launchSlotIntoGame,
+      releaseActiveSession,
+      pageErrors,
+      consoleLogs,
+    });
+  } else if (opts.smokeM3) {
+    void runM3StorySmoke({
+      mainWindow,
+      runningServer,
+      runtime,
+      slotLibrary,
+      getActiveLease: () => activeLease,
       launchSlotIntoGame,
       releaseActiveSession,
       pageErrors,
@@ -2069,6 +2130,565 @@ async function runM2FeatureSmoke(ctx: {
         {
           tag: 'M2_SMOKE_FAIL',
           error: err instanceof Error ? err.message : String(err),
+          checks,
+          consoleErrors: ctx.pageErrors,
+          consoleLogs: ctx.consoleLogs.slice(-30),
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(1);
+  }
+}
+
+async function runM3StorySmoke(ctx: {
+  mainWindow: BrowserWindow;
+  runningServer: RunningDesktopServer;
+  runtime: OfflineRuntimeManager;
+  slotLibrary: SlotLibrary;
+  getActiveLease: () => SlotWriterLease | null;
+  launchSlotIntoGame: (
+    req: LaunchRequest,
+    route?: string,
+    launchOpts?: { showSplash?: boolean }
+  ) => Promise<void>;
+  releaseActiveSession: () => void;
+  pageErrors: string[];
+  consoleLogs: string[];
+}): Promise<void> {
+  const t0 = Date.now();
+  const checks: Record<string, unknown> = {};
+  try {
+    // -------------------------------------------------------------------------
+    // 1. New-slot Prologue loop (LEGACY-M3-01: 331 -> 000001-1 -> "prologue")
+    // -------------------------------------------------------------------------
+    const newClock = buildContentClock('historical', '2024-06-08');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'new',
+        template: 'new',
+        contentClock: newClock,
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/TopPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          const sr = window.__MAGIA_STAGE_RUNTIME__;
+          if (sr && sr.getDiagnostics().topIntroActive) {
+            sr.skipTopIntro();
+          }
+          return Boolean(
+            d &&
+            d.getElementById('TopPage') &&
+            d.getElementById('touchScreen') &&
+            !f.classList.contains('webview-hidden')
+          );
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'new slot TopPage ready and visible'
+    );
+
+    // Click #touchScreen -> wait for #gameStartBtn popup -> click #gameStartBtn -> triggers real 331 startPrologue
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const d = f.contentWindow.document;
+      const touch = d.getElementById('touchScreen');
+      if (touch) touch.click();
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          const sp = window.__MAGIA_STORY_PLAYER__;
+          const diag = sp && sp.getDiagnostics();
+          if (diag && diag.active && diag.prologueActive && diag.storyId === '000001-1') {
+            return Boolean(diag.lastNarrationText && diag.lastNarrationText.includes('魔法少女'));
+          }
+          const startBtn = d && d.getElementById('gameStartBtn');
+          if (startBtn && !startBtn.__m3Clicked) {
+            startBtn.__m3Clicked = true;
+            startBtn.click();
+          }
+          return false;
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'Prologue 331 -> 000001-1 active ADV render'
+    );
+
+    const prologueStartDiag = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const sp = window.__MAGIA_STORY_PLAYER__;
+      const diag = sp.getDiagnostics();
+      const stageEl = document.getElementById('storyStageLayer');
+      const rect = stageEl.getBoundingClientRect();
+      const hitEl = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      // Skip 000001-1 -> lands on prologueBattle1 card -> click Skip All Prologue -> emits "prologue"
+      sp.skipActiveStory();
+      return {
+        storyId: diag.storyId,
+        prologueActive: diag.prologueActive,
+        narrationText: diag.lastNarrationText,
+        layerCount: diag.layerCount,
+        coveredByStoryLayer: Boolean(hitEl && stageEl.contains(hitEl)),
+      };
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const sp = window.__MAGIA_STORY_PLAYER__;
+          const diag = sp.getDiagnostics();
+          if (diag.prologueActive && diag.mode === 'prologue-quest') {
+            sp.skipPrologueAll();
+          }
+          return Boolean(diag.prologueSignals.includes('prologue') && !diag.active);
+        })()`);
+        return Boolean(ok);
+      },
+      10000,
+      'Prologue terminal "prologue" signal and exit'
+    );
+
+    const prologueEndDiag = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const sp = window.__MAGIA_STORY_PLAYER__.getDiagnostics();
+      return {
+        signals: sp.prologueSignals,
+        storyActiveAfter: sp.active,
+        bodyLockedAfter: document.body.classList.contains('story-active'),
+      };
+    })()`);
+    if (
+      !prologueStartDiag.coveredByStoryLayer ||
+      prologueStartDiag.layerCount !== 21 ||
+      !prologueEndDiag.signals.includes('prologue') ||
+      prologueEndDiag.storyActiveAfter
+    ) {
+      throw new Error(`Prologue 331 check failed: ${JSON.stringify({ prologueStartDiag, prologueEndDiag })}`);
+    }
+    checks.prologue331 = { ...prologueStartDiag, ...prologueEndDiag };
+
+    // -------------------------------------------------------------------------
+    // 2. Main ADV Full-Feature Loop (261 + LEGACY-M3-02 + Click Guard)
+    // -------------------------------------------------------------------------
+    const fullClock = buildContentClock('historical', '2024-06-08');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: fullClock,
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/CollectionTop',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          return Boolean(d && d.getElementById('CollectionTop'));
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'full slot CollectionTop ready'
+    );
+
+    // 2a. Trigger 261 (101101-1): 21-layer stage, Live2D 101502, AUTO, StoryLog, Skip -> {isSkipped: true, isSaved: false}
+    const advMainCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const sp = window.__MAGIA_STORY_PLAYER__;
+      const stageEl = document.getElementById('storyStageLayer');
+
+      let cbFired = false;
+      let cbArgCount = -1;
+      let cbArg = undefined;
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, arg) {
+        cbFired = true;
+        cbArgCount = arguments.length - 1;
+        cbArg = arg;
+      });
+
+      w.androidCommand.jsCallback('261,' + JSON.stringify({ storyId: '101101-1', userName: '测试玩家', canSkip: true, canAuto: true, canOpenLog: true, canSave: false }));
+
+      // Wait for Turn 0 narration and advance to Turn 1 (where Live2D 101502 loads)
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 80));
+        const d = sp.getDiagnostics();
+        if (d.active && d.turnIndex >= 1 && d.activeCharaIds.includes(101502)) break;
+        if (sp.queue) sp.queue.touchEnd();
+      }
+
+      const midDiag = sp.getDiagnostics();
+      const stageRect = stageEl.getBoundingClientRect();
+      const hitDuringStory = document.elementFromPoint(stageRect.left + stageRect.width / 2, stageRect.top + stageRect.height / 2);
+      const clickBlockedDuringStory = Boolean(hitDuringStory && stageEl.contains(hitDuringStory));
+      const bodyLockedDuringStory = document.body.classList.contains('story-active');
+
+      // Toggle AUTO via HUD button
+      const autoBtn = document.getElementById('storyHudAutoBtn');
+      autoBtn.click();
+      const autoEnabled = sp.getDiagnostics().isAuto;
+      autoBtn.click();
+      const autoDisabled = !sp.getDiagnostics().isAuto;
+
+      // Open StoryLog and inspect real Chinese entries
+      document.getElementById('storyHudLogBtn').click();
+      await new Promise((r) => setTimeout(r, 60));
+      const logOpen = sp.getDiagnostics().logOpen;
+      const logTexts = Array.from(document.querySelectorAll('#storyLogList .story-log-body')).map((el) => el.textContent);
+      document.getElementById('storyLogCloseBtn').click();
+
+      // Click HUD Skip -> Confirm modal
+      document.getElementById('storyHudSkipBtn').click();
+      await new Promise((r) => setTimeout(r, 50));
+      document.getElementById('storyModalPrimaryBtn').click();
+      await new Promise((r) => setTimeout(r, 100));
+
+      const hitAfterStory = document.elementFromPoint(stageRect.left + stageRect.width / 2, stageRect.top + stageRect.height / 2);
+      const restoredGameFrame = hitAfterStory === f;
+
+      return {
+        layerCount: midDiag.layerCount,
+        turnIndex: midDiag.turnIndex,
+        activeCharaIds: midDiag.activeCharaIds,
+        live2dLoadedIds: midDiag.live2dLoadedIds,
+        clickBlockedDuringStory,
+        bodyLockedDuringStory,
+        autoEnabled,
+        autoDisabled,
+        logOpen,
+        logCount: logTexts.length,
+        firstLogText: logTexts[0] || '',
+        cbFired,
+        cbArgCount,
+        cbArg,
+        restoredGameFrame,
+        bodyUnlockedAfter: !document.body.classList.contains('story-active'),
+      };
+    })()`);
+
+    if (
+      advMainCheck.layerCount !== 21 ||
+      !advMainCheck.activeCharaIds.includes(101502) ||
+      !advMainCheck.clickBlockedDuringStory ||
+      !advMainCheck.bodyLockedDuringStory ||
+      !advMainCheck.autoEnabled ||
+      !advMainCheck.autoDisabled ||
+      !advMainCheck.logOpen ||
+      advMainCheck.logCount < 1 ||
+      !advMainCheck.firstLogText.includes('梦') ||
+      !advMainCheck.cbFired ||
+      !advMainCheck.cbArg ||
+      advMainCheck.cbArg.isSkipped !== true ||
+      advMainCheck.cbArg.isSaved !== false ||
+      !advMainCheck.restoredGameFrame ||
+      !advMainCheck.bodyUnlockedAfter
+    ) {
+      throw new Error(`Main ADV 261 check failed: ${JSON.stringify(advMainCheck)}`);
+    }
+    checks.advMain261 = advMainCheck;
+
+    // 2b. Natural 0-arg completion check on short 3-turn real story `101101-6` (Enemy 7103 + Live2D 100100 + CN bubble)
+    const zeroArgCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const sp = window.__MAGIA_STORY_PLAYER__;
+
+      let cbFired = false;
+      let cbArgCount = -1;
+      let cbArg = 'SENTINEL';
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, arg) {
+        cbFired = true;
+        cbArgCount = arguments.length - 1;
+        cbArg = arg;
+      });
+
+      w.androidCommand.jsCallback('261,' + JSON.stringify({ storyId: '101101-6', userName: '测试玩家' }));
+
+      let sawMessage = '';
+      let sawEnemyAndL2d = false;
+      for (let i = 0; i < 80; i++) {
+        await new Promise((r) => setTimeout(r, 70));
+        const d = sp.getDiagnostics();
+        if (d.lastMessageText) sawMessage = d.lastMessageText;
+        if (d.activeCharaIds.includes(7103) && d.activeCharaIds.includes(100100)) sawEnemyAndL2d = true;
+        if (cbFired) break;
+        if (sp.queue) {
+          // Fast-forward final autoTurnLast timer if waiting on Turn 2
+          if (d.turnIndex === 2 && d.state === 0) {
+            sp.queue.step(2.5);
+          } else {
+            sp.queue.touchEnd();
+          }
+        }
+      }
+
+      return {
+        cbFired,
+        cbArgCount,
+        cbArgUndefined: cbArg === undefined,
+        sawMessage,
+        sawEnemyAndL2d,
+      };
+    })()`);
+
+    if (!zeroArgCheck.cbFired || zeroArgCheck.cbArgCount !== 0 || !zeroArgCheck.cbArgUndefined || !zeroArgCheck.sawEnemyAndL2d) {
+      throw new Error(`ADV 0-arg completion check failed: ${JSON.stringify(zeroArgCheck)}`);
+    }
+    checks.advZeroArgCompletion = zeroArgCheck;
+
+    // -------------------------------------------------------------------------
+    // 3. Episode-level Interrupt Bookmark Loop (27 <-> 264)
+    // -------------------------------------------------------------------------
+    const lease = ctx.getActiveLease();
+    if (!lease?.nativeDir) throw new Error('Missing activeLease.nativeDir for bookmark check');
+    const storyDataPath = path.join(lease.nativeDir, 'storyData.json');
+    if (fs.existsSync(storyDataPath)) fs.unlinkSync(storyDataPath);
+
+    // 3a. 27 with NO bookmark -> exact 0-arg saveDataCallback()
+    const check27Empty = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      return await new Promise((resolve) => {
+        $('#commandDiv').off('saveDataCallback').one('saveDataCallback', function (_ev, arg) {
+          resolve({ argCount: arguments.length - 1, argUndefined: arg === undefined });
+        });
+        w.androidCommand.jsCallback('27,saveDataCallback');
+      });
+    })()`);
+    if (check27Empty.argCount !== 0 || !check27Empty.argUndefined) {
+      throw new Error(`Command 27 empty check failed: ${JSON.stringify(check27Empty)}`);
+    }
+
+    // 3b. 261 with canSave:true -> HUD Save -> Confirm -> {isSkipped:false, isSaved:true} & disk file written
+    const saveCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const sp = window.__MAGIA_STORY_PLAYER__;
+
+      let cbArg = null;
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, arg) {
+        cbArg = arg;
+      });
+      w.androidCommand.jsCallback('261,' + JSON.stringify({ storyId: '101101-1', userName: '书签玩家', canSave: true }));
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 60));
+        if (sp.getDiagnostics().active) break;
+      }
+      const saveBtnVisible = !document.getElementById('storyHudSaveBtn').classList.contains('hidden');
+      document.getElementById('storyHudSaveBtn').click();
+      await new Promise((r) => setTimeout(r, 50));
+      document.getElementById('storyModalPrimaryBtn').click();
+      await new Promise((r) => setTimeout(r, 100));
+      return { saveBtnVisible, cbArg };
+    })()`);
+
+    const savedOnDisk = fs.existsSync(storyDataPath) ? JSON.parse(fs.readFileSync(storyDataPath, 'utf8')) : null;
+    if (
+      !saveCheck.saveBtnVisible ||
+      !saveCheck.cbArg ||
+      saveCheck.cbArg.isSaved !== true ||
+      saveCheck.cbArg.isSkipped !== false ||
+      !savedOnDisk ||
+      savedOnDisk.storyId !== '101101-1'
+    ) {
+      throw new Error(`Bookmark save check failed: ${JSON.stringify({ saveCheck, savedOnDisk })}`);
+    }
+
+    // 3c. 27 with bookmark -> returns { storyId: '101101-1', ... }
+    const check27Present = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      return await new Promise((resolve) => {
+        $('#commandDiv').off('saveDataCallback').one('saveDataCallback', function (_ev, arg) {
+          resolve({ argCount: arguments.length - 1, arg });
+        });
+        w.androidCommand.jsCallback('27,saveDataCallback');
+      });
+    })()`);
+    if (check27Present.argCount !== 1 || !check27Present.arg || check27Present.arg.storyId !== '101101-1') {
+      throw new Error(`Command 27 present check failed: ${JSON.stringify(check27Present)}`);
+    }
+
+    // 3d. 264 -> auto-resumes 101101-1 and deletes storyData.json on disk
+    const resume264Check = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const sp = window.__MAGIA_STORY_PLAYER__;
+      w.androidCommand.jsCallback('264');
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 60));
+        if (sp.getDiagnostics().active && sp.getDiagnostics().storyId === '101101-1') break;
+      }
+      const resumed = sp.getDiagnostics();
+      sp.skipActiveStory();
+      await new Promise((r) => setTimeout(r, 80));
+      return { resumedStoryId: resumed.storyId, resumedActive: resumed.active };
+    })()`);
+    const deletedAfter264 = !fs.existsSync(storyDataPath);
+    if (!resume264Check.resumedActive || resume264Check.resumedStoryId !== '101101-1' || !deletedAfter264) {
+      throw new Error(`Command 264 resume check failed: ${JSON.stringify({ resume264Check, deletedAfter264 })}`);
+    }
+    checks.bookmark27And264 = {
+      empty27ZeroArg: check27Empty.argCount === 0,
+      savedStoryId: savedOnDisk.storyId,
+      present27StoryId: check27Present.arg.storyId,
+      resumed264StoryId: resume264Check.resumedStoryId,
+      deletedAfter264,
+    };
+
+    // -------------------------------------------------------------------------
+    // 4. Branch Story Loop (263: 501701-13 -> select -> {alternativeIdList:[1]})
+    // -------------------------------------------------------------------------
+    const branch263Check = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const sp = window.__MAGIA_STORY_PLAYER__;
+
+      let cbArg = null;
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, arg) {
+        cbArg = arg;
+      });
+
+      w.androidCommand.jsCallback('263,' + JSON.stringify({
+        storyId: '501701-13',
+        userName: '测试玩家',
+        branchData: [
+          { alternativeId: 1, count: 0, visible: true },
+          { alternativeId: 2, count: 1, visible: true },
+        ],
+      }));
+
+      // Wait for group_1 to become active, then test skipTransitionList (group_1 -> group_4 + StoryLog backfill)
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 40));
+        if (sp.getDiagnostics().active && sp.getDiagnostics().storyId === '501701-13') break;
+      }
+      sp.skipActiveStory();
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 40));
+        if (sp.getDiagnostics().isWaitingForSelect) break;
+        if (sp.queue) sp.queue.touchEnd();
+      }
+      const backfilledLogCount = sp.getDiagnostics().logCount;
+      const groupAtSelect = sp.getDiagnostics().groupName;
+
+      const btns = Array.from(document.querySelectorAll('#storySelectContainer .story-select-btn'));
+      const optionCount = btns.length;
+      const secondMarkedSelected = Boolean(btns[1] && btns[1].classList.contains('is-selected'));
+      if (btns[0]) btns[0].click();
+
+      await new Promise((r) => setTimeout(r, 380));
+      const groupAfterSelect = sp.getDiagnostics().groupName;
+      // Finish branch story (group_2 has no skipTransitionList rule -> exits with alternativeIdList)
+      sp.skipActiveStory();
+      await new Promise((r) => setTimeout(r, 120));
+
+      return { backfilledLogCount, groupAtSelect, optionCount, secondMarkedSelected, groupAfterSelect, cbArg };
+    })()`);
+
+    if (
+      branch263Check.backfilledLogCount < 5 ||
+      branch263Check.groupAtSelect !== 'group_4' ||
+      branch263Check.optionCount !== 2 ||
+      !branch263Check.secondMarkedSelected ||
+      branch263Check.groupAfterSelect !== 'group_2' ||
+      !branch263Check.cbArg ||
+      !Array.isArray(branch263Check.cbArg.alternativeIdList) ||
+      branch263Check.cbArg.alternativeIdList[0] !== 1
+    ) {
+      throw new Error(`Branch 263 check failed: ${JSON.stringify(branch263Check)}`);
+    }
+    checks.branch263 = branch263Check;
+
+    // -------------------------------------------------------------------------
+    // 5. OneShot metamorphose Loop (482: 7205_magic_girl + ef_adv_05)
+    // -------------------------------------------------------------------------
+    const oneShot482Check = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const sr = window.__MAGIA_STAGE_RUNTIME__;
+      w.androidCommand.jsCallback('482,' + JSON.stringify({ id: '100100', key: 'metamorphose' }));
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 60));
+        const os = sr.getDiagnostics().lastOneShot;
+        if (os && os.key === 'metamorphose' && os.hasMetamorphoseSe && os.hasMetamorphoseFx) {
+          return os;
+        }
+      }
+      return sr.getDiagnostics().lastOneShot;
+    })()`);
+
+    if (!oneShot482Check || !oneShot482Check.hasMetamorphoseSe || !oneShot482Check.hasMetamorphoseFx) {
+      throw new Error(`OneShot 482 metamorphose check failed: ${JSON.stringify(oneShot482Check)}`);
+    }
+    checks.oneShot482 = oneShot482Check;
+
+    const ok = ctx.pageErrors.length === 0;
+    console.log(
+      JSON.stringify(
+        {
+          tag: ok ? 'M3_SMOKE_PASS' : 'M3_SMOKE_FAIL',
+          wallElapsedMs: Date.now() - t0,
+          checks,
+          consoleErrors: ctx.pageErrors,
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(ok ? 0 : 1);
+  } catch (err) {
+    let debugState: unknown = null;
+    try {
+      debugState = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const f = document.getElementById('gameFrame');
+        const w = f && f.contentWindow;
+        const d = w && w.document;
+        return {
+          hash: w ? w.location.hash : null,
+          webviewHidden: f ? f.classList.contains('webview-hidden') : null,
+          readyClass: d && d.getElementById('ready') ? d.getElementById('ready').className : null,
+          hasGameStartBtn: Boolean(d && d.getElementById('gameStartBtn')),
+          popupText: d && d.getElementById('popupArea') ? d.getElementById('popupArea').innerText.slice(0, 120) : null,
+          storyDiag: window.__MAGIA_STORY_PLAYER__ ? window.__MAGIA_STORY_PLAYER__.getDiagnostics() : null,
+          recentCmds: w && w.__MAGIA_COMMAND_LOG__ ? w.__MAGIA_COMMAND_LOG__.slice(-12) : [],
+        };
+      })()`);
+    } catch {}
+    console.error(
+      JSON.stringify(
+        {
+          tag: 'M3_SMOKE_FAIL',
+          error: err instanceof Error ? err.message : String(err),
+          debugState,
           checks,
           consoleErrors: ctx.pageErrors,
           consoleLogs: ctx.consoleLogs.slice(-30),

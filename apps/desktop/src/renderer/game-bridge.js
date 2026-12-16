@@ -298,8 +298,17 @@
       return;
     }
     if (codeNum === 27) {
-      // No stored interrupted story -> MUST emit 0-arg callback (never null!)
-      emitNoArg(payloadRaw.trim() || 'nativeCallback');
+      var cb27 = payloadRaw.trim() || 'nativeCallback';
+      var storedStory =
+        parentStage && typeof parentStage.getStorySaveData === 'function'
+          ? parentStage.getStorySaveData()
+          : null;
+      if (storedStory && typeof storedStory === 'object' && storedStory.storyId) {
+        emitWithArg(cb27, storedStory);
+      } else {
+        // No stored interrupted story -> MUST emit 0-arg callback (never null!)
+        emitNoArg(cb27);
+      }
       return;
     }
     if (codeNum === 30) {
@@ -515,14 +524,17 @@
       }
       return;
     }
-    if (codeNum === 261 || codeNum === 262 || codeNum === 264) {
-      showToast('已跳过剧情演出 (' + codeNum + ')（M3 接入完整 ADV 播放器）。');
-      emitNoArg('nativeCallback');
-      return;
-    }
-    if (codeNum === 263) {
-      showToast('已跳过分支剧情 (' + codeNum + ')（M3 接入完整 ADV 播放器）。');
-      emitWithArg('nativeCallback', { alternativeIdList: [] });
+    if (codeNum === 261 || codeNum === 262 || codeNum === 263 || codeNum === 264) {
+      if (parentStage && typeof parentStage.storyCommand === 'function') {
+        parentStage.storyCommand(codeNum, payloadObj || {}, {
+          emitNoArg: emitNoArg,
+          emitWithArg: emitWithArg,
+        });
+      } else if (codeNum === 263) {
+        emitWithArg('nativeCallback', { alternativeIdList: [] });
+      } else {
+        emitNoArg('nativeCallback');
+      }
       return;
     }
     if (codeNum === 271 || codeNum === 275 || codeNum === 1005) {
@@ -563,9 +575,15 @@
       return;
     }
     if (codeNum === 331) {
-      var cb331 = payloadObj && typeof payloadObj.callback === 'string' ? payloadObj.callback : 'nativeCallback';
-      var sec = payloadObj && typeof payloadObj.beginningId === 'string' ? payloadObj.beginningId : 'OP020';
-      emitWithArg(cb331, sec);
+      if (parentStage && typeof parentStage.storyCommand === 'function') {
+        parentStage.storyCommand(331, payloadObj || {}, {
+          emitNoArg: emitNoArg,
+          emitWithArg: emitWithArg,
+        });
+      } else {
+        var cb331 = payloadObj && typeof payloadObj.callback === 'string' ? payloadObj.callback : 'nativeCallback';
+        emitWithArg(cb331, 'prologue');
+      }
       return;
     }
     if (codeNum === 351 || codeNum === 352 || codeNum === 353 || codeNum === 361) {

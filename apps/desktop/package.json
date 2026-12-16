@@ -11,7 +11,8 @@
     "dev": "pnpm build && node scripts/launch-electron.cjs",
     "smoke": "pnpm build && node scripts/launch-electron.cjs --smoke-test",
     "smoke-m1": "pnpm build && node scripts/launch-electron.cjs --smoke-m1",
-    "smoke-m2": "pnpm build && node scripts/launch-electron.cjs --smoke-m2"
+    "smoke-m2": "pnpm build && node scripts/launch-electron.cjs --smoke-m2",
+    "smoke-m3": "pnpm build && node scripts/launch-electron.cjs --smoke-m3"
   },
   "dependencies": {
     "@magia/command-bus": "workspace:*",
@@ -23,6 +24,7 @@
     "@magia/save-editor": "workspace:*",
     "@magia/slot-store": "workspace:*",
     "@magia/stage-live2d": "workspace:*",
+    "@magia/story-engine": "workspace:*",
     "@magia/web-middleware": "workspace:*"
   },
   "devDependencies": {

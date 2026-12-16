@@ -58,20 +58,23 @@ export const PROLOGUE_STEPS: readonly PrologueStep[] = [
 ];
 
 /**
- * Resolves the starting step index (0..7) for a given `beginningId`:
- * - Empty / unknown -> `0` (Step 1: `000001-1`)
- * - `'OP020'` -> `1` (Step 2: `prologueBattle1`)
+ * Resolves the starting step index (0..7) for a given `beginningId` matching
+ * `PrologueSceneLayer::init` (`32_story_parse_model_turn.cpp` L18174-18216):
+ * `TopPage.js` maps `"OP010"` -> `"OP020"` and calls `startPrologue("OP020")` on fresh accounts;
+ * native pops tasks until `task.notifySignal === beginningId`, so:
+ * - Empty / `'OP000'` / `'OP010'` / `'OP020'` -> `0` (Step 1: `000001-1`)
+ * - `'OP030'` -> `1` (Step 2: `prologueBattle1`)
  * - ...
- * - `'OP070'` -> `6` (Step 7: `000003-5`)
- * - `'OP080'` / `'OP999'` -> `7` (all 7 steps done, ready to finish with `'prologue'`)
+ * - `'OP080'` -> `6` (Step 7: `000003-5`)
+ * - `'OP999'` -> `7` (all 7 steps done, ready to finish with `'prologue'`)
  */
 export function resolvePrologueStartIndex(beginningId?: string): number {
   const clean = typeof beginningId === 'string' ? beginningId.trim().toUpperCase() : '';
-  if (!clean) return 0;
-  if (clean === 'OP080' || clean === 'OP999') return PROLOGUE_STEPS.length;
+  if (!clean || clean === 'OP000' || clean === 'OP010') return 0;
+  if (clean === 'OP999') return PROLOGUE_STEPS.length;
   const idx = PROLOGUE_STEPS.findIndex((s) => s.notifySignal === clean);
   if (idx >= 0) {
-    return idx + 1;
+    return idx;
   }
   return 0;
 }

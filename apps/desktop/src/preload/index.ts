@@ -110,6 +110,24 @@ const desktopHostApi = {
     }
   },
   getFontCharWhitelist: () => String(syncCall('getFontCharWhitelist') ?? ''),
+  getStorySaveData: () => {
+    try {
+      const raw = syncCall('getStorySaveData');
+      return raw ? JSON.parse(String(raw)) : null;
+    } catch {
+      return null;
+    }
+  },
+  writeStorySaveData: (data: unknown) => Boolean(syncCall('writeStorySaveData', { data })),
+  consumeStorySaveData: () => {
+    try {
+      const raw = syncCall('consumeStorySaveData');
+      return raw ? JSON.parse(String(raw)) : null;
+    } catch {
+      return null;
+    }
+  },
+  hasVoice: (voiceName: string) => Boolean(syncCall('hasVoice', { voiceName: String(voiceName || '') })),
   logCommand: (rawCmd: string) => ipcRenderer.send('magia:logCommand', rawCmd),
   notifySmokeResult: (result: unknown) => ipcRenderer.send('magia:smokeResult', result),
 };

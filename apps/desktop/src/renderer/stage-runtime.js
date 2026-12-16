@@ -389,6 +389,8 @@
       this.captionHideTimer = null;
       this.turnTimers = [];
       this.activePixiModel = null;
+      this.activeOneShotRaf = null;
+      this.activeOneShotSeq = 0;
       this.activeScene = null;
       this.miniCharMotion = 'wait';
 
@@ -398,6 +400,7 @@
         activeL2dId: null,
         cubismCoreLoaded: false,
         lastCaption: null,
+        lastOneShot: null,
         gachaFinishes: 0,
         growthFinishes: 0,
         topDirectorEvents: [],
@@ -1436,6 +1439,11 @@
       }
       this.lipActive = false;
 
+      if (code === 482) {
+        await this._playOneShotStory(data, id);
+        return;
+      }
+
       if (code === 481 || is311GreetingVoice) {
         if (this.mediaRuntime && voiceName) {
           // Do NOT set `lipActive = true` before audio starts; real WebAudio RMS drives mouth
@@ -1475,6 +1483,128 @@
     _clearTurnTimers() {
       for (const t of this.turnTimers) clearTimeout(t);
       this.turnTimers.length = 0;
+      if (this.activeOneShotRaf !== null) {
+        clearInterval(this.activeOneShotRaf);
+        this.activeOneShotRaf = null;
+      }
+      this.activeOneShotSeq += 1;
+    }
+
+    async _playOneShotStory(data, live2dId) {
+      const eng = root.MagiaStoryEngine;
+      const key = String(data?.key || data?.storyId || 'idle').trim();
+      const mySeq = ++this.activeOneShotSeq;
+      if (this.activeOneShotRaf !== null) {
+        clearInterval(this.activeOneShotRaf);
+        this.activeOneShotRaf = null;
+      }
+
+      const diag = {
+        key,
+        live2dId: live2dId || '',
+        scriptPath: null,
+        isCharaOneShot: false,
+        commandsExecuted: [],
+        hasMetamorphoseSe: false,
+        hasMetamorphoseFx: false,
+        completed: false,
+      };
+      this.diagnostics.lastOneShot = diag;
+
+      let script = null;
+      try {
+        const qs = new URLSearchParams({ type: 'oneshot', storyId: key });
+        if (live2dId) qs.set('live2dId', String(live2dId));
+        const res = await fetch(`/_story/api/script?${qs.toString()}`, { cache: 'no-store' });
+        if (res.ok) script = await res.json();
+      } catch {
+        script = null;
+      }
+      if (mySeq !== this.activeOneShotSeq) return;
+
+      if (!eng || !script || !script.ok || !script.doc) {
+        diag.completed = true;
+        return;
+      }
+
+      diag.scriptPath = script.path;
+      diag.isCharaOneShot = Boolean(script.isCharaOneShot);
+
+      const CT = eng.CommandType;
+      const model = this.activePixiModel;
+      const queue = eng.StoryTurnOneShotQueue.fromRaw(script.doc, key, {
+        host: {
+          onCommand: (cmd) => {
+            diag.commandsExecuted.push(cmd.key);
+            if (cmd.unit === CT.Sound) {
+              const v = String(cmd.value || '').trim();
+              if (cmd.key === 'se' && v && v !== 'stop') {
+                if (v === '7205_magic_girl') diag.hasMetamorphoseSe = true;
+                if (this.mediaRuntime) void this.mediaRuntime.playSe(v);
+              } else if ((cmd.key === 'voice' || cmd.key === 'voiceFull') && v && v !== 'stop') {
+                if (this.mediaRuntime) void this.mediaRuntime.playVoice(v);
+              } else if (cmd.key === 'jingle' && v && v !== 'stop') {
+                if (this.mediaRuntime) void this.mediaRuntime.playJingle(v);
+              }
+            } else if (cmd.unit === CT.Chara) {
+              if (cmd.key === 'chara.effect' && cmd.value === 'ef_adv_05') {
+                diag.hasMetamorphoseFx = true;
+              }
+              if (model) {
+                if (cmd.key === 'chara.face') {
+                  this._applyModelFaceAndMotion(model, { face: String(cmd.value || '') });
+                } else if (cmd.key === 'chara.motion') {
+                  this._applyModelFaceAndMotion(model, { motion: Number(cmd.value) });
+                } else if (cmd.key === 'chara.motionList' && Array.isArray(cmd.value) && cmd.value.length > 0) {
+                  this._applyModelFaceAndMotion(model, { motion: Number(cmd.value[0]) });
+                } else if (cmd.key === 'chara.live2dParam' && cmd.value && typeof cmd.value === 'object') {
+                  const core = model.internalModel?.coreModel;
+                  if (core) {
+                    for (const [pk, pv] of Object.entries(cmd.value)) {
+                      try {
+                        core.setParameterValueById(pk, Number(pv));
+                      } catch {}
+                    }
+                  }
+                }
+              }
+              if (cmd.key === 'chara.voice' || cmd.key === 'chara.voiceFull') {
+                const v = String(cmd.value || '').trim();
+                if (v && v !== 'stop' && this.mediaRuntime) void this.mediaRuntime.playVoice(v);
+              }
+            }
+            return 'sync';
+          },
+          onExit: () => {
+            diag.completed = true;
+          },
+        },
+      });
+
+      let lastMs = performance.now();
+      const stepLoop = () => {
+        if (mySeq !== this.activeOneShotSeq || queue.isFinished) {
+          if (this.activeOneShotRaf !== null) {
+            clearInterval(this.activeOneShotRaf);
+            this.activeOneShotRaf = null;
+          }
+          return;
+        }
+        const now = performance.now();
+        const dt = Math.min(0.1, Math.max(0, (now - lastMs) / 1000));
+        lastMs = now;
+        queue.step(dt);
+        if (queue.isFinished && this.activeOneShotRaf !== null) {
+          clearInterval(this.activeOneShotRaf);
+          this.activeOneShotRaf = null;
+        }
+      };
+
+      // Execute turn 0 synchronously right away
+      queue.step(0.016);
+      if (!queue.isFinished && mySeq === this.activeOneShotSeq) {
+        this.activeOneShotRaf = setInterval(stepLoop, 33);
+      }
     }
 
     _applyModelFaceAndMotion(model, step) {
@@ -1696,16 +1826,6 @@
             const expName = String(cmdData.face).replace(/exp\.json/g, 'exp3.json');
             try {
               await model.expression(expName);
-            } catch {}
-          }
-          if (code === 482) {
-            try {
-              const motionDefs = model.internalModel?.motionManager?.definitions;
-              const motionGroup = motionDefs && motionDefs.Motion ? 'Motion' : (motionDefs ? Object.keys(motionDefs)[0] : null);
-              if (motionGroup && Array.isArray(motionDefs[motionGroup]) && motionDefs[motionGroup].length > 0) {
-                const idx = Math.floor(Math.random() * motionDefs[motionGroup].length);
-                void model.motion(motionGroup, idx, 3);
-              }
             } catch {}
           }
           if (this.stageFallbackPortrait) this.stageFallbackPortrait.classList.add('hidden');
