@@ -6,7 +6,7 @@
     return JSON.parse(JSON.stringify(x));
   }function check(x,e){if(!x)throw Error(e);}
  function enabled(c){return !!c.puellaHistoria;}
- function project(profile,c,ownedProjection,time){if(!enabled(c)||profile.state.user.tutorialId!=='TU997')return profile;var d=c.puellaHistoria,p=ownedProjection?profile:clone(profile),s=p.state,owner=s.gameUser.userId,stamp=s.gameUser.createdAt;check(d.policy==='indexed-puella-historia-v1','puella_policy');
+ function project(profile,c,ownedProjection,time,findQuest){if(!enabled(c)||profile.state.user.tutorialId!=='TU997')return profile;var d=c.puellaHistoria,p=ownedProjection?profile:clone(profile),s=p.state,owner=s.gameUser.userId,stamp=s.gameUser.createdAt;check(d.policy==='indexed-puella-historia-v1','puella_policy');
   // Per-project only: retain strict typed IDs and defer owner/duplicate checks
   // until the original lookup. Non-string/number IDs keep exact filter semantics.
   var projectIndexes=Object.create(null);
@@ -16,6 +16,9 @@
    var token=projectKey(id),rows=s[list]||[];
    if((list!=='userSectionList'&&list!=='userQuestBattleList')||token===null||!Array.isArray(rows)){
     var found=(s[list]||[]).filter(function(x){return x[key]===id;});return {first:found[0],count:found.length};
+   }
+   if(findQuest&&list==='userQuestBattleList'){
+    var matches=findQuest(rows,id);return {first:matches[0],count:matches.length};
    }
    var index=projectIndexes[list];
    if(!index){index=projectIndexes[list]=Object.create(null);rows.forEach(function(row){rememberProjectRow(list,key,row);});}

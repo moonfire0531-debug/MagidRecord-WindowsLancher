@@ -6,7 +6,7 @@
   'use strict';
   function clone(x){return JSON.parse(JSON.stringify(x));}
   function visible(row,at){
-    return at>=clock.parse(row.startAt)&&at<=clock.parse(row.closeAt||row.endAt);
+    return at>=clock.parse(clock.towerStartAt(row))&&at<=clock.parse(row.closeAt||row.endAt);
   }
   function metadata(profile,catalog,wall){
     var timeline=catalog.activityTimeline;if(!timeline)return null;

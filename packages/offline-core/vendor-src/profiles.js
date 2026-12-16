@@ -164,12 +164,12 @@
     // A dispatch owns one durable snapshot per profile between writes. Cache
     // the validated serialized bytes: load callers still get independent
     // mutable objects, and no snapshot survives a request or failed write.
-    var readScope = null, committedReceipt = null;
-    function invalidateReads() { committedReceipt = null; if (readScope) readScope = Object.create(null); }
+    var readScope = null, committedReceipt = null, claimTail = null;
+    function invalidateReads() { committedReceipt = claimTail = null; if (readScope) readScope = Object.create(null); }
     function withReadScope(fn) {
       if (readScope) return fn();
       readScope = Object.create(null);
-      try { return fn(); } finally { readScope = null; committedReceipt = null; }
+      try { return fn(); } finally { readScope = null; committedReceipt = claimTail = null; }
     }
     // The Android service counts UTF-8 without URI/RegExp temporary objects.
     // Older/native-less bridges retain the identical existing implementation.
@@ -204,17 +204,36 @@
         if(names.indexOf(part(id,'a',i))>=0||names.indexOf(part(id,'b',i))>=0)
           throw Error('profile_head_missing_parts_preserved');
     }
-    function readProfile(id, materialize, verified, startup) {
+    // Only /info consumes this. Keep the scalar inputs of activity.apply,
+    // never a reference to the profile given to startup migrations. Embedded
+    // selections and encounters still require the complete live profile.
+    function launchDescription(p) {
+      if (!own(p,'kind') || !own(p,'state') || !own(p.state,'gameUser') ||
+          !p.state.gameUser || !own(p.state.gameUser,'userId') || typeof p.state.gameUser.userId!=='string' ||
+          'activityOverride' in p || 'activityOverrideInitial' in p || 'battleSession' in p ||
+          'scene0Session' in p || 'eventBranchState' in p || 'historicalDayAdvance' in p ||
+          ('localStorageEpoch' in p && typeof p.localStorageEpoch!=='string')) return null;
+      return {kind:p.kind,userId:p.state.gameUser.userId,epoch:p.localStorageEpoch};
+    }
+    function readProfile(id, materialize, verified, startup, savingHead, tail, describing) {
       // A one-shot proof contains immutable serialized envelopes only. Consume
       // before reading: exceptions, another slot, and loads cannot reuse it.
-      var receipt = !materialize && committedReceipt && committedReceipt.id === id ? committedReceipt : null;
-      committedReceipt = null;
+      var receipt = tail || (!materialize && committedReceipt && committedReceipt.id === id ? committedReceipt : null);
+      committedReceipt = claimTail = null;
+      // Optional single-call native handoff. Take only immutable bank evidence,
+      // never the graph handed to startup migrations. A mismatch falls back
+      // on this exact read, without re-fetching even a damaged envelope.
+      var cold=bridge.firstBank, seed=cold && cold.proof;
+      if(seed)delete cold.proof;
       var captured = receipt ? {} : null, h = read(head(id), captured);
       var matchesCommit = receipt && captured.raw === receipt.head;
       if (!h) { if (readScope && readScope[id]) throw Error('stale_profile'); requireEmptyBank(id); return null; }
       if (h.formatVersion !== 1 || ['a','b'].indexOf(h.bank)<0 || !Number.isInteger(h.parts) || h.parts<1 || h.parts>MAX_PARTS || !Number.isInteger(h.revision) || h.revision<1) throw Error('invalid_profile_head');
       if (own(h,'encoding') && h.encoding !== PROFILE_ENCODING && h.encoding !== HISTORY_ENCODING) throw Error('invalid_profile_encoding');
       var cached = readScope && readScope[id], key = JSON.stringify(h);
+      // save() chooses the inactive bank using its first head. If the live
+      // pointer has moved, never stage bytes on what may now be the active side.
+      if (savingHead && (JSON.stringify(savingHead) !== key || (verified && verified.head !== key))) throw Error('stale_profile');
       if (cached) {
         // A second writer must not mix revisions inside one response. Our own
         // writes invalidate first, so a successful commit is visible at once.
@@ -228,8 +247,22 @@
       var raw = '', i, p;
       // A save rereads every live part. Keep the prior validated text as a
       // prefix witness instead of building a second packed bank beside it.
-      var prior = verified && verified.multiPart && verified.head === key &&
-        typeof verified.storedRaw.startsWith === 'function' ? verified.storedRaw : null, offset = 0;
+      if(!seed || verified || startup || receipt || savingHead || seed.id!==id ||
+         !own(h,'encoding') || !valueReader())seed=null;
+      var fromSeed=!!seed, witness=verified||seed;
+      var description=describing && fromSeed && own(seed,'description') && seed.description;
+      var prior = witness && witness.multiPart && witness.head === key &&
+        typeof witness.storedRaw.startsWith === 'function' ? witness.storedRaw : null, offset = 0;
+      // Keep only part lengths alongside a validated multipart snapshot.
+      // A reread must still fetch each live envelope, once and in order.
+      var canCompare = h.parts>1 && typeof nativeJson==='function' &&
+        typeof nativeJson.dataOnly==='function' && typeof nativeJson.matches==='function';
+      var sizes = canCompare && prior===null && (startup||readScope) ? [] : null;
+      var lengths = canCompare && prior!==null && witness.partLengths;
+      // After a changed head or a different live part, drop the old bank
+      // immediately instead of retaining both payloads during decoding.
+      witness=seed=null;
+      if (lengths && lengths.length!==h.parts) lengths=null;
       var compact = matchesCommit && receipt.sizes && receipt.sizes.length === h.parts ? receipt : null, matchedChars = 0;
       for (i = 0; i < h.parts; i++) {
         var pn = part(id, h.bank, i);
@@ -237,29 +270,66 @@
           // One canonical packed string witnesses the commit. Compare each
           // actual on-disk envelope byte-for-byte, including escaping and keys.
           var got = bridge.get(pn), size = compact.sizes[i];
-          var expected = nativeJson({revision:h.revision,part:i,data:compact.packed.substr(matchedChars,size)});
-          if (got === expected) { matchedChars += size; continue; }
+          // Compare the real envelope to the native serializer's output as it
+          // streams. Keep observable hooks on the original serialization path.
+          var expectedPart={revision:h.revision,part:i,data:compact.packed.substr(matchedChars,size)};
+          var exact=typeof got==='string' && canCompare && nativeJson.dataOnly(expectedPart) ?
+            nativeJson.matches(expectedPart,got) : got===nativeJson(expectedPart);
+          expectedPart=null;
+          if (exact) { matchedChars += size; continue; }
           // A changed/missing part must be parsed from THIS read. Do not hide
           // it by rereading the file. Restore the verified prefix only on mismatch.
           raw = compact.packed.slice(0,matchedChars); compact = null; matchesCommit = false;
           p = parseRead(pn, got, captured);
+        } else if (lengths) {
+          var live=bridge.get(pn), length=lengths[i];
+          // The native matcher compares the canonical JSON as it streams.
+          // On any difference, parse THIS read (including alternate escapes,
+          // changed split points, missing or damaged parts), never read twice.
+          if (typeof live==='string' && length<=prior.length-offset) {
+            var envelope={revision:h.revision,part:i,data:prior.substr(offset,length)};
+            if (nativeJson.dataOnly(envelope) && nativeJson.matches(envelope,live)) {
+              offset+=length; live=envelope=null; continue;
+            }
+          }
+          lengths=null;
+          p=parseRead(pn,live,captured); live=envelope=null;
         } else {
           p = read(pn, captured);
           if (receipt && (!receipt.parts || captured.raw !== receipt.parts[i])) matchesCommit = false;
         }
         if (!p || p.revision !== h.revision || p.part !== i || typeof p.data !== 'string') throw Error('incomplete_profile');
+        if (sizes) sizes.push(p.data.length);
         if (prior !== null) {
           if (prior.startsWith(p.data, offset)) { offset += p.data.length; continue; }
           raw = prior.slice(0, offset); prior = null;
         }
         raw += p.data;
       }
-      if (compact && matchedChars === compact.packed.length) return true;
+      if (compact && matchedChars === compact.packed.length) {
+        // Only the first, exact selected() read can arm a second comparison.
+        // This is not a cached load: the clock footer rereads the entire bank.
+        if (!materialize && compact.clockView) claimTail = compact;
+        return true;
+      }
       if (prior !== null) {
         // Exact head and data imply the byte length already checked on load.
         // Truncation or any differing leaf still uses the original full checks.
-        if (offset === prior.length) return true;
-        raw = prior.slice(0, offset);
+        if (offset === prior.length) {
+          // Only a byte-exact encoded recheck can return the startup token.
+          // Valid but migrated, differently split or plain slots return true.
+          if (!fromSeed) return !savingHead && lengths && own(h,'encoding') ? verified : true;
+          // Every live part must have matched, including split points, key
+          // order and escaping. No altered envelope can use startup scalars.
+          if (lengths && description) {
+            var view={kind:description.kind,state:{gameUser:{userId:description.userId}}};
+            if (description.epoch!==undefined) view.localStorageEpoch=description.epoch;
+            return {revision:h.revision,profile:view};
+          }
+          // Reconstruct fresh mutable values for the real consumer. Only the
+          // assembled text and, on canonical matches, part lengths are reused.
+          raw=prior; sizes=lengths||null;
+        } else { raw=prior.slice(0, offset); prior=null; }
       }
       if (byteLength(raw) !== h.bytes) throw Error('profile_size_mismatch');
       // These exact persisted head/part strings have now all been read back.
@@ -277,25 +347,80 @@
         else {var decoded=decodeProfile(raw); value=decoded.value; raw=decoded.raw;}
       } else value=JSON.parse(raw);
       validate(value);checkHistoryEncoding(value,h.encoding);
-      if(startup){startup.id=id;startup.head=key;startup.multiPart=h.parts>1;startup.storedRaw=storedRaw;}
-      if (readScope) readScope[id] = { head:key, multiPart:h.parts>1, revision:h.revision, raw:own(h,'encoding') && valueReader() ? null : raw, storedRaw:storedRaw, unclaimed:materialize ? null : value };
+      // Matching snapshots returned above (including equivalent envelopes or
+      // split points). A different, valid payload is not the snapshot that
+      // this write was computed from, even with the same revision and size.
+      if (savingHead && verified) throw Error('stale_profile');
+      if(startup){startup.id=id;startup.head=key;startup.multiPart=h.parts>1;startup.storedRaw=storedRaw;startup.partLengths=sizes;
+        startup.description=cold && cold.ready===true && sizes && own(h,'encoding') && valueReader() ? launchDescription(value) : null;
+      }
+      if (readScope) readScope[id] = { head:key, multiPart:h.parts>1, revision:h.revision, raw:own(h,'encoding') && valueReader() ? null : raw, storedRaw:storedRaw, partLengths:sizes, unclaimed:materialize ? null : value };
       return materialize ? { revision:h.revision, profile:value } : true;
     }
     // Only canonical packed snapshots use the value-only native reader. Each
     // call owns fresh mutable containers; the cache retains serialized bytes.
     function valueReader() { return typeof nativeJson === 'function' && typeof nativeJson.decodeProfileValue === 'function'; }
     function load(id) { return readProfile(id, true); }
-    // Only the outer recovery pre-check uses this view. Projecting the activity
-    // on a separate shell leaves the validated original for the business read.
-    function checkStableClock(id,clock,projectActivity) {
-      var hit=readScope&&readScope[id], p=hit&&hit.unclaimed, c=p&&p.contentClock;
+    // Project on a separate shell; business code still owns a fresh mutable value.
+    // The claim tail may use only an unmodified snapshot from this dispatch.
+    function checkStableClock(id,clock,projectActivity,stage,trackCommit) {
+      var hit=readScope&&readScope[id], p=hit&&(stage==='after'?hit.claimClock:hit.unclaimed), c=p&&p.contentClock;
+      if(hit&&stage==='after')hit.claimClock=null;
       if(!hit||!hit.multiPart||!p||p.historicalDayAdvance||p.battleSession||p.scene0Session||
          !c||!clock||c.version!==clock.version||c.mode!==clock.mode||c.anchor!==clock.anchor||c.selectedAt!==clock.selectedAt)return false;
       readProfile(id,false); // Re-read the live head; a different revision must still fail.
       var view=Object.create(null);
       Object.keys(p).forEach(function(k){view[k]=p[k];});
       projectActivity({revision:hit.revision,profile:view}); // writes only top-level activityOverride
+      // A successful no-write replay checks the live head AND fresh activity
+      // namespace again. For a plain slot only the owner, epoch and clock are
+      // needed by that check. Never retain a profile or a projected selection.
+      // Any write drops this marker via invalidateReads; complex saves use load().
+      if(stage==='before'&&!own(p,'activityOverride')&&!own(p,'activityOverrideInitial')&&
+         !own(p,'eventBranchState')&&(!own(p,'localStorageEpoch')||typeof p.localStorageEpoch==='string')&&
+         p.state&&p.state.gameUser&&typeof p.state.gameUser.userId==='string'){
+        hit.trackCommit=trackCommit===true;
+        hit.claimClock={state:{gameUser:{userId:p.state.gameUser.userId}},localStorageEpoch:p.localStorageEpoch,
+          contentClock:{version:c.version,mode:c.mode,anchor:c.anchor,selectedAt:c.selectedAt}};
+      }
       return true;
+    }
+    // preparePackedProfile verified a normalized graph. Check only serialized
+    // fields, not inherited or hidden properties. Keep the detached scalars
+    // from the preflight only if the FINAL graph proves all of them again.
+    function sameClaimOwner(p,view) {
+      function visible(o,k) {
+        return !!o && typeof o==='object' && !Array.isArray(o) &&
+          Object.prototype.propertyIsEnumerable.call(o,k);
+      }
+      function empty(k) {return !own(p,k)||(visible(p,k)&&!p[k]);}
+      if(!view||!visible(p,'state')||!visible(p.state,'gameUser')||!visible(p.state.gameUser,'userId')||
+          p.state.gameUser.userId!==view.state.gameUser.userId||!visible(p,'contentClock')||
+          own(p,'activityOverride')||own(p,'activityOverrideInitial')||own(p,'eventBranchState')||
+          !empty('historicalDayAdvance')||!empty('battleSession')||!empty('scene0Session'))return false;
+      if(own(p,'localStorageEpoch')?(!visible(p,'localStorageEpoch')||p.localStorageEpoch!==view.localStorageEpoch):
+          view.localStorageEpoch!==undefined)return false;
+      return ['version','mode','anchor','selectedAt'].every(function(k){
+        return visible(p.contentClock,k)&&p.contentClock[k]===view.contentClock[k];
+      });
+    }
+    // Only the two claim POSTs use this read. On ANY mismatch materialize
+    // the very same physical read, never retry it against a newer snapshot.
+    function loadClaimClock(id,clock,projectActivity) {
+      var proof=claimTail,c=proof&&proof.clockView.contentClock;
+      claimTail=null;
+      if(!proof||proof.id!==id||!clock||clock.version!==c.version||clock.mode!==c.mode||
+          clock.anchor!==c.anchor||clock.selectedAt!==c.selectedAt)proof=null;
+      var saved=readProfile(id,true,null,null,null,proof);
+      if(saved!==true)return projectActivity(saved);
+      projectActivity({revision:proof.revision,profile:proof.clockView});
+      return true;
+    }
+    function describe(id,projectActivity) {
+      // Execute the same live activity lookup and owner checks, even after
+      // an exact match. The disposable view is never returned by load().
+      var current=projectActivity(readProfile(id,true,null,null,null,null,true));
+      return {profileId:id,kind:current.profile.kind,revision:current.revision};
     }
     function startupReader(){
       // Load the profile once. Selection checks the durable bytes against that
@@ -303,8 +428,11 @@
       var proof={};
       return {load:function(id){return readProfile(id,true,null,proof);},
         select:function(id){
-          if(!readProfile(id,false,proof.id===id?proof:null))throw Error('missing_profile');
-          proof={};put('off3_selected',{id:id});
+          var checked=readProfile(id,false,proof.id===id?proof:null);
+          if(!checked)throw Error('missing_profile');
+          var matched=checked===proof;proof={};put('off3_selected',{id:id});
+          var cold=bridge.firstBank;
+          if(matched && cold && cold.ready===true && valueReader())cold.proof=checked;
         }};
     }
     function save(id, profile, expectedRevision) {
@@ -314,7 +442,13 @@
       invalidateReads();
       validate(profile); var ns = head(id), old = read(ns), revision = old ? old.revision : 0;
       // Never replace an unreadable old profile with a new seed.
-      if (old) readProfile(id, false, verified); else requireEmptyBank(id);
+      if (old) {
+        if (!readProfile(id, false, verified, null, old)) throw Error('stale_profile');
+      } else {
+        requireEmptyBank(id);
+        if (verified) throw Error('stale_profile');
+      }
+      var clockView=verified&&verified.trackCommit&&verified.claimClock;
       verified=null;
       if (expectedRevision !== revision) throw Error('stale_profile');
       var bank = old && old.bank === 'a' ? 'b' : 'a', raw, encoding = null, receiptEligible = false, historyEncoding = false;
@@ -357,9 +491,11 @@
         historyEncoding=hasClearedHistory(profile);raw=prepared.packed;
         if(historyEncoding||byteLength(raw)<prepared.rawBytes)parts=split(raw,MAX_PARTS);
         if(parts){receiptEligible=prepared.receipt===true;encoding=historyEncoding?HISTORY_ENCODING:PROFILE_ENCODING;}
+        if(!receiptEligible||historyEncoding||parts.length<2||!sameClaimOwner(profile,clockView))clockView=null;
         prepared=null;
         if(!parts&&!historyEncoding){raw=storageJson(profile);parts=split(raw,MAX_PARTS);}
       }else {
+        clockView=null; // Legacy normalization can observe a different caller graph.
         raw=storageJson(profile);
         // Observable toJSON/getters are normalized only once. Decide the marker
         // from those stored bytes, not from another evaluation of caller data.
@@ -412,7 +548,8 @@
       var nextHead={formatVersion:1,bank:bank,revision:revision+1,parts:parts.length,bytes:byteLength(raw)};
       if(encoding)nextHead.encoding=encoding;
       var publishedHead=put(ns,nextHead);
-      if(compactSizes)committedReceipt={id:id,head:publishedHead,packed:raw,sizes:compactSizes};
+      if(compactSizes)committedReceipt={id:id,head:publishedHead,packed:raw,sizes:compactSizes,
+        clockView:clockView,revision:revision+1};
       else if(receiptParts)committedReceipt={id:id,head:publishedHead,parts:receiptParts};
       return revision+1;
     }
@@ -441,7 +578,7 @@
       return next.revision;
     }
     return {
-      startupReader:startupReader, checkStableClock:checkStableClock, load:load, save:save, loadReplays:loadReplays, saveReplays:saveReplays, withReadScope:withReadScope,
+      startupReader:startupReader, describe:describe, checkStableClock:checkStableClock, loadClaimClock:loadClaimClock, load:load, save:save, loadReplays:loadReplays, saveReplays:saveReplays, withReadScope:withReadScope,
       recordClientError:function(id,record,receivedAt,context){
         idOf(id);
         if(!record||record.schema!=='MagiaCNClientError/v2'||typeof record.message!=='string')throw Error('invalid_client_diagnostic');
@@ -465,7 +602,7 @@
         if(JSON.stringify(read(ns))!==JSON.stringify(entry))throw Error('diagnostic_write_readback_failed');
       },
       select:function (id) { if (!load(id)) throw Error('missing_profile'); put('off3_selected',{id:id}); },
-      selected:function () { try { var s=read('off3_selected'); if (!s) { committedReceipt=null; return null; } idOf(s.id); if (!readProfile(s.id,false)) throw Error('missing_selected_profile'); return s.id; } catch(error) { committedReceipt=null; throw error; } }
+      selected:function () { claimTail=null; try { var s=read('off3_selected'); if (!s) { committedReceipt=null; return null; } idOf(s.id); if (!readProfile(s.id,false)) throw Error('missing_selected_profile'); return s.id; } catch(error) { committedReceipt=null; throw error; } }
     };
   }
   // One contract for every account source, including already-created saves.
@@ -557,6 +694,215 @@
       else{rows.push({userId:owner,itemId:id,quantity:1,total:0,environmentId:'COMMON',createdAt:new Date(now===undefined?Date.now():now).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' ')});changed=true;}
     });
     if(changed)s.userItemList=rows;return changed;
+  }
+  // An older editor created completed chapter rows without userId. Repair only
+  // its exact row shape, using progress owned by this slot, never a foreign row.
+  function repairEditorChapters(profile,c) {
+    var s=profile.state, chapters=s.userChapterList, owner=s.gameUser&&s.gameUser.userId;
+    if(!Array.isArray(chapters))return false;
+    if(typeof owner!=='string'||!owner.trim()||!c||!c.tables||!c.battle||!c.battle.sectionRules)return false;
+    var tables=c.tables, pending=[], targets=Object.create(null);
+    if(!tables.chapter||!tables.section||!tables.questBattle)return false;
+    function validStamp(stamp) {
+      if(typeof stamp!=='string'||!/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d$/.test(stamp))return false;
+      var iso=stamp.replace(/\//g,'-').replace(' ','T')+'.000Z',time=Date.parse(iso);
+      return isFinite(time)&&new Date(time).toISOString()===iso;
+    }
+    function index(rows,key,allowMissing) {
+      if(!Array.isArray(rows))return null;
+      var map=Object.create(null);
+      for(var i=0;i<rows.length;i++){
+        var row=rows[i],id=row&&row[key];
+        if(!Number.isSafeInteger(id)||id<=0||own(map,id))return null;
+        if(!own(row,'userId')&&allowMissing){
+          var m=tables.chapter[id],stamp=row.createdAt;
+          if(!m||m.chapterId!==id||['MAIN','SUB'].indexOf(m.questType)<0||
+             Object.keys(row).length!==3||typeof row.cleared!=='boolean'||!validStamp(stamp))return null;
+          pending.push(row);targets[id]=[];
+        }else if(!own(row,'userId')||row.userId!==owner)return null;
+        map[id]=row;
+      }
+      return map;
+    }
+    var owned=index(chapters,'chapterId',true);
+    if(!owned||!pending.length)return false;
+    var sections=index(s.userSectionList,'sectionId',false),quests=index(s.userQuestBattleList,'questBattleId',false);
+    if(!sections||!quests)return false;
+    // Use the same completion rules as settlement; a branch may include
+    // additional optional sections. Never infer completion from an empty set.
+    var rules=c.battle.sectionRules;
+    Object.keys(rules).forEach(function(k){
+      var rule=rules[k],ch=rule.completedChapter;
+      if(ch&&targets[ch.chapterId])targets[ch.chapterId].push(rule);
+    });
+    function confirmed(sid,id) {
+      var sec=tables.section[sid],rule=rules[sid],ids=rule&&rule.requiredQuestIds;
+      if(!sec||sec.genericId!==id||sec.questType!==tables.chapter[id].questType||
+         !sections[sid]||sections[sid].cleared!==true)return false;
+      if(!Array.isArray(ids)||!ids.length)return false;
+      return ids.every(function(qid){
+        var m=tables.questBattle[qid],held=quests[qid];
+        return m&&m.sectionId===sid&&held&&held.cleared===true&&Number.isSafeInteger(held.clearCount)&&held.clearCount>0;
+      });
+    }
+    // The old editor could cancel a completed chapter, a section, or one
+    // battle without removing its ownerless chapter row. Only accept its
+    // linear MAIN reset: a proved prefix, one exact edited section and
+    // the same-stamp unplayed HARD entry. Never rebuild or mark progress.
+    var resets=Object.create(null),bySection=Object.create(null);
+    if(pending.some(function(r){return !r.cleared;})){
+      Object.keys(quests).forEach(function(k){
+        var m=tables.questBattle[k];
+        if(m)(bySection[m.sectionId]||(bySection[m.sectionId]=[])).push(m);
+      });
+    }
+    // A real bulk reset retains entire unplayed sections. It is not a
+    // partial reset with an out-of-order victory or an isolated false flag.
+    var bulk;
+    function bulkReset(){
+      if(bulk===undefined)bulk=pending.length>1&&chapters.every(function(ch){return ch.cleared===false;})&&
+        s.userSectionList.every(function(sec){return sec.cleared===false;})&&
+        s.userQuestBattleList.every(function(q){return q.cleared===false&&q.clearCount===0&&q.rewardDone===false;});
+      return bulk;
+    }
+    function leads(from,to,first) {
+      var group=targets[from],u=group&&group.length===1&&group[0].unlock;
+      return u&&tables.chapter[from].partNo===tables.chapter[to].partNo&&
+        Array.isArray(u.chapterIds)&&u.chapterIds.indexOf(+to)>=0&&
+        Array.isArray(u.sectionIds)&&u.sectionIds.indexOf(first)>=0;
+    }
+    // Closing a chapter in one editor session creates the next NORMAL
+    // entry. Its HARD row and chapter can be created on a later save.
+    // Require both unlock edges, the actual immediately preceding editor
+    // row, and its original stamp. A numeric chapter neighbour is not proof.
+    function entryParent(row,first,stamp) {
+      var index=chapters.indexOf(row),prev=index>0&&chapters[index-1],id=prev&&prev.chapterId;
+      if(!prev||!targets[id]||prev.createdAt!==stamp||stamp>row.createdAt||
+         !leads(id,row.chapterId,first))return null;
+      var m=tables.chapter[id],end=targets[id][0],section=tables.section[end.sectionId];
+      if(m.questType!=='MAIN'||m.chapterType!=='NORMAL'||!section||section.genericId!==id||
+         section.questType!=='MAIN'||rules[end.sectionId]!==end||
+         end.completedChapter.chapterId!==id)return null;
+      return prev;
+    }
+    // The current editor can append one already-owned direct successor
+    // before cancelling a battle in the old editor's chapter. It is not
+    // evidence of progress: accept only the unplayed, completely empty row.
+    function emptyOwnedTail(row,tail) {
+      var id=tail.chapterId,m=tables.chapter[id];
+      if(tail.userId!==owner||Object.keys(tail).length!==4||tail.cleared!==false||
+         !validStamp(tail.createdAt)||tail.createdAt<row.createdAt||!m||
+         m.chapterId!==id||m.questType!=='MAIN'||m.chapterType!=='NORMAL')return false;
+      function belongs(k) {
+        var sec=tables.section[k];
+        return sec&&sec.questType==='MAIN'&&sec.genericId===id;
+      }
+      var unlock=targets[row.chapterId][0].unlock;
+      return unlock&&Array.isArray(unlock.sectionIds)&&unlock.sectionIds.some(function(k){
+        return belongs(k)&&tables.section[k].genericIndex===1&&leads(row.chapterId,id,k);
+      })&&!Object.keys(sections).some(belongs)&&!Object.keys(bySection).some(belongs);
+    }
+    // With no remaining section in the later reset, require the original
+    // slot's opening and a contiguous chain. No hole, unrelated chapter,
+    // extra unproved owner or arbitrary date can stand in for a predecessor.
+    function splitTail(from,to,first) {
+      var count=pending.length,offset=chapters.indexOf(pending[0]),end=offset+count;
+      if(count<2||pending[count-2]!==from||pending[count-1]!==to||
+         (end!==chapters.length&&(end+1!==chapters.length||!emptyOwnedTail(to,chapters[end])))||
+         entryParent(to,first,from.createdAt)!==from||
+         profile.kind!=='new'||profile.formatVersion!==1||!owned[11]||
+         owned[11].userId!==owner||owned[11].cleared!==true||
+         ![101101,101102,101103].every(function(sid){return confirmed(sid,11);}))return false;
+      return pending.every(function(ch,i){
+        if(chapters[offset+i]!==ch||i<count-2&&!ch.cleared)return false;
+        var id=ch.chapterId,entry=targets[id][0].completedChapter.requiredSectionIds[0];
+        if(!i){
+          var root=rules[101103]&&rules[101103].unlock;
+          return root&&Array.isArray(root.chapterIds)&&root.chapterIds.indexOf(id)>=0&&
+            Array.isArray(root.sectionIds)&&root.sectionIds.indexOf(entry)>=0;
+        }
+        var previous=pending[i-1];
+        return previous.createdAt<=ch.createdAt&&leads(previous.chapterId,id,entry);
+      });
+    }
+    function reverted(row,ids) {
+      var id=row.chapterId,chapter=tables.chapter[id],stamp=row.createdAt,open=false,present=false;
+      if(chapter.questType!=='MAIN'||chapter.chapterType!=='NORMAL'||
+         (chapter.partNo!==1&&chapter.partNo!==2)||ids.length!==chapter.sectionCount)return false;
+      function exact(m,sid,won,created) {
+        var q=m&&quests[m.questBattleId],status=won?'CLEARED':'NON_CLEAR';
+        return q&&m.sectionId===sid&&Object.keys(q).length===10&&q.createdAt===created&&
+          q.cleared===won&&q.clearCount===(won?1:0)&&q.rewardDone===false&&q.maxDamage===0&&
+          q.missionStatus1===status&&q.missionStatus2===status&&q.missionStatus3===status;
+      }
+      for(var i=0;i<ids.length;i++){
+        var sid=ids[i],m=tables.section[sid],rule=rules[sid],sec=sections[sid],all=bySection[sid]||[];
+        if(!m||m.genericId!==id||m.genericIndex!==i+1||m.questType!=='MAIN'||!rule||
+           rule.sectionId!==sid||!Array.isArray(rule.requiredQuestIds)||!rule.requiredQuestIds.length)return false;
+        if(!sec){
+          if(all.length||present&&!open)return false;
+          continue;
+        }
+        if(open&&!bulkReset()||(!present&&i!==0)||sec.canPlay!==true||
+           Object.keys(sec).length!==5||typeof sec.cleared!=='boolean')return false;
+        if(sec.createdAt!==stamp){
+          var previous=entryParent(row,sid,sec.createdAt);
+          if(i!==0||!previous||!previous.cleared)return false;
+        }
+        var normal=rule.requiredQuestIds,hard=all.filter(function(q){return q.questBattleType==='HARD';});
+        if(all.length!==normal.length+1||hard.length!==1||hard[0].sectionIndex!==1||
+           !exact(hard[0],sid,false,stamp))return false;
+        var misses=0,resumed=false;
+        for(var j=0;j<normal.length;j++){
+          var key=normal[j],battle=tables.questBattle[key],held=quests[key];
+          if(!battle||battle.questBattleId!==key||battle.questBattleType!=='NORMAL'||
+             battle.sectionIndex!==j+1||!held||typeof held.cleared!=='boolean'||
+             !exact(battle,sid,held.cleared,sec.createdAt))return false;
+          if(!held.cleared){open=true;misses++;}
+          else if(misses)resumed=true;
+        }
+        // quest.set(false) can undo one NORMAL without removing later
+        // victories in that section. Require all other battles, the exact
+        // unplayed HARD and a confirmed parent. Do not repair arbitrary gaps.
+        if(resumed||sec.createdAt!==stamp&&misses&&misses!==normal.length){
+          var parent=entryParent(row,ids[0],sections[ids[0]].createdAt);
+          if(misses!==1||!parent||!parent.cleared||profile.kind!=='new'||profile.formatVersion!==1)return false;
+        }
+        if(sec.cleared===open)return false;
+        present=true;
+      }
+      if(present&&!open)return false;
+      resets[id]={observed:present,stamp:stamp,first:ids[0]};
+      return true;
+    }
+    // Never use an empty row as the root of a repair. Follow the actual
+    // unlock chain back to an observed reset, not numeric chapter adjacency.
+    function linked(id) {
+      var next=resets[id];
+      if(next.observed)return true;
+      if(next.visited)return false;
+      next.visited=true;
+      var ok=Object.keys(resets).some(function(k){
+        var prev=resets[k];
+        if(!leads(k,id,next.first))return false;
+        if(prev.stamp===next.stamp)return linked(k);
+        return prev.observed&&splitTail(owned[k],owned[id],next.first);
+      });
+      next.visited=false;
+      return ok;
+    }
+    if(!pending.every(function(row){
+      var id=row.chapterId,group=targets[id];
+      if(group.length!==1)return false;
+      var ids=group[0].completedChapter.requiredSectionIds;
+      if(!Array.isArray(ids)||ids.indexOf(group[0].sectionId)<0)return false;
+      if(!row.cleared)return reverted(row,ids);
+      return ids.every(function(sid){return confirmed(sid,id);});
+    }))return false;
+    if(!Object.keys(resets).every(linked))return false;
+    // All checks precede any mutation; reuse the normal revision-guarded save.
+    pending.forEach(function(r){r.userId=owner;});
+    return true;
   }
   function upgradeUi(store,id,now,catalog,saved) {
     if(!saved)saved=store.load(id);
@@ -706,5 +1052,5 @@
     if (!catalog || catalog.complete !== true || !catalog.denominators || !catalog.denominators.characters || !catalog.denominators.quests) throw Error('full_catalog_not_verified');
     throw Error('full_unlock_generator_not_implemented');
   }
-  return {manage:manage,fullAccess:fullAccess,localSupportAccess:localSupportAccess,upgradeFullMemoria:upgradeFullMemoria,createStore:createStore,createNew:createNew,createInitial:createInitial,ensureUiFields:ensureUiFields,upgradeUi:upgradeUi,requireCompleteCatalog:requireCompleteCatalog,bytes:bytes};
+  return {repairEditorChapters:repairEditorChapters,manage:manage,fullAccess:fullAccess,localSupportAccess:localSupportAccess,upgradeFullMemoria:upgradeFullMemoria,createStore:createStore,createNew:createNew,createInitial:createInitial,ensureUiFields:ensureUiFields,upgradeUi:upgradeUi,requireCompleteCatalog:requireCompleteCatalog,bytes:bytes};
 }));

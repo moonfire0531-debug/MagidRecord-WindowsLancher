@@ -1,26 +1,34 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 (function(root,factory){
-  if(typeof module==='object'&&module.exports)module.exports=factory(require('./content-clock'),require('./growth'));
-  else root.MagiaOfflineMuseumMissions=factory(root.MagiaOfflineContentClock,root.MagiaOfflineGrowth);
-}(this,function(clock,growth){
+  if(typeof module==='object'&&module.exports)module.exports=factory(require('./content-clock'),require('./growth'),require('./group-battle-missions'));
+  else root.MagiaOfflineMuseumMissions=factory(root.MagiaOfflineContentClock,root.MagiaOfflineGrowth,root.MagiaOfflineGroupMissions);
+}(this,function(clock,growth,heartMissions){
   'use strict';
   var KEY='userLimitedChallengeList',OWN=Object.prototype.hasOwnProperty;
   // Repeated mission lookups share one catalog-only index during a synchronous
   // public operation. Never retain profile rows, projections or a prior era.
   var lookupScope=null;
-  function memo(c,key,build){
-    if(!lookupScope)return build();
-    var entry=null;
-    for(var i=0;i<lookupScope.length;i++)if(lookupScope[i].catalog===c){entry=lookupScope[i];break;}
-    if(!entry){entry={catalog:c,values:Object.create(null)};lookupScope.push(entry);}
-    if(!OWN.call(entry.values,key))entry.values[key]=build();
-    return entry.values[key];
+  function catalogValues(c){
+    if(lookupScope.bulk===c&&lookupScope.bulkValues)return lookupScope.bulkValues;
+    for(var i=0;i<lookupScope.length;i++)if(lookupScope[i].catalog===c)return lookupScope[i].values;
+    var values=Object.create(null);
+    lookupScope.push({catalog:c,values:values});
+    return values;
   }
-  // Pure catalog results live only inside the existing synchronous public-op scope.
-  // Different ID types remain distinct; invalid/exotic IDs take the original path.
+  function memo(c,key,build){
+    if(!lookupScope)return build(c);
+    var values=catalogValues(c);
+    if(!OWN.call(values,key))values[key]=build(c);
+    return values[key];
+  }
+  // Keep string IDs distinct without allocating a composite key and a
+  // capturing builder on every lookup. Invalid IDs still use the direct path.
   function memoId(c,kind,id,build){
-    if((typeof id!=='number'&&typeof id!=='string')||id!==id)return build();
-    return memo(c,kind+':'+typeof id+':'+String(id),build);
+    if(!lookupScope||(typeof id!=='number'&&typeof id!=='string')||id!==id)return build(c,id);
+    var values=catalogValues(c),key=typeof id==='number'?kind:kind+':string';
+    var rows=values[key]||(values[key]=Object.create(null));
+    if(!OWN.call(rows,id))rows[id]=build(c,id);
+    return rows[id];
   }
   function scoped(fn){return function(){
     var previous=lookupScope;lookupScope=[];
@@ -50,7 +58,8 @@
   // Original Tower1035 objectives use a separate local-ID namespace. Keep
   // the source registered when its new-entry switch is closed, so earned
   // claims and in-flight qualifications survive rollback without data loss.
-  function diarySources(c){return memo(c,'diaries',function(){
+  function diarySources(c){return memo(c,'diaries',buildDiarySources);}
+  function buildDiarySources(c){
     var t=c.eventTower,out=[],ann=c.anniv1142Limited;
     if(ann&&ann.policy==='anniv1142-clear-limited-v1'&&ann.eventId===1142&&ann.calendarKey==='daily-tower-period-1142'){
       // The player can disable ordinary events independently of the historical clock.
@@ -81,8 +90,50 @@
     s=t.missionSources&&t.missionSources['1007'];
     if(s&&s.eventId===1007&&s.policy==='notice229-tower1007-costume-mission-v1')out.push(s);
     return out;
-  });}
-  function diaryForMission(c,id){return memoId(c,'diaryMission',id,function(){var list=diarySources(c).filter(function(s){return OWN.call(s.challenges,id);});check(list.length<=1,'conflicting_tower_mission_id');var s=list[0];if(s&&s.eventId===1120&&s.collectIds&&s.collectIds.indexOf(id)>=0&&s.collectionEnabled===false){var off={};Object.keys(s).forEach(function(k){off[k]=s[k];});off.entryEnabled=false;off.hideClaimed=true;return off;}return s||null;});}
+  }
+  // A single source needs no array. Defer a conflict until that mission
+  // is requested, including a non-enumerable duplicate in another source.
+  var conflictSource={};
+  function sourceIndex(list){
+    var out=Object.create(null);
+    list.forEach(function(s){
+      // Some compact Rhino catalogs expose keys but no own names.
+      var keys=Object.keys(s.challenges),names=Object.getOwnPropertyNames(s.challenges);
+      (names.length>keys.length?names:keys).forEach(function(key){
+        out[key]=out[key]?conflictSource:s;
+      });
+    });
+    return out;
+  }
+  function missionSource(c,kind,list,id,code){
+    if(!lookupScope||lookupScope.bulk!==c||!whole(id)){
+      var found=list.filter(function(s){return OWN.call(s.challenges,id);});
+      check(found.length<=1,code);
+      return found[0];
+    }
+    var values=catalogValues(c),byId=values[kind]||(values[kind]=sourceIndex(list));
+    return indexedSource(byId,id,code);
+  }
+  function indexedSource(byId,id,code){
+    var source=byId[id];
+    check(source!==conflictSource,code);
+    return source;
+  }
+  function diaryForMission(c,id){
+    var byId=lookupScope&&lookupScope.bulk===c&&lookupScope.bulkValues.diaryIndex;
+    // Only a definite absence is final here. Hits still need the 1120
+    // collection switch and the original per-ID conflict checks.
+    if(byId&&whole(id)&&!byId[id])return null;
+    return memoId(c,'diaryMission',id,loadDiaryForMission);
+  }
+  function loadDiaryForMission(c,id){
+    var s=missionSource(c,'diaryIndex',diarySources(c),id,'conflicting_tower_mission_id');
+    if(s&&s.eventId===1120&&s.collectIds&&s.collectIds.indexOf(id)>=0&&s.collectionEnabled===false){
+      var off={};Object.keys(s).forEach(function(k){off[k]=s[k];});
+      off.entryEnabled=false;off.hideClaimed=true;return off;
+    }
+    return s||null;
+  }
   function diaryForQuest(c,id){var list=diarySources(c).filter(function(s){return OWN.call(s.questMissionIds,id);});check(list.length<=1,'conflicting_tower_mission_quest');return list[0]||null;}
   function diaryGroup(c,id){var list=diarySources(c).filter(function(s){return s.groups.some(function(g){return g.id===id;});});check(list.length<=1,'conflicting_tower_mission_group');return list[0]||null;}
   function diaryMission(c,id){return !!diaryForMission(c,id);}
@@ -92,7 +143,7 @@
     var s=diaryForMission(c,m.id),e=c.eventTower&&c.eventTower.events[1007],v=m.id===190100710?[190100710,10,'LIVE2D_3016_02']:m.id===1901007505?[1901007005,5,'LIVE2D_3029_02']:null,q=v&&c.tables.questBattle[v[0]];
     return !!(s&&e&&q&&s.eventId===1007&&s.policy==='notice229-tower1007-costume-mission-v1'&&s.calendarKey==='timeline-358'&&e.calendarKey===s.calendarKey&&q.eventId===1007&&q.sectionIndex===v[1]&&s.questMissionIds[v[0]]===m.id&&m.groupId===1901007&&m.bean==='EVENT_QUEST_CLEAR'&&m.parameter===String(v[0])&&m.count===1&&m.rewardCodes===v[2]&&m.startAt===e.event.startAt&&m.endAt===e.event.endAt&&m.closeAt===e.event.endAt&&(m.id===190100710||q.sectionId===19010071&&e.challenge&&e.challenge.policy==='guide-tower1007-challenge-first5-v1'));
   }
-  function trainingSources(c){return memo(c,'training',function(){return buildTrainingSources(c);});}
+  function trainingSources(c){return memo(c,'training',buildTrainingSources);}
   function buildTrainingSources(c){
     var t=c.eventTraining,out=[];if(!t)return out;
     if(t.missions&&t.missions.policy==='guide-training1001-limited-missions-v1')out.push(t.missions);
@@ -100,26 +151,59 @@
     Object.keys(t.retiredMissionSources||{}).forEach(function(id){var s=t.retiredMissionSources[id];if(s&&s.policy==='offline-training-quest-missions-v1'&&s.eventId===Number(id)&&s.retired===true&&s.entryEnabled===false)out.push(s);});return out;
   }
   function training(c,eventId){var list=trainingSources(c).filter(function(s){return s.retired!==true&&s.eventId===(eventId===undefined?1001:eventId);});check(list.length<=1,'conflicting_training_mission_event');return list[0]||null;}
-  function trainingForMission(c,id){return memoId(c,'trainingMission',id,function(){var list=trainingSources(c).filter(function(s){return OWN.call(s.challenges,id);});check(list.length<=1,'conflicting_training_mission_id');return list[0]||null;});}
+  function trainingForMission(c,id){
+    var byId=lookupScope&&lookupScope.bulk===c&&lookupScope.bulkValues.trainingIndex;
+    // In a projection this index already covers active and retired sources.
+    // Preserve the conflict sentinel; other operations keep their direct path.
+    if(byId&&whole(id))return indexedSource(byId,id,'conflicting_training_mission_id')||null;
+    return memoId(c,'trainingMission',id,loadTrainingForMission);
+  }
+  function loadTrainingForMission(c,id){
+    return missionSource(c,'trainingIndex',trainingSources(c),id,'conflicting_training_mission_id')||null;
+  }
   function trainingMission(c,id){return !!trainingForMission(c,id);}
   function trainingGroup(c,id){var list=trainingSources(c).filter(function(s){return s.groups.some(function(g){return g.id===id;});});check(list.length<=1,'conflicting_training_mission_group');return list[0]||null;}
   function diaryEarned(r){return !!(r&&(r.clearedAt||r.receivedAt));}
   function diaryRowVisible(d,r,time){return !d||d.entryEnabled===true||diaryEarned(r)&&(!d.hideClaimed||!r.receivedAt&&time>=d.challenges[r.challengeId].startAt);}
-  function creatable(c,m){return (!diaryMission(c,m.id)||diaryForMission(c,m.id).entryEnabled===true)&&(!trainingMission(c,m.id)||trainingForMission(c,m.id).entryEnabled===true);}
+  function creatable(c,m){
+    var diary=diaryForMission(c,m.id);
+    if(diary&&diary.entryEnabled!==true)return false;
+    var trainingSource=trainingForMission(c,m.id);
+    return !trainingSource||trainingSource.entryEnabled===true;
+  }
   // Historical Museum views have their own mission availability, but old
   // progress still belongs to its original, registered 2024 definitions.
   function museumSource(c){var m=c.museum&&(c.museum.historyOriginal||c.museum);return m&&m.missions&&m.missions.policy==='indexed-museum-missions-v1'?m.missions:null;}
   function museumMission(c,id){var m=museumSource(c);return !!(m&&OWN.call(m.challenges,id));}
   function historicalMuseum(c){return !!(c.museum&&c.museum.historicalPeriod);}
-  function sources(c){return memo(c,'sources',function(){return buildSources(c);});}
+  function sources(c){return memo(c,'sources',buildSources);}
   function buildSources(c){var out=[];if(museumSource(c))out.push(museumSource(c));if(tower(c))out.push(tower(c));if(raid(c))out.push(raid(c));out=out.concat(diarySources(c),trainingSources(c));if(scene(c))out.push(scene(c));return out;}
   function scene(c){return c.scene0Missions&&c.scene0Missions.policy==='indexed-scene0-film-missions-230-v1'?c.scene0Missions:null;}
   function sceneMission(c,id){return !!(scene(c)&&OWN.call(scene(c).challenges,id));}
   // Only owned progress in this profile qualifies old cleared films. Catalog
   // presets, a matching owned memoria, and display-only projected rows do not.
-  function sceneClear(p,c,m,time){
+  // The Film objectives share a large quest log. Only retain matching rows
+  // in this projection. A numeric string in a save must never count as a win.
+  // Validate ownership and duplicates at the same point as the original scan.
+  function sceneRows(p,c,id,scan){
+    var list=p.state.userQuestBattleList||[];
+    if(!scan.byId){
+      var hits=Object.create(null),defs=scene(c).challenges;
+      Object.keys(defs).forEach(function(k){
+        var row=defs[k];
+        if(row&&typeof row.parameter==='string'&&/^\d+$/.test(row.parameter))hits[Number(row.parameter)]=[];
+      });
+      list.forEach(function(row){
+        var key=row.questBattleId;
+        if(typeof key==='number'&&hits[key])hits[key].push(row);
+      });
+      scan.byId=hits;
+    }
+    return scan.byId[id]||list.filter(function(row){return row.questBattleId===id;});
+  }
+  function sceneClear(p,c,m,time,scan){
     if(!sceneMission(c,m.id)||!active(c,m,time))return false;
-    var q=c.scene0Pages&&c.scene0Pages.tables.questBattle[m.parameter],rows=(p.state.userQuestBattleList||[]).filter(function(r){return r.questBattleId===Number(m.parameter);});
+    var q=c.scene0Pages&&c.scene0Pages.tables.questBattle[m.parameter],rows=sceneRows(p,c,Number(m.parameter),scan);
     check(q&&q.questBattleType==='NONE','invalid_scene0_mission_quest');
     check(rows.length<=1&&(!rows.length||rows[0].userId===p.state.gameUser.userId),'invalid_scene0_mission_progress_owner');
     return rows.length===1&&rows[0].cleared===true;
@@ -153,26 +237,47 @@
     return out.slice(0,8)+'-'+out.slice(8,12)+'-4'+out.slice(13,16)+'-8'+out.slice(17,20)+'-'+out.slice(20);
   }
   function enabled(c){return sources(c).length>0;}
-  function originals(c,id){return memoId(c,'original',id,function(){var found=sources(c).filter(function(s){return OWN.call(s.challenges,id);});check(found.length<=1,'conflicting_limited_mission_id');return found.length?found[0].challenges[id]:null;});}
-  function ids(c){var out=[];sources(c).forEach(function(s){out=out.concat(Object.keys(s.challenges));});return out;}
-  function allGroups(c){return memo(c,'groups',function(){return buildAllGroups(c);});}
+  function originals(c,id){return memoId(c,'original',id,loadOriginals);}
+  function loadOriginals(c,id){
+    var s=missionSource(c,'allIndex',sources(c),id,'conflicting_limited_mission_id');
+    return s?s.challenges[id]:null;
+  }
+  // Enumeration order and duplicates matter; unlike source membership,
+  // this pass must not add hidden keys to a profile.
+  function ids(c){
+    var out=[];
+    sources(c).forEach(function(s){
+      var keys=Object.keys(s.challenges);
+      for(var i=0;i<keys.length;i++)out.push(keys[i]);
+    });
+    return out;
+  }
+  function allGroups(c){return memo(c,'groups',buildAllGroups);}
   function buildAllGroups(c){var out=[];sources(c).forEach(function(s){out=out.concat(s.groups);});return out;}
   function at(p,now){return clock.format(clock.time(p,now));}
-  function group(c,id){return memoId(c,'group',id,function(){var rows=allGroups(c).filter(function(g){return g.id===id;});check(rows.length===1,'unknown_museum_mission_group');return rows[0];});}
-  function definition(c,id){
-    return memoId(c,'definition',id,function(){
+  function group(c,id){return memoId(c,'group',id,loadGroup);}
+  function loadGroup(c,id){
+    var rows=allGroups(c).filter(function(g){return g.id===id;});check(rows.length===1,'unknown_museum_mission_group');return rows[0];
+  }
+  function definition(c,id){return memoId(c,'definition',id,loadDefinition);}
+  function loadDefinition(c,id){
     var original=originals(c,id);check(whole(id)&&id>0&&original,'unknown_museum_challenge');
     var m=c.tables.challenge[String(id)],isTower=tower(c)&&OWN.call(tower(c).challenges,id);
     check(m&&m.id===id&&whole(m.count)&&m.count>0,'invalid_museum_challenge');
     check(raidMission(c,id)?['USE_PUELLA_QUEST_AP','GET_PUELLA_QUEST_DP','DUMMY'].indexOf(m.bean)>=0:isTower?['EVENT_QUEST_CLEAR','ITEM_SUM','LIMITED_MEMBER_EVENT_QUEST'].indexOf(m.bean)>=0:trainingMission(c,id)&&trainingForMission(c,id).policy==='original-training1094-limited-missions-v1'?((m.bean==='EVENT_QUEST_CLEAR'&&/^\d+$/.test(m.parameter))||(m.bean==='ITEM_SUM'&&m.parameter===trainingForMission(c,id).currencyItemId)):m.bean==='ITEM_SUM'&&winterCollectionRow(c,m)?true:m.bean==='EVENT_QUEST_CLEAR'&&(trainingMission(c,id)||m.count===1)&&/^\d+$/.test(m.parameter),'invalid_museum_challenge');
-    ['groupId','bean','parameter','parameter2','count','rewardCodes','startAt','endAt','closeAt'].forEach(function(k){check(m[k]===original[k],'conflicting_museum_challenge');});
+    // Check all nine fields in order without a per-row array and closure.
+    check(m.groupId===original.groupId&&m.bean===original.bean&&m.parameter===original.parameter&&
+      m.parameter2===original.parameter2&&m.count===original.count&&m.rewardCodes===original.rewardCodes&&
+      m.startAt===original.startAt&&m.endAt===original.endAt&&m.closeAt===original.closeAt,'conflicting_museum_challenge');
     group(c,m.groupId);return m;
-    });
   }
   function open(g,time){return time>=g.startAt&&time<=(g.closeAt||g.endAt);}
   function groupOpen(c,g,time){if(historicalMuseum(c)&&museumSource(c)&&museumSource(c).groups.some(function(x){return x.id===g.id;}))return false;return open(g,time)&&(!raid(c)||g.id!==252||time>=raid(c).provenance.effectiveStartAt);}
   function active(c,m,time){return groupOpen(c,group(c,m.groupId),time)&&time>=(raidMission(c,m.id)?raid(c).provenance.effectiveStartAt:m.startAt)&&time<=m.endAt;}
-  function visible(c,m,time){return raidMission(c,m.id)?time>=raid(c).provenance.effectiveStartAt&&open(group(c,m.groupId),time)&&time<=m.closeAt:active(c,m,time);}
+  // Eligibility recorded by a pre-fix battle still uses active() against its
+  // immutable contract. Only new offers and claims use the announced opening.
+  function offered(c,m,time){return m.groupId!==1901035||time>=clock.towerStartAt(group(c,m.groupId));}
+  function visible(c,m,time){if(!offered(c,m,time))return false;return raidMission(c,m.id)?time>=raid(c).provenance.effectiveStartAt&&open(group(c,m.groupId),time)&&time<=m.closeAt:active(c,m,time);}
   function index(p,c){
     var result={},rows=p.state[KEY]||[];check(Array.isArray(rows),'invalid_limited_missions');
     rows.forEach(function(r){
@@ -185,15 +290,20 @@
   }
   function project(profile,c,now,ownedProjection){
     if(!enabled(c))return profile;
-    var seen=index(profile,c),time=at(profile,now),dirty=false;
+    if(lookupScope){
+      lookupScope.bulkValues=catalogValues(c);
+      lookupScope.bulk=c;
+    }
+    var seen=index(profile,c),time=at(profile,now),dirty=false,scan={};
     ids(c).forEach(function(id){
       var m=definition(c,Number(id)),r=seen[id];
-      if(!r&&creatable(c,m)&&visible(c,m,time)||r&&(r.challenge!==undefined||r.update!==false)||(!r||!r.receivedAt&&(!r.clearedAt||r.clearedCount<m.count))&&sceneClear(profile,c,m,time))dirty=true;
+      if(!r&&creatable(c,m)&&visible(c,m,time)||r&&(r.challenge!==undefined||r.update!==false)||(!r||!r.receivedAt&&(!r.clearedAt||r.clearedCount<m.count))&&sceneClear(profile,c,m,time,scan))dirty=true;
     });
     // Once initialized, ordinary reads need no second full profile copy.
     if(!dirty)return profile;
     // Session passes an already isolated request graph; other callers keep copying.
     var p=ownedProjection===true?profile:clone(profile),rows=p.state[KEY]||(p.state[KEY]=[]);seen=index(p,c);
+    if(p!==profile)scan={};
     ids(c).forEach(function(id){
       var m=definition(c,Number(id));
       if(!seen[id]&&creatable(c,m)&&visible(c,m,time)){var r={userId:p.state.gameUser.userId,challengeId:m.id,clearedCount:0,count:0,update:false};rows.push(r);seen[id]=r;}
@@ -201,7 +311,7 @@
       // old imported clears do not manufacture a claim or a new achievement.
       if(seen[id]){
         var owned=seen[id];
-        if(!owned.receivedAt&&(!owned.clearedAt||owned.clearedCount<m.count)&&sceneClear(p,c,m,time)){
+        if(!owned.receivedAt&&(!owned.clearedAt||owned.clearedCount<m.count)&&sceneClear(p,c,m,time,scan)){
           owned.clearedCount=m.count;owned.count=0;owned.clearedAt=clock.format(now);
         }
         delete owned.challenge;owned.update=false;
@@ -238,7 +348,7 @@
       var m=originals(c,r.challengeId),view=m?hydrated(r,c,false):legacyRow(r,c);
       if(aquarium(m)&&!r.receivedAt&&!aquariumProof(r,m,time)){view.clearedCount=0;delete view.clearedAt;}
       return view;
-    });
+    }).concat(heartMissions.rows(p,c,now));
   }
   function groups(profile,c,now){
     var time=at(profile,now);
@@ -247,11 +357,11 @@
     // unrelated supported groups, and their saved rows are never deleted.
     var seen=index(profile,c);
     return allGroups(c).filter(function(g){
-      if(!groupOpen(c,g,time))return false;
+      if(!groupOpen(c,g,time)||time<clock.towerStartAt(g))return false;
       var tr=trainingGroup(c,g.id);if(tr&&tr.entryEnabled!==true)return Object.keys(seen).some(function(id){return OWN.call(tr.challenges,id)&&diaryEarned(seen[id]);});
       var dr=diaryGroup(c,g.id);if(!dr||dr.entryEnabled===true)return true;
       return Object.keys(seen).some(function(id){return OWN.call(dr.challenges,id)&&diaryRowVisible(dr,seen[id],time);});
-    }).map(clone);
+    }).map(clone).concat(heartMissions.groups(profile,c,now));
   }
   function pageStatus(profile,c,now){
     var time=at(profile,now),pending=[],known={},d=diagnostics(profile,c);
@@ -274,7 +384,9 @@
   }
   function pageRows(profile,c,now){
     var visibleGroups=groups(profile,c,now).map(function(g){return g.id;});
-    return rows(profile,c,now).filter(function(r){var m=originals(c,r.challengeId);return !!m&&visibleGroups.indexOf(m.groupId)>=0;});
+    return rows(profile,c,now).filter(function(r){
+      if(heartMissions.owns(r.challengeId))return visibleGroups.indexOf(256)>=0;
+      var m=originals(c,r.challengeId);return !!m&&visibleGroups.indexOf(m.groupId)>=0;});
   }
   function advance(p,c,questId,success,contentStamp,now,body,aquariumWin){
     if(!enabled(c)||!success)return;
@@ -292,6 +404,8 @@
   function apply(saved,c,params,all,now,hydrate){
     check(!saved.profile.battleSession&&!saved.profile.scene0Session,'battle_in_progress');
     check(Object.keys(params).every(function(k){return k==='timeStamp'||k===(all?'groupId':'challengeId');}),'unexpected_limited_mission_parameter');
+    if(all?params.groupId===256:heartMissions.owns(params.challengeId))
+      return heartMissions.claim(clone(saved.profile),c,now,params.challengeId,all,hydrate);
     var m=all?null:definition(c,params.challengeId),g=group(c,all?params.groupId:m.groupId);
     var aqGroup=g.id===1901127&&c.aquarium1127Limited,claimTime=at(saved.profile,now),late=aqGroup&&!groupOpen(c,g,claimTime);
     var sig=all?'all:'+g.id:'single:'+m.id,prior=saved.profile.museumMissionClaimLast;
@@ -300,7 +414,7 @@
     if(late)check(claimTime>g.endAt&&prior&&prior.signature===sig&&prior.ids.length>0&&prior.ids.every(function(id){
       var r=index(saved.profile,c)[id],d=originals(c,id);return aquarium(d)&&r&&r.receivedAt&&aquariumProof(r,d,claimTime);
     }),'limited_mission_not_in_period');
-    check(whole(g.id)&&(late||groupOpen(c,g,claimTime)),'limited_mission_not_in_period');
+    check(whole(g.id)&&(late||groupOpen(c,g,claimTime)&&claimTime>=clock.towerStartAt(g)),'limited_mission_not_in_period');
     if(m){check(late||visible(c,m,claimTime),'limited_mission_not_in_period');check(m.bean!=='DUMMY','community_reward_delivered_as_present');}
     var p=clone(project(saved.profile,c,now)),s=p.state,seen=index(p,c),signature=all?'all:'+g.id:'single:'+m.id;
     var chosen=Object.keys(seen).map(function(id){return seen[id];}).filter(function(r){
@@ -465,7 +579,7 @@
     captureTraining(p,c,questId,contentStamp);
     var source=diaryForQuest(c,questId),id=source&&source.questMissionIds[String(questId)];if(!id)return;
     var a=p.battleSession;check(a&&a.quest.questBattleId===questId,'tower_mission_capture_identity');clock.parse(contentStamp);
-    var m=definition(c,id),legacy=source.eventId===1035;a.towerLimitedMission={version:legacy?1:2,policy:legacy?'tower1035-frozen-limited-qualification-v1':'tower-event-frozen-limited-qualification-v2',eventId:source.eventId,questBattleId:questId,challengeId:id,eligible:source.entryEnabled===true&&active(c,m,contentStamp),contentTime:contentStamp,contract:diaryContract(m)};
+    var m=definition(c,id),legacy=source.eventId===1035;a.towerLimitedMission={version:legacy?1:2,policy:legacy?'tower1035-frozen-limited-qualification-v1':'tower-event-frozen-limited-qualification-v2',eventId:source.eventId,questBattleId:questId,challengeId:id,eligible:source.entryEnabled===true&&offered(c,m,contentStamp)&&active(c,m,contentStamp),contentTime:contentStamp,contract:diaryContract(m)};
     if(aquarium(m))a.towerLimitedMission.eligible=a.towerLimitedMission.eligible&&freshAquarium(p,a.quest);
     if(!legacy){a.towerLimitedMission.calendarKey=source.calendarKey;a.towerLimitedMission.userId=p.state.gameUser.userId;}
   }
@@ -482,7 +596,7 @@
       // A pre-feature pending battle can earn a task only on its actual new
       // successful result in the currently active period. Never backfill
       // imported clear flags or manufacture a receivedAt receipt.
-      if(aquarium(m)||source.eventId===1142||source.eventId===1120||source.entryEnabled!==true)return;contentStamp=at(before,now);if(!active(c,m,contentStamp))return;
+      if(aquarium(m)||source.eventId===1142||source.eventId===1120||source.entryEnabled!==true)return;contentStamp=at(before,now);if(!offered(c,m,contentStamp)||!active(c,m,contentStamp))return;
     }
     if(aquarium(m)){
       var settledAt=at(before,now),result=body.userQuestBattleResultList&&body.userQuestBattleResultList[0];

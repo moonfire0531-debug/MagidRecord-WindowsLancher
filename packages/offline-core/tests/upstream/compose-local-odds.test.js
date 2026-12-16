@@ -56,3 +56,64 @@ test('failed commit grants nothing; successful retry grants one upgrade',()=>{
 test('old normal memoria receipt replays even with the new probability policy',()=>{
  const f=fixture(.1),r=f.piece();assert.equal(r.status,200);const before=f.bytes();f.call=(route,body)=>Session.create({store:f.store,catalogs:{new:f.catalog},now:()=>Date.UTC(2026,10,12),random:()=>{throw Error('must_not_reroll');}}).dispatch('POST',route,body);assert.deepEqual(f.piece().body,r.body);assert.equal(f.bytes(),before);
 });
+
+function datedTowerFixture(open) {
+ const f=fixture(.1),c=f.catalog,sid=514210,qid=5142101,ev=1142;
+ c.tables.section[sid]={sectionId:sid,eventId:ev,openDate:'2026/01/01 00:00:00'};
+ c.tables.questBattle[qid]={questBattleId:qid,eventId:ev,sectionId:sid,mission1:'NONE',mission2:'NONE',mission3:'NONE'};
+ c.battle={quests:{[qid]:{native:{waveList:[{}]}}}};
+ c.dailyTower={routesEnabled:true,event:{eventId:ev,eventType:'DAILYTOWER',startAt:'2026/01/01 00:00:00',
+   endAt:open?'2026/12/31 23:59:59':'2026/01/31 23:59:59'},sectionIds:[sid],quests:{[qid]:{}},schedule:[]};
+ c.dailyTowerEvents={[ev]:c.dailyTower};
+ if(!open)f.change(({state:s})=>{
+   s.userSectionList=[{userId:s.gameUser.userId,sectionId:sid,canPlay:true,cleared:false}];
+ });
+ return f;
+}
+for(const open of [false,true])for(const op of ['protect','compose']){
+ test('memoria '+op+' keeps '+(open?'page-only new rows':'expired section availability')+' out of durable progress',()=>{
+  const f=datedTowerFixture(open),before=f.saved();
+  const project=require(path.join(source,'offline/src/daily-tower')).project;
+  const preview=project(clone(before.profile),f.catalog,'2026/11/12 00:00:00','2026/11/12 00:00:00');
+  assert.equal(preview.state.userSectionList.find(x=>x.sectionId===514210).canPlay,open);
+  const post=()=>op==='compose'?f.piece('duplicate'):f.call('/magica/api/userPiece/protect',{userPieceId:'base'});
+  const response=post();assert.equal(response.status,200,JSON.stringify(response));
+  const after=f.saved(),piece=after.profile.state.userPieceList.find(x=>x.id==='base');
+  assert.equal(after.revision,before.revision+1);
+  if(op==='compose')assert.equal(piece.lbCount,1);else assert.equal(piece.protect,true);
+  for(const key of ['userChapterList','userSectionList','userQuestBattleList']){
+   assert.deepEqual(after.profile.state[key],before.profile.state[key],key);
+   assert.equal(Object.hasOwn(after.profile.state,key),Object.hasOwn(before.profile.state,key),key);
+  }
+  assert.equal(post().status,200);assert.deepEqual(f.saved(),after);
+ });
+}
+
+for(const open of [false,true])test('all non-compose memoria writes, projected='+open,()=>{
+ const f=datedTowerFixture(open),story=['userChapterList','userSectionList','userQuestBattleList'];
+ f.catalog.tables.piece[1001].pieceType='ABILITY';
+ f.change(({state:s})=>{
+   s.gameUser.cardCapacity=400;
+   s.userPieceStorageList=[{setNum:1,name:'A',userId:s.gameUser.userId}];
+ });
+ const origin=f.saved().profile.state;
+ const one=(op,body,ok=true)=>{
+  const prior=f.saved();
+  const response=f.call('/magica/api/'+(op.includes('/')?op:'userPiece/'+op),body);
+  assert.equal(response.status,ok?200:409,op+' '+response.body.errorCode);
+  const a=f.saved();for(const key of story)assert.deepEqual(a.profile.state[key],origin[key],op+' '+key);
+  if(!ok)assert.deepEqual(prior,a);else assert.equal(a.revision,prior.revision+1,op);
+  return a.profile.state;
+ };
+ assert.equal(one('protect',{userPieceId:'base'}).userPieceList.find(x=>x.id==='base').protect,true);
+ one('sale',{saleUserPieceIdList:['base']},false);
+ assert.equal(one('unprotect',{userPieceId:'base'}).userPieceList.find(x=>x.id==='base').protect,false);
+ assert.equal(one('multipleProtect',{protectUserPieceIdList:['base'],unprotectUserPieceIdList:[]}).userPieceList.find(x=>x.id==='base').protect,true);
+ assert.equal(one('userPieceStorage/save',{setNum:1,name:'B'}).userPieceStorageList[0].name,'B');
+ assert.equal(one('archive',{setNum:1,archiveUserPieceIdList:['base']}).userPieceArchiveList[0].id,'base');
+ assert.equal(one('unarchive',{archiveUserPieceIdList:['base']}).userPieceList.find(x=>x.id==='base').protect,true);
+ assert.equal(one('userPieceSet/save',{setNum:1,name:'A',userPieceIdList:['base']}).userPieceSetList[0].userPieceId1,'base');
+ one('archive',{setNum:1,archiveUserPieceIdList:['base']},false);
+ assert.equal(one('unequip',{userPieceId:'base'}).userPieceSetList[0].userPieceId1,undefined);
+ assert.equal(one('sale',{saleUserPieceIdList:['material']}).gameUser.riche,origin.gameUser.riche+300);
+});

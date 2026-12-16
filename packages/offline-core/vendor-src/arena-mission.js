@@ -107,5 +107,66 @@
   var body={resultCode:'success',questLoop:false,totalDamage:summary.totalDamage,playerList:clone(params.playerList),gameUser:clone(s.gameUser),user:clone(s.user),userStatusList:clone(s.userStatusList),userQuestBattleResultList:[publicRecord(q,c)],userArenaBattleResultList:[ar],userEventArenaMissionBattleResultList:[er],userEventArenaMission:header(p),userEventArenaMissionStageList:cfg(c).stages.map(function(x){return row(p,c,x.stageId,now);}),userArenaBattle:bp.project(s,c,now),userProfile:clone(a.opponent)};
   if(items.length)body.userItemList=hydrateItems(p,c,items.filter(function(x,i,all){return all.indexOf(x)===i;}));p.arenaMissionLastResult=clone(body);receipts.push({id:a.id,requestKey:key,body:clone(body)});p.arenaMissionReceipts=receipts.slice(-8);delete p.battleSession;return {profile:p,changed:true,body:body};
  }
- return {enabled:enabled,prepare:prepare,page:page,register:register,matching:matching,start:start,get:get,result:result,handlesResult:handlesResult,mission:mission};
+ // Read the just-finished match, never a playable stage or a new matching session.
+ // An abandoned/cancelled preparation can leave a perfectly intact older result.
+ function lastScreen(p,c,now){
+  var spec=cfg(c),ev=spec.event,mirror=c.activityOverrideScope&&c.activityOverrideScope.mirrorSelectionId;
+  if(ev.eventId!==1006||ev.cnOfflineArenaMission!==true)return null;
+  // Only the exact event object projected by the supported mirror selector.
+  if(mirror&&mirror!=='auto'&&(mirror!=='arena-mission:1006'||
+     ev.cnOfflineForced!==true||c.activityOverrideScope.mirrorEvent!==ev))return null;
+  var at=clock.time(p,now);if(at<clock.parse(ev.startAt))return null;
+  var s=p.state,owner=s.gameUser.userId,m=p.arenaMission1006,receipts=p.arenaMissionReceipts,body=p.arenaMissionLastResult;
+  function single(xs){return Array.isArray(xs)&&xs.length===1&&xs[0];}
+  function valid(t){return t&&t.userId===owner;}
+  function stage(b,id){
+   var rows=b&&b.userEventArenaMissionStageList;
+   return Array.isArray(rows)&&single(rows.filter(function(x){return x&&x.stageId===id&&x.eventId===1006&&valid(x);}));
+  }
+  function num(k){
+   var match=typeof k==='string'&&/^offline-arena-mission-(.+)-([1-9][0-9]*)$/.exec(k);
+   return match&&Number.isSafeInteger(+match[2])?match:null;
+  }
+  if(!owner||!valid(m)||m.eventId!==1006||p.battleSession||p.scene0Session||s.gameUser.userQuestBattleResultId||
+     !body||!Array.isArray(receipts)||!receipts.length||receipts.length>8)return null;
+  var last=receipts[receipts.length-1],id=last&&last.id,tail=num(id);
+  function older(k){var n=num(k);return n&&n[1]===tail[1]&&+n[2]<+tail[2];}
+  if(!tail||!last.body||receipts.filter(function(v){return v&&v.id===id;}).length!==1||
+     (p.canceledMissionPreparationId&&!older(p.canceledMissionPreparationId))||
+     (p.battleRecoveryAbandonments||[]).some(function(x){return x.recoveryKind==='ARENA_MISSION'&&!older(x.id);}))return null;
+  var q=single(body.userQuestBattleResultList),a=single(body.userArenaBattleResultList),e=single(body.userEventArenaMissionBattleResultList),
+      qs=single(s.userQuestBattleResultList),as=single(s.userArenaBattleResultList),head=body.userEventArenaMission,match=m.match;
+  if(!valid(q)||!valid(a)||!valid(e)||!valid(qs)||!valid(as)||!valid(head)||!match||
+     q.id!==id||qs.id!==id||a.userQuestBattleResultId!==id||as.userQuestBattleResultId!==id||e.userQuestBattleResultId!==id||
+     q.battleType!=='ARENA_EVENT'||qs.battleType!==q.battleType||a.arenaBattleType!=='EVENT'||as.arenaBattleType!=='EVENT'||
+     qs.questBattleStatus!==q.questBattleStatus||as.arenaBattleStatus!==a.arenaBattleStatus||as.opponentUserId!==a.opponentUserId||
+     as.point!==a.point||e.point!==a.point||!Number.isSafeInteger(e.point)||e.point<0||e.eventId!==1006||head.eventId!==1006||
+     head.eventPoint!==m.eventPoint||head.consecutiveWins!==m.consecutiveWins||match.stageId!==e.stageId||
+     !Array.isArray(match.selections)||!single(match.selections.filter(function(x){return 'offline-am1006-'+x.templateId===a.opponentUserId;})))return null;
+  var won=q.questBattleStatus==='SUCCESSFUL',request;
+  if(won?a.arenaBattleStatus!=='WIN':q.questBattleStatus!=='FAILED'||a.arenaBattleStatus!=='LOSE'||e.point!==0)return null;
+  try{request=JSON.parse(last.requestKey);}catch(bad){return null;}
+  if(!request||request.result!==q.questBattleStatus||request.userQuestBattleResultId!==id)return null;
+  var sid=e.stageId,newStage=stage(body,sid);
+  if(!newStage||!single(spec.stages.filter(function(x){return x.stageId===sid;}))||
+     JSON.stringify(last.body)!==JSON.stringify(body))return null;
+  var held=row(p,c,sid,now),keys=['missionStatus1','missionStatus2','missionStatus3','rewardDone'];
+  if(keys.some(function(k){return held[k]!==newStage[k];}))return null;
+  var prev=receipts[receipts.length-2],oldStage,oldHead;
+  if(prev){
+   if(!older(prev.id)||!prev.body)return null;
+   oldStage=stage(prev.body,sid);oldHead=prev.body.userEventArenaMission;
+   if(!oldStage||!valid(oldHead)||oldHead.eventId!==1006||!Number.isSafeInteger(oldHead.eventPoint)||
+      oldHead.eventPoint+e.point!==m.eventPoint||(won?oldHead.consecutiveWins+1:0)!==m.consecutiveWins)return null;
+   keys.forEach(function(k){held[k]=oldStage[k];});
+  }else{
+   // A first-ever match has no preceding receipt. No partial historical inference.
+   if(sid!==1||m.eventPoint!==e.point||m.consecutiveWins!==(won?1:0)||Object.keys(m.stages).length!==1)return null;
+   oldHead=header(p);oldHead.eventPoint=oldHead.consecutiveWins=oldHead.numberOfConsecutiveWins=0;
+   held.rewardDone=false;held.missionStatus1=held.missionStatus2=held.missionStatus3='NON_CLEAR';
+  }
+  return {eventList:[clone(ev)],cnOfflineMissionResult:{id:id,beforeStage:held,beforeHeader:clone(oldHead),
+    route:at>clock.parse(ev.closeAt)?'home':at>clock.parse(ev.endAt)?'event':'stage'}};
+ }
+ return {enabled:enabled,prepare:prepare,lastScreen:lastScreen,page:page,register:register,matching:matching,start:start,get:get,result:result,handlesResult:handlesResult,mission:mission};
 }));

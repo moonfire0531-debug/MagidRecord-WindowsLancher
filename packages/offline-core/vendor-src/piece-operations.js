@@ -48,12 +48,12 @@
     var rows=(state.userPieceStorageList||[]).filter(function(row){return row.setNum===setNum;});
     check(rows.length===1&&rows[0].userId===state.gameUser.userId,'missing_or_foreign_piece_storage');return rows[0];
   }
-  function archive(saved,catalog,operation,params,hydrate){
+  function archive(saved,catalog,operation,params,hydrate,copyForWrite){
     check(params&&typeof params==='object'&&!Array.isArray(params),'invalid_piece_archive_request');
     check(!saved.profile.battleSession,'battle_in_progress');
     var fields=operation==='archive'?['setNum','archiveUserPieceIdList']:operation==='unarchive'?['archiveUserPieceIdList']:['setNum','name'];
     check(Object.keys(params).length===fields.length&&fields.every(function(k){return OWN.call(params,k);}), 'invalid_piece_archive_fields');
-    var profile=clone(saved.profile),state=profile.state,changed=false,body={resultCode:'success'};
+    var profile=(copyForWrite||clone)(saved.profile),state=profile.state,changed=false,body={resultCode:'success'};
     if(operation==='storage'){
       var row=storageRow(state,params.setNum);
       check(typeof params.name==='string'&&params.name.length>0&&params.name.length<=10,'invalid_piece_storage_name');
@@ -84,7 +84,7 @@
     }
     return {changed:changed,profile:profile,body:body};
   }
-  function saveSet(saved,catalog,params,now){
+  function saveSet(saved,catalog,params,now,copyForWrite){
     check(params&&typeof params==='object'&&!Array.isArray(params),'invalid_piece_set_request');
     check(Object.keys(params).length===3&&['setNum','name','userPieceIdList'].every(function(k){return OWN.call(params,k);}), 'invalid_piece_set_fields');
     check(!saved.profile.battleSession,'battle_in_progress');
@@ -92,7 +92,7 @@
     // Both original views provide a default for an empty name; do not invent a
     // non-empty restriction. Native text input is limited to 15 UTF-16 units.
     check(typeof params.name==='string'&&params.name.length<=15,'invalid_piece_set_name');
-    var ids=params.userPieceIdList,profile=clone(saved.profile),state=profile.state,seen={},masters={},types={ABILITY:0,SKILL:0};
+    var ids=params.userPieceIdList,profile=(copyForWrite||clone)(saved.profile),state=profile.state,seen={},masters={},types={ABILITY:0,SKILL:0};
     check(Array.isArray(ids)&&ids.length<=4,'invalid_piece_set_size');
     ids.forEach(function(id){
       check(typeof id==='string'&&id.length>0&&id.length<=128&&!OWN.call(seen,id),'duplicate_or_invalid_piece_id');seen[id]=true;
@@ -124,12 +124,12 @@
     // Applying a preset is performed by the original UI and deck/save, not here.
     return {changed:changed,profile:profile,body:{resultCode:'success',userPieceSetList:[row]}};
   }
-  function multipleProtect(saved,catalog,params,hydrate){
+  function multipleProtect(saved,catalog,params,hydrate,copyForWrite){
     check(params&&typeof params==='object'&&!Array.isArray(params),'invalid_piece_protection_request');
     var fields=['protectUserPieceIdList','unprotectUserPieceIdList'];
     check(Object.keys(params).length>0&&Object.keys(params).every(function(k){return fields.indexOf(k)>=0;}),'invalid_piece_protection_fields');
     check(!saved.profile.battleSession,'battle_in_progress');
-    var profile=clone(saved.profile),state=profile.state,seen={},rows=[],changed=false;
+    var profile=(copyForWrite||clone)(saved.profile),state=profile.state,seen={},rows=[],changed=false;
     // The original list submits the desired states, not a toggle. Repeating a
     // warm callback or retry must therefore leave the same locks in place.
     fields.forEach(function(field,index){
@@ -147,9 +147,9 @@
     return {changed:changed,profile:profile,body:{resultCode:'success',userPieceList:hydrate('userPieceList',rows,catalog)}};
   }
   function apply(saved,catalog,operation,params,hydrate,now,copyForWrite){
-    if(operation==='multipleProtect')return multipleProtect(saved,catalog,params,hydrate);
-    if(operation==='set')return saveSet(saved,catalog,params,now);
-    if(['archive','unarchive','storage'].indexOf(operation)>=0)return archive(saved,catalog,operation,params,hydrate);
+    if(operation==='multipleProtect')return multipleProtect(saved,catalog,params,hydrate,copyForWrite);
+    if(operation==='set')return saveSet(saved,catalog,params,now,copyForWrite);
+    if(['archive','unarchive','storage'].indexOf(operation)>=0)return archive(saved,catalog,operation,params,hydrate,copyForWrite);
     check(['protect','unprotect','unequip','sale'].indexOf(operation)>=0,'unsupported_piece_operation');
     check(params&&typeof params==='object'&&!Array.isArray(params),'invalid_piece_operation_request');
     var field=operation==='sale'?'saleUserPieceIdList':'userPieceId';
@@ -162,7 +162,9 @@
       check(receipt.revision===saved.revision,'piece_sale_retry_state_advanced');return {changed:false,body:clone(receipt.response)};
     }
     check(!saved.profile.battleSession,'battle_in_progress');
-    var profile=(operation==='sale'&&typeof copyForWrite==='function'?copyForWrite:clone)(saved.profile),state=profile.state,entries=ids.map(function(id){return lookup(state,id);});
+    // These operations never write to draw history. Use the existing transaction
+    // copy: it still owns all piece rows, but does not duplicate both draw ledgers.
+    var profile=(copyForWrite||clone)(saved.profile),state=profile.state,entries=ids.map(function(id){return lookup(state,id);});
     var response={resultCode:'success'},changed=false;
     if(operation==='protect'||operation==='unprotect'){
       var piece=entries[0].piece,want=operation==='protect';check(typeof piece.protect==='boolean','invalid_piece_protection');

@@ -290,7 +290,7 @@ class ProgressBoard:
                 touched += 1
         return touched
 
-    def chain_to_prerequisites(self, section_id, anchor_quest=None):
+    def chain_to_prerequisites(self, section_id, anchor_quest=None, affected=None):
         """DFS：从这一话出发，把所有（递归）前置话整节补通。
 
         锚点所在那一话只补到锚点（点第 3 关 -> 1、2、3 通）；
@@ -324,13 +324,15 @@ class ProgressBoard:
             visited.add(sid)
             if not self.manages(sid):
                 continue
+            if affected is not None:
+                affected.add(sid)
             touched += self._fill_section(sid)
             for dep in self.graph.section_requires(sid):
                 if int(dep) not in visited:
                     stack.append(int(dep))
         return touched
 
-    def chain_from_derived(self, section_id, anchor_quest=None, whole_section=False):
+    def chain_from_derived(self, section_id, anchor_quest=None, whole_section=False, affected=None, revoke=True):
         """DFS：把锚点之外的全部（递归）下游话整节退成未通关。
 
         锚点所在的话**不参与 DFS**：它只退锚点那一场（回退第 2 关不动同话的
@@ -344,6 +346,8 @@ class ProgressBoard:
             touched = self._clear_section(anchor_section)
         elif self.set_quest(int(anchor_quest), cleared=False):
             touched += 1
+        if not revoke:
+            return touched
         visited = {anchor_section}
         stack = list(self.graph.section_required_by(anchor_section))
         while stack:
@@ -359,6 +363,8 @@ class ProgressBoard:
             for qid in self.graph.all_quests_of_section(sid):
                 self.store.remove(QUEST_TABLE, QUEST_KEY, int(qid))
             self._drop_section(sid)
+            if affected is not None:
+                affected.add(sid)
             touched += 1
             for dep in self.graph.section_required_by(sid):
                 if int(dep) not in visited:
@@ -390,7 +396,7 @@ class ProgressBoard:
                 return False
         return True
 
-    def _unlock_challenges(self):
+    def _unlock_challenges(self, affected=None):
         """本话普通关全通后，按链式顺序建出挑战关的行。
 
         只建到「第一个还没通关的挑战关」为止：后面的要先通前一关。
@@ -401,7 +407,7 @@ class ProgressBoard:
         quest_ids = {int(r.get(QUEST_KEY)) for r in self.quests()
                      if r.get(QUEST_KEY) is not None}
         cleared = self.cleared_quests()
-        for sid in graph.dep.section_ids():
+        for sid in (graph.dep.section_ids() if affected is None else sorted(affected)):
             if not self.manages(sid):
                 continue
             challenges = [int(q) for q in graph.all_quests_of_section(sid)
@@ -524,7 +530,22 @@ class ProgressBoard:
             removed += self.drop_story(sid)
         return removed
 
-    def _sync_branch_points(self):
+    def sync_inventory_gates(self, previous):
+        """Apply only branch gates whose item requirements cross a threshold."""
+        before, now = previous.branch(), self.branch()
+        requirements = {(str(req["id"]), int(req.get("quantity") or 1))
+                        for event in self.graph.branch_event_ids()
+                        for point in self.graph.branch_points(event).values()
+                        for req in point.get("requires") or []
+                        if req.get("kind") == "item" and req.get("id") is not None}
+        previous_items = {}
+        for item_id, required in requirements:
+            old_quantity = before._item_quantity(item_id)
+            if (old_quantity >= required) != (now._item_quantity(item_id) >= required):
+                previous_items[item_id] = old_quantity
+        return self._sync_branch_points(previous_items=previous_items) if previous_items else 0
+
+    def _sync_branch_points(self, changed=None, previous_items=None):
         """分支活动的建行 / 删行。
 
         「有行 = 可玩」的语义在这里同样成立：入边满足就建行，不满足就删。
@@ -543,6 +564,31 @@ class ProgressBoard:
         for event_id in self.graph.branch_event_ids():
             for key, point in self.graph.branch_points(event_id).items():
                 quest_id = int(key)
+                if previous_items is not None:
+                    if not any(req.get('kind') == 'item' and str(req.get('id')) in previous_items
+                               for req in point.get('requires') or []):
+                        continue
+                    # Compare the full AND/OR rule at both inventory levels,
+                    # keeping quest and alternative conditions as they really are.
+                    facts = branch.branch_requirements(quest_id)
+                    combine = any if (point.get('operand') or 'AND').upper() == 'OR' else all
+                    if combine(t['ok'] for t in facts) == combine(
+                            previous_items[str(t['id'])] >= t['need']
+                            if t['kind'] == 'item' and str(t['id']) in previous_items else t['ok']
+                            for t in facts):
+                        continue
+                if changed is not None:
+                    # Only grant/revoke a branch entry if this action changed its gate.
+                    deps = {int(n['id']) for n in point.get('requires') or []
+                            if n.get('kind') == 'quest' and n.get('id') is not None}
+                    if deps.isdisjoint(changed):
+                        continue
+                    facts = branch.branch_requirements(quest_id)
+                    combine = any if (point.get('operand') or 'AND').upper() == 'OR' else all
+                    if combine(t['ok'] for t in facts) == combine(
+                            not t['ok'] if t['kind'] == 'quest' and int(t['id']) in changed
+                            else t['ok'] for t in facts):
+                        continue
                 if quest_id in cleared:
                     continue        # 已通关的关卡不删，那是玩家进度
                 open_now = branch.branch_open(quest_id)
@@ -584,13 +630,13 @@ class ProgressBoard:
             touched += self._fill_section(sid)
         return touched
 
-    def _derive_cleared(self):
+    def _derive_cleared(self, affected=None):
         graph = self.graph
         cleared_quests = self.cleared_quests()
         touched = 0
         sections = {int(r.get(SECTION_KEY)): r for r in self.sections()
                     if r.get(SECTION_KEY) is not None}
-        for sid in graph.dep.section_ids():
+        for sid in (graph.dep.section_ids() if affected is None else sorted(affected)):
             if sid in sections or not self.manages(sid):
                 continue
             required = self._clear_predicate(sid)
@@ -602,6 +648,8 @@ class ProgressBoard:
             sections[sid] = row
             touched += 1
         for sid, row in sections.items():
+            if affected is not None and sid not in affected:
+                continue
             if not self.manages(sid):
                 continue
             required = self._clear_predicate(sid)
@@ -615,7 +663,7 @@ class ProgressBoard:
                 touched += 1
         return touched
 
-    def _derive_unlock(self):
+    def _derive_unlock(self, sources=None, challenges=None, previous_completion=None, branch_changes=None):
         graph = self.graph
         sections = {int(r.get(SECTION_KEY)): r for r in self.sections()
                     if r.get(SECTION_KEY) is not None}
@@ -635,6 +683,8 @@ class ProgressBoard:
         for _round in range(8):
             added = 0
             for sid, row in list(sections.items()):
+                if sources is not None and sid not in sources:
+                    continue
                 if row.get('cleared') is not True:
                     continue
                 for target in graph.dep.unlock_sections(sid):
@@ -670,10 +720,10 @@ class ProgressBoard:
         # 分支活动：入边满足就建行，不满足就删行。
         # 它的门控是 quest / item / alternative 三选一组合，不能用「战斗全通」
         # 或者「前置话通关」来表达，必须按节点的 requires 逐条求值。
-        touched += self._sync_branch_points()
+        touched += self._sync_branch_points(branch_changes)
 
         # 挑战关：本话普通关全通后按链式顺序开放（每轮只开一场）
-        touched += self._unlock_challenges()
+        touched += self._unlock_challenges(challenges)
 
         # 主线 / 支线的 canPlay 恒为 true：游戏里 settlement.js:1449 建行时
         # 唯一赋值就是 canPlay = true，此后永不回头改（已有行一律跳过）。
@@ -685,7 +735,8 @@ class ProgressBoard:
                 continue
             if not self.manages(int(entry)):
                 continue
-            if not graph.gate_open(cid, completion):
+            if (not graph.gate_open(cid, completion) or
+                    (previous_completion is not None and graph.gate_open(cid, previous_completion))):
                 continue
             create_section(int(entry))
             for qid in self._clear_predicate(int(entry)):
@@ -783,12 +834,38 @@ class ProgressBoard:
             return sid, (quests[-1] if cleared else quests[0])
         return None, None
 
-    def apply(self, granularity, ident, cleared):
+    def apply(self, granularity, ident, cleared, story_edit=False, previous_win=None):
         sid, quest_id = self._normalize(granularity, ident, cleared)
         self.anchored_sections = set() if sid is None else {int(sid)}
         if sid is None:
             return {'granularity': granularity, 'ident': ident,
                     'cleared': cleared, 'anchor': None, 'touched': 0}
+        scoped = granularity == 'chapter' or story_edit
+        revoke = True
+        affected = {int(sid)} if scoped else None
+        if scoped:
+            previous_sections = self.cleared_sections()
+            previous_quests = self.cleared_quests()
+            # The explicit editor updates the selected row first (including stars/count).
+            # Compare with its pre-click value without writing synthetic victory times.
+            if story_edit and previous_win is not None and granularity == 'quest':
+                if previous_win:
+                    previous_quests.add(quest_id)
+                else:
+                    previous_quests.discard(quest_id)
+        if story_edit and not cleared:
+            required = self._clear_predicate(sid)
+            has_win = (quest_id in previous_quests if granularity == 'quest' else
+                       sid in previous_sections or any(q in previous_quests for q in required))
+            if not has_win:
+                return {'granularity': granularity, 'ident': ident, 'cleared': False,
+                        'anchor': quest_id, 'anchorSection': sid, 'touched': 0}
+            # A partial section did not unlock the next section. Also retain the
+            # existing dated-completion rule used by _derive_cleared: a missing
+            # reconstructed win does not erase that recorded section award.
+            dated = sid in previous_sections and (self.section(sid) or {}).get('clearedAt')
+            revoke = not dated and (sid in previous_sections or
+                                    all(q in previous_quests for q in required))
         touched = 0
         if quest_id is not None:
             if self.set_quest(int(quest_id), cleared=cleared, create=cleared):
@@ -799,7 +876,7 @@ class ProgressBoard:
             row['canPlay'] = True
             touched += 1
         if cleared:
-            touched += self.chain_to_prerequisites(sid, quest_id)
+            touched += self.chain_to_prerequisites(sid, quest_id, affected)
             if granularity == 'chapter':
                 # 整章通关：本章每一话都要补。只锚最后一话不够——非线性章里
                 # 分支话可能不在它的依赖链上（33 章的 103306 就没有 requires）。
@@ -808,13 +885,47 @@ class ProgressBoard:
                         continue
                     if not self.manages(int(other)):
                         continue
+                    affected.add(int(other))
                     touched += self._fill_section(int(other))
-                    touched += self.chain_to_prerequisites(int(other), None)
+                    touched += self.chain_to_prerequisites(int(other), None, affected)
         else:
             # 整话 / 整章回退时锚点话整节退；单关回退只退那一场。
             touched += self.chain_from_derived(
-                sid, quest_id, whole_section=(granularity != 'quest'))
-        outcome = self.settle()
+                sid, quest_id, whole_section=(granularity != 'quest'), affected=affected, revoke=revoke)
+        if scoped:
+            # Reconcile only facts edited by this chapter and gates opened by those facts.
+            # Imported saves can contain legitimate progress not reconstructible from this graph.
+            prior = self.graph.completion_map(previous_sections)
+            changed_quests = self.cleared_quests() ^ previous_quests
+            challenges = {i for i in affected if any(q in changed_quests
+                          for q in self._clear_predicate(i))}
+            # A newly reachable section can already own wins imported from an older save.
+            # Walk only entrances just opened by this operation. Each row enters once.
+            derived = unlocked = 0
+            while True:
+                derived += self._derive_cleared(affected)
+                current_sections = self.cleared_sections()
+                current = self.graph.completion_map(current_sections)
+                present = {int(r[SECTION_KEY]) for r in self.sections() if r.get(SECTION_KEY) is not None}
+                unlocked += self._derive_unlock(current_sections - previous_sections, challenges,
+                                                prior, changed_quests)
+                opened = {int(r[SECTION_KEY]) for r in self.sections()
+                          if r.get(SECTION_KEY) is not None and int(r[SECTION_KEY]) not in present}
+                if not opened:
+                    break
+                affected = challenges = opened
+            owners = {cid for cid in current if current[cid] != prior.get(cid)}
+            if granularity == 'chapter':
+                owners.add(int(ident))
+            if cleared and granularity == 'chapter':
+                # A proved prerequisite may have already-cleared sections and a missing/stale
+                # chapter row. Repair that row, not every completed chapter in an imported save.
+                owners.update(cid for cid in self.graph.ancestors_of(int(ident))
+                              if current.get(cid) is True)
+            chapters = self._sync_chapters({cid: done for cid, done in current.items() if cid in owners})
+            outcome = {'derived': derived, 'unlocked': unlocked, 'removed': 0, 'chapters': chapters}
+        else:
+            outcome = self.settle()
         outcome.update({'granularity': granularity, 'ident': ident,
                         'cleared': cleared, 'anchor': quest_id,
                         'kind': 'section' if quest_id is None else 'quest',
@@ -828,7 +939,11 @@ class ProgressBoard:
             if row is None:
                 if not done:
                     continue
-                row = {CHAPTER_KEY: chapter_id, "cleared": False}
+                owner = (self.store.state.get("gameUser") or {}).get("userId")
+                if not isinstance(owner, str) or not owner.strip():
+                    from ..errors import ValidationError
+                    raise ValidationError("缺少当前存档的玩家标识", code="missing_chapter_owner")
+                row = {CHAPTER_KEY: chapter_id, "userId": owner, "cleared": False}
                 if self.stamp:
                     row["createdAt"] = self.stamp
                 self.chapter_rows().append(row)

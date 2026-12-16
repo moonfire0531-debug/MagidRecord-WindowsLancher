@@ -463,6 +463,16 @@
     }
     return lookups[list]?(lookups[list][typeof id+':'+String(id)]||[]):s[list]||[];
   }
+  // A projection visits hundreds of episodes. Read each compact array once
+  // into this projection's private lookup. Admission has no lookup and
+  // continues to test the current master directly, with strict indexOf.
+  function episodeIds(rules,key,lookups){
+    var ids=rules[key];
+    if(!lookups||!Array.isArray(ids))return ids;
+    var saved=lookups[key];
+    if(!saved||saved.source!==ids)saved=lookups[key]={source:ids,values:ids.slice()};
+    return saved.values;
+  }
   function characterSectionOpen(s,catalog,section,previousSections,storyLookups) {
     var costumes=catalog.battle&&catalog.battle.costumeStories,rule=costumes&&costumes.bySectionId[String(section.sectionId)];
     if(rule){
@@ -503,12 +513,12 @@
     if(section.genericIndex!==2&&section.genericIndex!==3)return false;
     var rules=catalog.battle.characterStories;
     if(!rules)return false;
-    var firstAdmitted=rules.laterSectionIds&&rules.laterSectionIds.indexOf(section.sectionId)>=0;
+    var firstAdmitted=rules.laterSectionIds&&episodeIds(rules,'laterSectionIds',storyLookups).indexOf(section.sectionId)>=0;
     // An imported cleared episode may have replay evidence without first-clear
     // evidence. Preserve the ownership, bonds and previous-episode gates; this
     // separate list grants neither a fresh episode nor a first-clear contract.
     var replayAdmitted=rules.replayPolicy==='saved-cleared-character-replay-v1'&&
-      Array.isArray(rules.replaySectionIds)&&rules.replaySectionIds.indexOf(section.sectionId)>=0&&
+      Array.isArray(rules.replaySectionIds)&&episodeIds(rules,'replaySectionIds',storyLookups).indexOf(section.sectionId)>=0&&
       storyCandidates(s,storyLookups,'userSectionList','sectionId',section.sectionId).some(function(row){return row.sectionId===section.sectionId&&
         row.userId===s.gameUser.userId&&row.cleared===true;});
     if(!firstAdmitted&&!replayAdmitted)return false;
@@ -861,7 +871,7 @@
       if(params.isBreakItemUse===true)native.playerList.forEach(function(p){p.attack=natural(p.attack*6,'walpurgis_attack');p.defence=natural(p.defence*6,'walpurgis_defence');});
     }else{
       var marks=progress;
-      if(q.eventId===1082||q.eventId===1142||settlement.isRerunStage(q)||settlement.isChocolatEX1124(q)||settlement.isFirstTowerStage(q)||settlement.isKamihama1130(q)||settlement.isWinter1120(q)){
+      if(q.eventId===1082||q.eventId===1142||settlement.isRerunStage(q)||settlement.isChocolatEX1124(q)||settlement.isFirstTowerStage(q)||settlement.isKamihama1130(q)||settlement.isWinter1120(q)||settlement.isSummer2021Stage(q)){
         // Project before freezing a NEW start. Never rewrite an already paid native response.
         marks=settlement.view1142({missionStatus1:progress.missionStatus1,missionStatus2:progress.missionStatus2,
           missionStatus3:progress.missionStatus3},progress,q,missionProfile);

@@ -13,7 +13,7 @@
  function nat(n){check(typeof n==='number'&&isFinite(n)&&Math.floor(n)===n&&n>=0&&n<=2147483647,'invalid_quantity');return n;}
  function all(c){return c.eventTower&&c.eventTower.events||{};}
  function forQuest(c,id){var es=all(c),keys=Object.keys(es);for(var i=0;i<keys.length;i++)if(es[keys[i]].questIds.indexOf(id)>=0)return es[keys[i]];return null;}
- function active(c,time){var es=all(c),rows=Object.keys(es).map(function(k){return es[k];}).filter(function(e){return time>=e.event.startAt&&time<=e.event.endAt;});check(rows.length<=1,'ambiguous_period');return rows[0]||null;}
+ function active(c,time){var es=all(c),rows=Object.keys(es).map(function(k){return es[k];}).filter(function(e){return time>=clock.towerStartAt(e.event)&&time<=e.event.endAt;});check(rows.length<=1,'ambiguous_period');return rows[0]||null;}
  function balance(p,e){var rows=(p.state.userItemList||[]).filter(function(r){return r.itemId===e.keyRule.itemId;});check(rows.length<=1,'duplicate_key_balance');if(!rows.length)return null;var r=rows[0];check(r.userId===p.state.gameUser.userId&&(!r.environmentId||r.environmentId==='COMMON'),'foreign_key_balance');nat(r.quantity);return r;}
  function ledger(p,e){var h=p.towerHistory;if(!h)return null;check(h.version===1&&h.userId===p.state.gameUser.userId&&h.periods&&typeof h.periods==='object'&&!Array.isArray(h.periods),'history_identity');var r=h.periods[e.calendarKey];if(!r)return null;check(r.version===1&&r.userId===h.userId&&r.eventId===e.event.eventId&&r.calendarKey===e.calendarKey&&['UNCLAIMED','CLAIMED','LEGACY_RETAINED'].indexOf(r.initialState)>=0,'period_identity');nat(r.earnedKeys);nat(r.spentKeys);gameoverLedger(r,e);return r;}
  function ensure(p,e){var r=ledger(p,e);if(r)return r;var uid=p.state.gameUser.userId,old=balance(p,e),prior=(p.state.userQuestBattleList||[]).some(function(q){return q.userId===uid&&e.questIds.indexOf(q.questBattleId)>=0&&(q.cleared===true||q.clearCount>0||q.rewardDone===true);});if(!p.towerHistory)p.towerHistory={version:1,userId:uid,periods:{}};r={version:1,userId:uid,eventId:e.event.eventId,calendarKey:e.calendarKey,initialState:old||prior?'LEGACY_RETAINED':'UNCLAIMED',earnedKeys:0,spentKeys:0};p.towerHistory.periods[e.calendarKey]=r;return r;}
@@ -79,11 +79,111 @@
   if(!level){v.cleared=false;delete v.firstClearedAt;}
   return v;
  }
+ // The current client uses local story battle IDs for these three editions.
+ // Native imports and saves without a dated win remain on their old path.
+ function timedStoryRule(e){
+  if(!e||!e.event||e.event.eventType!=='TOWER'||!e.challenge||!e.keyRule)return null;
+  var id=e.event.eventId,k=id===1003?'timeline-353':id===1007?'timeline-358':id===1036?'timeline-387':null;
+  if(!k||e.calendarKey!==k||e.keyRule.itemId!=='EVENT_TOWER_'+id+'_KEY')return null;
+  var sec=19000000+id*10,cs=sec+1,need=id===1036?14:10,ids=(e.sectionPrerequisites||{})[cs];
+  if(!Array.isArray(ids)||ids.length!==need||e.challenge.sectionId!==cs||!e.sectionIds||e.sectionIds[0]!==sec)return null;
+  for(var i=0;i<need;i++)if(ids[i]!==sec*10+i+1)return null;
+  return {id:id,section:sec,challenge:cs,ids:ids};
+ }
+ // A paid challenge win is a separate event from the story gate opening.
+ // Only the four retained original challenge chains qualify. Never synthesize an old save's win time.
+ function challengeRule(c,e){
+  if(!e||!e.event||!e.challenge||!e.keyRule||e.event.eventType!=='TOWER'||e.challenge.enabled!==true)return null;
+  var eid=e.event.eventId,spec={1003:['timeline-353',19010031,1901003001],1007:['timeline-358',19010071,1901007001],1035:['timeline-386',19010350,1901035001],1036:['timeline-387',19010361,1901036001]}[eid];
+  if(!spec||e.calendarKey!==spec[0]||e.challenge.sectionId!==spec[1]||e.keyRule.itemId!=='EVENT_TOWER_'+eid+'_KEY')return null;
+  var ids=(e.questIds||[]).filter(function(id){var q=c.tables.questBattle[id];return q&&q.sectionId===spec[1];});
+  if(ids.length!==10||ids[0]!==spec[2])return null;
+  for(var i=0;i<ids.length;i++){var id=ids[i],q=c.tables.questBattle[id],prev=(e.questPrerequisites||{})[id]||[];
+   if(q.questBattleId!==id||q.sectionIndex!==i+1||prev.length!==(i?1:0)||(i&&prev[0]!==ids[i-1]))return null;
+  }
+  return {section:spec[1],ids:ids};
+ }
+ function challengeSelectionAt(p,e,c,time){
+  if(p.kind==='full-unlock')return null;
+  var l=ledger(p,e),tab=l&&l.challengeSelectionWins;
+  if(!tab||typeof tab!=='object'||Array.isArray(tab))return null;
+  var rule=challengeRule(c,e);if(!rule)return null;
+  var view={rule:rule,levels:{},through:rule.ids.length},change=false;
+  (p.state.userQuestBattleList||[]).forEach(function(r){
+   var id=r.questBattleId,i=rule.ids.indexOf(id);
+   if(i<0||r.userId!==p.state.gameUser.userId||!validStoryWin(tab[id],r,e))return;
+   var w=tab[id];
+   if(!w.inside||time<w.min){view.levels[id]=0;view.through=Math.min(view.through,i);change=true;}
+   else if(w.inside<w.seen||time<w.max){view.levels[id]=1;change=true;}
+  });return change?view:null;
+ }
+ function challengeBlocked(v,id){return !!v&&v.rule.ids.indexOf(id)>v.through;}
+ function challengeMenuAt(body,v){
+  if(!v)return body;
+  body.userQuestBattleList=body.userQuestBattleList.filter(function(r){return !challengeBlocked(v,r.questBattleId);}).map(function(r){return ren1035DisplayRow(r,v.levels[r.questBattleId]);});
+  if(v.through<v.rule.ids.length)body.userSectionList=body.userSectionList.map(function(r){
+   if(r.sectionId!==v.rule.section||r.cleared!==true)return r;var s=Object.assign({},r);s.cleared=false;delete s.clearedAt;return s;});
+  return body;
+ }
+ function validStoryWin(w,r,e){
+  if(!w||!r||!r.cleared||w.id!==r.questBattleId||w.firstWall!==r.firstClearedAt||w.lastWall!==r.lastClearedAt||
+     typeof w.firstWall!=='string'||typeof w.lastWall!=='string'||w.seen!==r.clearCount||!(w.seen>0)||w.seen%1!==0||
+     typeof w.inside!=='number'||w.inside%1!==0||w.inside<0||w.inside>w.seen)return false;
+  if(!w.inside)return w.min===null&&w.max===null;
+  try{return clock.format(clock.parse(w.min))===w.min&&clock.format(clock.parse(w.max))===w.max&&
+    w.min>=e.event.startAt&&w.max<=e.event.endAt&&w.min<=w.max;}catch(bad){return false;}
+ }
+ function rememberStoryWin(before,after,c,s,at){
+  var t=s.tower;if(!t||t.debited!==true||typeof at!=='function')return;
+  var e=all(c)[t.eventId],rule=timedStoryRule(e),q=s.quest,id=q&&q.questBattleId;
+  if(!e||!q)return;
+  var bucket='storySelectionWins';
+  if(!rule||q.sectionId!==rule.section||rule.ids.indexOf(id)<0){rule=challengeRule(c,e);bucket='challengeSelectionWins';}
+  if(!rule||before.kind==='full-unlock'||t.calendarKey!==e.calendarKey||t.itemId!==e.keyRule.itemId||
+     !q||q.sectionId!==rule.section||rule.ids.indexOf(id)<0)return;
+  var uid=before.state.gameUser.userId,own=function(p){return (p.state.userQuestBattleList||[]).filter(function(x){return x.userId===uid&&x.questBattleId===id;});};
+  var old=own(before),rows=own(after),hist=ledger(after,e);
+  if(!hist||old.length>1||rows.length!==1)return;
+  var r=rows[0],o=old[0],tab=hist[bucket];
+  if(r.cleared!==true||typeof r.lastClearedAt!=='string'||(tab!==undefined&&(!tab||typeof tab!=='object'||Array.isArray(tab))))return;
+  var w=tab&&tab[id],time=at();
+  if(!w&&r.clearCount===1&&r.firstClearedAt===r.lastClearedAt&&(!o||(!o.cleared&&!o.clearCount&&!o.firstClearedAt&&!o.lastClearedAt))){
+    if(!tab)tab=hist[bucket]={};
+    tab[id]=w={id:id,firstWall:r.firstClearedAt,lastWall:r.lastClearedAt,seen:0,inside:0,min:null,max:null};
+  }else if(!validStoryWin(w,o,e)||r.clearCount!==w.seen+1||r.firstClearedAt!==w.firstWall)return;
+  w.seen++;w.lastWall=r.lastClearedAt;
+  if(time>=e.event.startAt&&time<=e.event.endAt){w.inside++;if(w.min===null||time<w.min)w.min=time;if(w.max===null||time>w.max)w.max=time;}
+ }
+ function storySelectionAt(p,e,time){
+  var rule=timedStoryRule(e);if(!rule||p.kind==='full-unlock')return null;
+  var l=ledger(p,e),tab=l&&l.storySelectionWins;
+  if(!tab||typeof tab!=='object'||Array.isArray(tab))return null;
+  var h={rule:rule,levels:{},hold:false},change=false;
+  (p.state.userQuestBattleList||[]).forEach(function(r){var id=r.questBattleId;
+   if(r.userId!==p.state.gameUser.userId||rule.ids.indexOf(id)<0||!validStoryWin(tab[id],r,e))return;
+   var w=tab[id];if(!w.inside||time<w.min){h.levels[id]=0;h.hold=change=true;}
+   else if(w.inside<w.seen||time<w.max){h.levels[id]=1;change=true;}
+  });return change?h:null;
+ }
+ function storyBlocks(h,e,q){
+  if(!h||!q)return false;
+  if(q.sectionId===h.rule.challenge&&h.hold)return true;
+  return ((e.questPrerequisites||{})[q.questBattleId]||[]).some(function(id){return h.levels[id]===0;});
+ }
+ function storyMenuAt(body,h,e,c){
+  if(!h)return body;
+  body.userQuestBattleList=body.userQuestBattleList.filter(function(r){return !storyBlocks(h,e,c.tables.questBattle[r.questBattleId]);}).map(function(r){return ren1035DisplayRow(r,h.levels[r.questBattleId]);});
+  body.userSectionList=body.userSectionList.filter(function(r){return !(h.hold&&r.sectionId===h.rule.challenge);}).map(function(r){
+   if(!h.hold||r.sectionId!==h.rule.section||r.cleared!==true)return r;
+   var v=Object.assign({},r);v.cleared=false;delete v.clearedAt;return v;
+  });return body;
+ }
+
  function sectionPlayable(p,e,id,c){if(e.challenge&&e.challenge.sectionId===id&&e.challenge.enabled===false)return false;var gates=e.sectionPrerequisites||{},ids=gates[String(id)];if(!ids)return true;var s=p.state,uid=s.gameUser.userId;return s.user.tutorialId==='TU997'&&(((e.event.eventId===1003||e.event.eventId===1007||e.event.eventId===1036)&&e.sectionIds.indexOf(id)>=0&&p.kind==='full-unlock'&&p.provenance&&p.provenance.sourceKind==='local_full_unlock_v1'&&profiles.fullAccess(s,c))||ids.every(function(qid){var rows=s.userQuestBattleList.filter(function(r){return r.questBattleId===qid;});return rows.length===1&&rows[0].userId===uid&&rows[0].cleared===true;}));}
  function questPlayable(p,e,id,c){if(e.questEntryEnabled&&e.questEntryEnabled[String(id)]===false)return false;var ids=e.questPrerequisites&&e.questPrerequisites[String(id)];if(!ids)return true;var s=p.state,uid=s.gameUser.userId;return ((e.event.eventId===1003||e.event.eventId===1007||e.event.eventId===1036)&&e.questIds.indexOf(id)>=0&&p.kind==='full-unlock'&&p.provenance&&p.provenance.sourceKind==='local_full_unlock_v1'&&profiles.fullAccess(s,c))||ids.every(function(qid){var rs=s.userQuestBattleList.filter(function(r){return r.questBattleId===qid;});return rs.length===1&&rs[0].userId===uid&&rs[0].cleared===true;});}
- function project(p,c,time){var e=active(c,time)||p.battleSession&&forQuest(c,p.battleSession.quest&&p.battleSession.quest.questBattleId);if(!e)return p;ledger(p,e);balance(p,e);var s=p.state,uid=s.gameUser.userId;
+ function project(p,c,time,findQuest){var e=active(c,time)||p.battleSession&&forQuest(c,p.battleSession.quest&&p.battleSession.quest.questBattleId);if(!e)return p;ledger(p,e);balance(p,e);var s=p.state,uid=s.gameUser.userId;
   e.sectionIds.forEach(function(id){var list=s.userSectionList,rs=list.filter(function(r){return r.sectionId===id;});check(rs.length<=1,'duplicate_section');if(rs.length){check(rs[0].userId===uid,'foreign_section');if(e.sectionPrerequisites&&e.sectionPrerequisites[String(id)])rs[0].canPlay=sectionPlayable(p,e,id,c);}else list.push({userId:uid,sectionId:id,canPlay:s.user.tutorialId==='TU997'&&sectionPlayable(p,e,id,c),cleared:false,createdAt:e.event.startAt});});
-  e.questIds.forEach(function(id){var list=s.userQuestBattleList,rs=list.filter(function(r){return r.questBattleId===id;});check(rs.length<=1,'duplicate_quest');if(rs.length)check(rs[0].userId===uid,'foreign_quest');else list.push({userId:uid,questBattleId:id,cleared:false,clearCount:0,rewardDone:false,missionStatus1:'NON_CLEAR',missionStatus2:'NON_CLEAR',missionStatus3:'NON_CLEAR',createdAt:e.event.startAt});});return p;
+  e.questIds.forEach(function(id){var list=s.userQuestBattleList,rs=findQuest?findQuest(list,id):list.filter(function(r){return r.questBattleId===id;});check(rs.length<=1,'duplicate_quest');if(rs.length)check(rs[0].userId===uid,'foreign_quest');else list.push({userId:uid,questBattleId:id,cleared:false,clearCount:0,rewardDone:false,missionStatus1:'NON_CLEAR',missionStatus2:'NON_CLEAR',missionStatus3:'NON_CLEAR',createdAt:e.event.startAt});});return p;
  }
  function join(saved,c,time,stamp){var e=active(c,time);check(e,'outside_period');check(saved.profile.state.user.tutorialId==='TU997','tutorial_required');var old=ledger(saved.profile,e);if(saved.profile.battleSession||saved.profile.scene0Session||old&&old.initialState!=='UNCLAIMED')return {profile:saved.profile,changed:false};var p=clone(saved.profile),r=ensure(p,e);if(r.initialState==='UNCLAIMED'){addKeys(p,e,e.keyRule.initialQuantity,stamp);r.initialState='CLAIMED';r.initialGranted=e.keyRule.initialQuantity;}return {profile:p,changed:true};}
  function acquisition(c,e){
@@ -94,8 +194,15 @@
   if(e.keyRule.initialQuantity>0)message+='首次进入本期活动赠送 '+e.keyRule.initialQuantity+' 个，仅发放一次。';
   return {policy:'offline-event-key-acquisition-v1',eventId:e.event.eventId,itemId:e.keyRule.itemId,sourceQuestTypes:source.slice(),availableQuestTypes:source.filter(function(t){return !!available[t];}),initialQuantity:e.keyRule.initialQuantity,message:message};
  }
- function page(p,c,time,body){var e=active(c,time);check(e,'outside_period');var hist=ren1035AsOf(p,e,time);body.cnOfflineQuestItemAcquisition=acquisition(c,e);if(e.event.eventId===1036)body.cnOfflineTower1036Challenge=!!e.challenge&&e.challenge.enabled===true&&e.challenge.policy==='guide-tower1036-challenges-v1';if(e.event.eventId===1003)body.cnOfflineTower1003Challenge=!!e.challenge&&e.challenge.enabled===true&&e.challenge.policy==='guide-tower1003-challenges-v1';if(e.event.eventId===1007)body.cnOfflineTower1007Challenge=!!e.challenge&&e.challenge.enabled===true&&e.challenge.policy==='guide-tower1007-challenge-first5-v1';body.eventList=(body.eventList||[]).filter(function(x){return x.eventType!=='TOWER';}).concat([clone(e.event)]);body.userSectionList=(body.userSectionList||[]).filter(function(r){return !(hist&&hist.hold&&r.sectionId===19010350)&&e.sectionIds.indexOf(r.sectionId)>=0&&sectionPlayable(p,e,r.sectionId,c);});body.userQuestBattleList=(body.userQuestBattleList||[]).filter(function(r){var q=c.tables.questBattle[r.questBattleId];return e.questIds.indexOf(r.questBattleId)>=0&&q&&!(hist&&hist.hold&&q.sectionId===19010350)&&sectionPlayable(p,e,q.sectionId,c)&&questPlayable(p,e,r.questBattleId,c);});if(hist){body.userQuestBattleList=body.userQuestBattleList.map(function(r){return ren1035DisplayRow(r,hist.levels[r.questBattleId]);});if(hist.hold)body.userSectionList=body.userSectionList.map(function(r){if(r.sectionId!==503501||r.cleared!==true)return r;var v={};Object.keys(r).forEach(function(k){v[k]=r[k];});v.cleared=false;delete v.clearedAt;return v;});}if(e.event.eventId===1035)body.userQuestBattleList=body.userQuestBattleList.map(function(r){if(!r.cn1035LocalSelection)return r;var v={};Object.keys(r).forEach(function(k){if(k!=='cn1035LocalSelection')v[k]=r[k];});return v;});return body;}
- function admit(p,c,params,time){var e=forQuest(c,params.questBattleId);if(!e)return;if(p.battleSession&&p.battleSession.quest.questBattleId===params.questBattleId)return;check(active(c,time)===e,'outside_period');check(params.deckType>=11&&params.deckType<=19,'deck_required');var q=c.tables.questBattle[params.questBattleId],b=balance(p,e);var hist=q&&q.sectionId===19010350?ren1035AsOf(p,e,time):null;check(!(hist&&hist.hold)&&q&&sectionPlayable(p,e,q.sectionId,c)&&questPlayable(p,e,params.questBattleId,c),'challenge_prerequisite');check(b&&b.quantity>=q.needItemNum,'insufficient_key');}
+ function page(p,c,time,body){var e=active(c,time);check(e,'outside_period');var hist=ren1035AsOf(p,e,time);body.cnOfflineQuestItemAcquisition=acquisition(c,e);if(e.event.eventId===1036)body.cnOfflineTower1036Challenge=!!e.challenge&&e.challenge.enabled===true&&e.challenge.policy==='guide-tower1036-challenges-v1';if(e.event.eventId===1003)body.cnOfflineTower1003Challenge=!!e.challenge&&e.challenge.enabled===true&&e.challenge.policy==='guide-tower1003-challenges-v1';if(e.event.eventId===1007)body.cnOfflineTower1007Challenge=!!e.challenge&&e.challenge.enabled===true&&e.challenge.policy==='guide-tower1007-challenge-first5-v1';body.eventList=(body.eventList||[]).filter(function(x){return x.eventType!=='TOWER';}).concat([clone(e.event)]);body.userSectionList=(body.userSectionList||[]).filter(function(r){return !(hist&&hist.hold&&r.sectionId===19010350)&&e.sectionIds.indexOf(r.sectionId)>=0&&sectionPlayable(p,e,r.sectionId,c);});body.userQuestBattleList=(body.userQuestBattleList||[]).filter(function(r){var q=c.tables.questBattle[r.questBattleId];return e.questIds.indexOf(r.questBattleId)>=0&&q&&!(hist&&hist.hold&&q.sectionId===19010350)&&sectionPlayable(p,e,q.sectionId,c)&&questPlayable(p,e,r.questBattleId,c);});if(hist){body.userQuestBattleList=body.userQuestBattleList.map(function(r){return ren1035DisplayRow(r,hist.levels[r.questBattleId]);});if(hist.hold)body.userSectionList=body.userSectionList.map(function(r){if(r.sectionId!==503501||r.cleared!==true)return r;var v={};Object.keys(r).forEach(function(k){v[k]=r[k];});v.cleared=false;delete v.clearedAt;return v;});}if(e.event.eventId===1035)body.userQuestBattleList=body.userQuestBattleList.map(function(r){if(!r.cn1035LocalSelection)return r;var v={};Object.keys(r).forEach(function(k){if(k!=='cn1035LocalSelection')v[k]=r[k];});return v;});return challengeMenuAt(storyMenuAt(body,storySelectionAt(p,e,time),e,c),challengeSelectionAt(p,e,c,time));}
+ // Guard a cached tower link before dispatching even the no-NPC support path.
+ function admitSupport(p,c,params,time){
+  var e=all(c)[1035],id=Number(params._offlineSupportQuestId);
+  if(!e||e.questIds.indexOf(id)<0||clock.towerStartAt(e.event)===e.event.startAt)return;
+  if(p.battleSession&&p.battleSession.quest.questBattleId===id)return;
+  check(time>=clock.towerStartAt(e.event),'outside_period');
+ }
+ function admit(p,c,params,time){var e=forQuest(c,params.questBattleId);if(!e)return;if(p.battleSession&&p.battleSession.quest.questBattleId===params.questBattleId)return;check(active(c,time)===e,'outside_period');check(params.deckType>=11&&params.deckType<=19,'deck_required');var q=c.tables.questBattle[params.questBattleId],b=balance(p,e);var hist=q&&q.sectionId===19010350?ren1035AsOf(p,e,time):null;check(!(hist&&hist.hold)&&q&&!challengeBlocked(challengeSelectionAt(p,e,c,time),q.questBattleId)&&!storyBlocks(storySelectionAt(p,e,time),e,q)&&sectionPlayable(p,e,q.sectionId,c)&&questPlayable(p,e,params.questBattleId,c),'challenge_prerequisite');check(b&&b.quantity>=q.needItemNum,'insufficient_key');}
  function transaction(before,tr,c,params,path,time,hydrate){var s=tr.profile.battleSession;if(!s)return;
   // Current native/get may migrate a retained continuation snapshot. Its already
   // published response has keys/display frozen; never debit or append them again.
@@ -262,11 +369,11 @@
   var r=s.firstFreeTowerKeys,e=all(c)[r.eventId],q=r.equipmentBonus.quantity;
   if(q)row.dropRewardCodes+=(row.dropRewardCodes?',':'')+'EVENTEFFECT_DROPADD_'+e.keyRule.itemId+'_'+q;
  }
- function record(before,after,c,params,body,stamp){var s=before.battleSession;if(!s)return;if(s.tower&&params.result==='FAILED'&&params.failedType==='GAMEOVER')settleGameoverCost(before,after,c,params,body,stamp);else if(s.tower&&s.tower.debited!==true)recoverUncommittedCost(before,after,c,params,body,stamp);var r=s.firstFreeTowerKeys;if(r&&params.result==='SUCCESSFUL'){
+ function record(before,after,c,params,body,stamp,contentTime){var s=before.battleSession;if(!s)return;if(params.result==='SUCCESSFUL')rememberStoryWin(before,after,c,s,contentTime);if(s.tower&&params.result==='FAILED'&&params.failedType==='GAMEOVER')settleGameoverCost(before,after,c,params,body,stamp);else if(s.tower&&s.tower.debited!==true)recoverUncommittedCost(before,after,c,params,body,stamp);var r=s.firstFreeTowerKeys;if(r&&params.result==='SUCCESSFUL'){
    // Settlement has already credited the frozen item drop; only book the history.
    var history=ensure(after,all(c)[r.eventId]);history.earnedKeys=nat(history.earnedKeys+r.quantity);
    history.equipmentBonusKeys=nat((history.equipmentBonusKeys||0)+r.equipmentBonus.quantity);
    appendFreeBonus(s,c,body.userQuestBattleResultList[0]);return;
   }r=s.towerKeyEarning;if(!r||params.result!=='SUCCESSFUL')return;var e=earningContract(s,c),l=ensure(after,e),b=addKeys(after,e,r.quantity,stamp);l.earnedKeys=nat(l.earnedKeys+r.quantity);if(r.equipmentBonus){l.equipmentBonusKeys=nat((l.equipmentBonusKeys||0)+r.equipmentBonus.quantity);earningDisplay(s,c,body.userQuestBattleResultList[0]);}var hydrated=clone(b);hydrated.item=clone(c.tables.item[e.keyRule.itemId]);body.userItemList=(body.userItemList||[]).filter(function(x){return x.itemId!==b.itemId;}).concat([hydrated]);}
- return {ren1035ArchiveLevel:ren1035Level,ren1035HeaderLater:ren1035HeaderLater,active:active,forQuest:forQuest,project:project,join:join,page:page,admit:admit,transaction:transaction,record:record};
+ return {ren1035ArchiveLevel:ren1035Level,ren1035HeaderLater:ren1035HeaderLater,active:active,forQuest:forQuest,project:project,join:join,page:page,admitSupport:admitSupport,admit:admit,transaction:transaction,record:record};
 }));

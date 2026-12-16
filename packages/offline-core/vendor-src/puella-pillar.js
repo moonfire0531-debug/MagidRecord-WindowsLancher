@@ -9,7 +9,30 @@
  // Same owned-section + cleared/first-uncleared exposure as original CreateModel.
  // Watching six era epilogues is not the modern final-story watched prerequisite.
  function gate(profile,c){if(!enabled(c)||profile.state.user.tutorialId!=='TU997')return false;var s=profile.state,sections=(s.userSectionList||[]).filter(function(row){var m=c.tables.section[row.sectionId];return m&&m.viewParameterMap&&Number(m.viewParameterMap.PUELLAHISTORIA_NORMAL_NUM)===99;}).sort(function(a,b){return a.sectionId-b.sectionId;}),first=true,allowed=false;
-  sections.forEach(function(section){one(s,'userSectionList','sectionId',section.sectionId);var master=c.tables.section[section.sectionId];(s.userQuestBattleList||[]).filter(function(row){var q=c.tables.questBattle[row.questBattleId];return q&&q.sectionId===section.sectionId;}).sort(function(a,b){return a.questBattleId-b.questBattleId;}).forEach(function(row){one(s,'userQuestBattleList','questBattleId',row.questBattleId);if(row.cleared||first){if(!row.cleared)first=false;var q=c.tables.questBattle[row.questBattleId];if(Number(master.viewParameterMap.PUELLAHISTORIA_NORMAL_LAST_SECTION)===1&&q.startStory===c.puellaPillar.gateStory&&one(s,'userQuestAdventureList','adventureId',q.startStory))allowed=true;}});});return allowed;
+  // The master fixes a quest to a single section. All rows with the
+  // same strict quest ID therefore land in the same bucket, even duplicates.
+  // Delay reading quests until the original first-section owner check passes.
+  var buckets,ids=sections.map(function(row){return row.sectionId;});
+  sections.forEach(function(section,index){
+    one(s,'userSectionList','sectionId',section.sectionId);
+    var master=c.tables.section[section.sectionId];
+    if(!buckets){
+      buckets=ids.map(function(){return [];});
+      (s.userQuestBattleList||[]).forEach(function(row){
+        var q=c.tables.questBattle[row.questBattleId],i=q?ids.indexOf(q.sectionId):-1;
+        if(i>=0)buckets[i].push(row);
+      });
+    }
+    var local={gameUser:s.gameUser,userQuestBattleList:buckets[index]};
+    local.userQuestBattleList.sort(function(a,b){return a.questBattleId-b.questBattleId;}).forEach(function(row){
+      one(local,'userQuestBattleList','questBattleId',row.questBattleId);
+      if(row.cleared||first){
+        if(!row.cleared)first=false;
+        var q=c.tables.questBattle[row.questBattleId];
+        if(Number(master.viewParameterMap.PUELLAHISTORIA_NORMAL_LAST_SECTION)===1&&q.startStory===c.puellaPillar.gateStory&&one(s,'userQuestAdventureList','adventureId',q.startStory))allowed=true;
+      }
+    });
+  });return allowed;
  }
  function project(profile,c,owned){if(!gate(profile,c))return profile;var p=owned?profile:clone(profile),s=p.state,d=c.puellaPillar,stamp=s.gameUser.createdAt;check(d.policy==='indexed-puella-pillar-v1','pillar_policy');
   function insert(list,key,id,extra){if(one(s,list,key,id))return;var row={userId:s.gameUser.userId,createdAt:stamp,cleared:false};row[key]=id;Object.keys(extra||{}).forEach(function(k){row[k]=extra[k];});s[list].push(row);}

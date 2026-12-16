@@ -17,8 +17,8 @@
   function time(ms){check(whole(ms),'invalid_doppel_clock');return new Date(ms).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' ');}
   function enabled(c){return !!(c.missions&&c.missions.doppel);}
   function rules(c){var r=c.missions&&c.missions.doppel;check(r&&r.formatVersion===1&&Array.isArray(r.ids),'doppel_catalog_unavailable');return r;}
-  function definition(c,id){
-    var r=rules(c);check(whole(id)&&id>0&&r.ids.indexOf(id)>=0,'unknown_doppel_challenge');
+  function definition(c,id,members){
+    var r=rules(c);check(whole(id)&&id>0&&(members||r.ids).indexOf(id)>=0,'unknown_doppel_challenge');
     var d=c.tables.challenge[String(id)];
     check(d&&d.id===id&&whole(d.charaNo)&&d.charaNo>0&&whole(d.count)&&d.count>0&&/^\d+$/.test(d.parameter),'invalid_doppel_definition');return d;
   }
@@ -74,14 +74,17 @@
   function project(profile,c,ms,ownedProjection){
     if(!enabled(c))return profile;
     var p=ownedProjection===true?profile:clone(profile),s=p.state,stamp=time(ms),index=indexes(s,c),prior={},seen={};
+    // Repeated indexOf on a compact master boxes IDs on every access.
+    // Take a dense snapshot for this pass only; keep strict ID checks.
+    var members=rules(c).ids.slice();
     owned(s[KEY]||[],s.gameUser.userId).forEach(function(row){
-      definition(c,row.challengeId);check(!OWN.call(prior,row.challengeId)&&whole(row.clearedCount),'invalid_doppel_progress');
+      definition(c,row.challengeId,members);check(!OWN.call(prior,row.challengeId)&&whole(row.clearedCount),'invalid_doppel_progress');
       ['clearedAt','receivedAt'].forEach(function(k){check(row[k]===undefined||validTime(row[k]),'invalid_doppel_timestamp');});
       prior[row.challengeId]=row;
     });
     s[KEY]=rules(c).ids.map(function(id){
       check(!OWN.call(seen,id),'duplicate_doppel_definition');seen[id]=true;
-      var d=definition(c,id),row=prior[id]||{userId:s.gameUser.userId,challengeId:id,clearedCount:0};
+      var d=definition(c,id,members),row=prior[id]||{userId:s.gameUser.userId,challengeId:id,clearedCount:0};
       // Retain imported achievements/receipts even if an old save omits an
       // already-evolved disabled card. Unreceived tasks never grant inventory.
       row.clearedCount=Math.max(row.clearedCount,count(d,index,c),row.receivedAt?d.count:0);

@@ -60,7 +60,17 @@
    var row={userId:p.state.gameUser.userId,adventureId:adv,createdAt:now(),skipped:false};
    var out=Object.assign({},p);out.state=Object.assign({},p.state,{userQuestAdventureList:p.state.userQuestAdventureList.concat([row])});
    var rev=store.save(id,out,saved.revision);
-   last={token:token,adv:adv,sid:sid,ctx:ctx,rev:rev||saved.revision+1};scope=null;return ok({offlineNanohaStoryPlayed:true,userQuestAdventureList:[Object.assign({},row)]});
+   last={token:token,adv:adv,sid:sid,ctx:ctx,rev:rev||saved.revision+1};
+   // The map stays mounted after reading one story. Retire only that
+   // section's offer, never the other offers from the same map response.
+   // Advance only across this exact commit. All subsequent requests still
+   // check the slot, clock, revision, current point and unread adventure.
+   if(rev===saved.revision+1){
+    delete scope.records[sid];
+    scope.active=null;
+    scope.rev=rev;
+   }else scope=null;
+   return ok({offlineNanohaStoryPlayed:true,userQuestAdventureList:[Object.assign({},row)]});
   }
   return {offer:offer,write:write};
  }

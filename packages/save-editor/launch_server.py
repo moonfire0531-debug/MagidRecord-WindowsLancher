@@ -3,6 +3,7 @@
 """Desktop host launcher for upstream magiasave.server without modifying magiasave/."""
 
 import argparse
+from copy import copy
 import json
 import os
 import sys
@@ -84,7 +85,7 @@ def main(argv=None):
                     )
                     with self.session.lock:
                         editor = self.session.require()
-                        info = editor.archive.save(out_path, profile=editor.profile, label=label)
+                        info = copy(editor.archive).save(out_path, profile=editor.profile, label=label)
                         self.session.open(out_path)
                     print("MAGIA_SAVE_EDITOR_SAVED " + json.dumps(info, ensure_ascii=False), flush=True)
                     return self._json({"ok": True, "saved": info})

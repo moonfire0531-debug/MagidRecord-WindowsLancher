@@ -42,6 +42,13 @@
     ['startdashGachaExpiredAt','startdashMemoriaGachaExpiredAt','startdashCampaignExpiredAt'].forEach(function(k){if(shift&&out[k])out[k]=format(parse(out[k])+shift);});
     return out;
   }
+  // Aniplex 000001266.000016356, event section: 2018 Diary rerun opens at 16:00.
+  // Keep the archived 15:10 header and mission contract intact for in-flight fights.
+  function towerStartAt(row){
+    return row.eventId===1035&&(row.eventType==='TOWER'||row.id===1901035)&&
+      row.startAt==='2018/09/10 15:10:00'&&row.endAt==='2018/09/18 14:59:59'?
+      '2018/09/10 16:00:00':row.startAt;
+  }
   function inPeriod(row,at){return (!row.startAt||at>=parse(row.startAt))&&(!row.endAt||at<=parse(row.endAt));}
   function preview(calendar,at){
     if(!calendar||calendar.formatVersion!==1)throw Error('missing_content_calendar');
@@ -63,5 +70,5 @@
     return {date:date,canRefresh:!blocked,canAdvance:!blocked&&at+86400000<=parse('2024/07/31 14:59:59'),
       token:[slot,cl.selectedAt,cl.anchor,date].join('|'),nextCheckWall:Math.max(wall,cl.selectedAt)+edge-at};
   }
-  return {dayPanel:dayPanel,validate:validate,time:time,format:format,parse:parse,projectUser:projectUser,inPeriod:inPeriod,preview:preview};
+  return {towerStartAt:towerStartAt,dayPanel:dayPanel,validate:validate,time:time,format:format,parse:parse,projectUser:projectUser,inPeriod:inPeriod,preview:preview};
 }));

@@ -42,6 +42,10 @@
  var optionCatalog=null,optionIndex=null;
  function compile(c){
   if(c===optionCatalog)return optionIndex;
+  var compiled=buildIndex(c,true);
+  optionCatalog=c;optionIndex=compiled;return compiled;
+ }
+ function buildIndex(c,withShops){
   var axes={ordinary:[],mirror:[],special:[],shop:[]},byId={ordinary:{},mirror:{},special:{},shop:{}},hearts=c.groupBattleEvents||{};
   if(!Object.keys(hearts).length&&c.groupBattle){hearts={};hearts[String(c.groupBattle.event.regularEventId)]=c.groupBattle;}
   function add(axis,id,label,page,event,extra){var row={id:id,label:label,page:page||null,event:event||null};Object.keys(extra||{}).forEach(function(k){row[k]=extra[k];});axes[axis].push(row);byId[axis][id]=row;}
@@ -56,8 +60,8 @@
   (c.museum&&c.museum.events||[]).forEach(function(e){add('special','museum:'+e.regularEventId,'战斗记忆博物馆 '+e.regularEventId,'RegularEventAccomplishTop',e);});
   Object.keys(c.museum&&c.museum.historicalPeriods||{}).forEach(function(k){var s=c.museum.historicalPeriods[k],e=c.museum.events.filter(function(x){return x.regularEventId===s.uiRegularEventId;})[0];add('special','museum-history:'+k,s.name,'RegularEventAccomplishTop',e,{museumPeriodKey:k});});
   (c.extermination&&c.extermination.events||[]).forEach(function(e){add('special','extermination:'+e.regularEventId,'歼灭战 '+e.regularEventId,'RegularEventExterminationTop',e);});
-  shopSelector.choices(c).forEach(function(r){axes.shop.push(r);byId.shop[r.id]=r;});
-  optionCatalog=c;optionIndex={axes:axes,byId:byId};return optionIndex;
+  if(withShops)shopSelector.choices(c).forEach(function(r){axes.shop.push(r);byId.shop[r.id]=r;});
+  return {axes:axes,byId:byId};
  }
  function allowed(p,row){
   if(row.mirrorGate&&!arenaProgress.unlocked(p.state))return false;
@@ -165,7 +169,12 @@
  }
  function scope(c,p,now,path,params){
   var ids=selection(p);
-  var compiled=compile(c),out=c,mirrorEvent=null,specialEvent=null;
+  // Only the launcher and persisted selection checks need a full list of shop
+  // choices. For these two auto-shop routes keep the event and admission
+  // checks, but never publish a partial index in the shared launcher cache.
+  var claim=c!==optionCatalog && ids.shopSelectionId==='auto' &&
+    (path==='/magica/api/patrol/end'||path==='/magica/api/userPiece/compose');
+  var compiled=claim?buildIndex(c,false):compile(c),out=c,mirrorEvent=null,specialEvent=null;
   ['mirror','special'].forEach(function(axis){var id=ids[axis+'SelectionId'],row=compiled.byId[axis][id];if(!row)throw Error('unknown_activity_override');
    if(id==='auto'||id==='closed'||!allowed(p,row))return;
    out=scopeOne(out,p,now,path,params,row.resolvedSelectionId||id);

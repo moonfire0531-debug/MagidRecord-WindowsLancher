@@ -11,7 +11,7 @@
   }
  function check(v,e){if(!v)throw Error(e);}
  function enabled(c){return !!c.sideStory;}
- function project(profile,c,ownedProjection){
+ function project(profile,c,ownedProjection,findQuest){
   if(!enabled(c)||profile.state.user.tutorialId!=='TU997')return profile;
   check(c.sideStory.policy==='indexed-side-story-v1','invalid_side_story_policy');
   var p=ownedProjection===true?profile:clone(profile),s=p.state,owner=s.gameUser.userId,stamp=s.gameUser.createdAt;
@@ -57,7 +57,12 @@
    indices[list]=usable?{rows:map,targets:targets}:null;return indices[list];
   }
   function held(list,key,id){
-   var index=indexed(list,key),k=typed(id),rows=index&&k!==null&&index.targets[k]?(index.rows[k]||[]):s[list].filter(function(x){return x[key]===id;});
+   var rows;
+   if(findQuest&&list==='userQuestBattleList')rows=findQuest(s[list],id);
+   else{
+    var index=indexed(list,key),k=typed(id);
+    rows=index&&k!==null&&index.targets[k]?(index.rows[k]||[]):s[list].filter(function(x){return x[key]===id;});
+   }
    check(rows.length<=1&&(!rows.length||rows[0].userId===owner),'invalid_side_story_owner');return rows[0];
   }
   function insert(list,key,row){

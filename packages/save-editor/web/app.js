@@ -119,6 +119,7 @@
         S.deckSel = null;
         S.chapterMap = null;
         S.sectionSel = null;
+        chapterNodeOrigin = null;
         S.spiritSel = null;
         renderTabs();
         render();
@@ -274,6 +275,9 @@
   // <input><span><input> 这种行里，第二个 input 若只往回看一步就会和第一个
   // 撞成同一个序号。
   function inputKeepKey(node, root) {
+    // Item tiles move when sorted. Keep their pending quantities on the item, not the row number.
+    var item = node.getAttribute('data-item-qty-key');
+    if (item) { return 'item-quantity|' + item; }
     var parts = [];
     var cur = node;
     while (cur && cur !== root && cur.parentNode) {
@@ -334,7 +338,11 @@
     var root = $('main');
     var baseline = keepBaseline();
     keepableInputs(root).forEach(function (node) {
-      baseline[inputKeepKey(node, root)] = readKeepValue(node);
+      // An item draft restored after sorting is still pending until its quantity is applied.
+      var value = readKeepValue(node);
+      var pendingItem = node.hasAttribute('data-item-qty-key') && value !== ''
+        && Number(value) !== node.itemHeldQuantity;
+      baseline[inputKeepKey(node, root)] = pendingItem ? node.defaultValue : value;
     });
   }
 
@@ -434,7 +442,7 @@
       case 'chapters': task = renderChapters(); break;
       case 'challenges': task = renderChallenges(); break;
       case 'gifts': task = renderGifts(); break;
-      case 'raw': task = renderRaw(); break;
+      case 'raw': renderRaw(); break;
       default: task = Promise.resolve();
     }
     return task.then(function () {
@@ -1537,6 +1545,7 @@
   // 数量输入框 + 应用按钮（分类页与时间线页共用）
   function bindQtyInputs(rows) {
     $('main').querySelectorAll('[data-save]').forEach(function (button, index) {
+      button.closest('.tile').querySelector('[data-qty]').itemHeldQuantity = Number(rows[index].quantity);
       button.addEventListener('click', function () {
         var tile = button.closest('.tile');
         var input = tile.querySelector('[data-qty]');
@@ -1578,7 +1587,7 @@
         : (row.timeline && row.timeline.start ? '限时活动' : '活动道具')) + '</span>'
       + '</div>'
       // 真实值由下面的 statLine 显示，这里只放写入框
-      + '<div class="row"><input data-qty type="number" min="0" placeholder="新值" value="">'
+      + '<div class="row"><input data-qty data-item-qty-key="' + esc(row.itemId) + '" type="number" min="0" placeholder="新值" value="">'
       + '<button class="mini" data-save>应用</button></div>'
       + statLine([['持有', row.quantity], ['累计', row.total]])
       + '</div>';
@@ -1935,8 +1944,7 @@
         + '删除此少女</button><span class="small">环彩羽是剧情起点角色，不允许删除。</span></div>';
     }
     return '<div class="row"><button class="mini danger" data-chara-delete="' + esc(d.userCardId)
-      + '">删除此少女</button><span class="small">连同卡面、精神树、属性强化、衣装与队伍引用一起移除，'
-      + '总战力扣掉这张卡的白板；可用「撤销」回滚。</span></div>';
+      + '">删除此少女</button><span class="small">请先移出编队和支援。仍有关联记录时将保留角色。删除后同步总战力，可撤销。</span></div>';
   }
 
   function charaPanelHtml(panel, d, card) {
@@ -4366,12 +4374,6 @@ function renderCharaDetail() {
     if ((map.bounds || {}).pixel) {
       return '<p class="small">这一章的坐标是像素级的（单人 raid 结构），游戏里不是树状地图，请用下面的小节列表。</p>';
     }
-    // 主线：连边来自 map.edges（[from, to] 对）
-    var connects = {};
-    (map.edges || []).forEach(function (edge) {
-      var from = String(edge[0]), to = String(edge[1]);
-      (connects[from] = connects[from] || []).push(to);
-    });
     var nodes = raw.map(function (node) {
       var sid = String(node.sectionId);
       var done = node.questCleared || 0, total = node.questCount || 0;
@@ -4383,15 +4385,18 @@ function renderCharaDetail() {
         sub: total ? (done + '/' + total) : '',
         state: node.cleared ? 'clear' : (node.canPlay ? 'open' : 'locked'),
         title: sid + ' · ' + done + '/' + total,
-        connects: connects[sid] || [],
+        connects: node.connect || [],
         attr: ' data-tree-node="' + esc(sid) + '"',
       };
     });
     return treeCanvasHtml(nodes, {});
   }
 
+  // Keep only the viewport from the node just opened; never write it to the save.
+  var chapterNodeOrigin = null;
   function renderChapterMap() {
     return paintCurrent(api('/api/view/chapter-map?chapterId=' + encodeURIComponent(S.chapterMap)), function (map) {
+      chapterNodeOrigin = null;
       var html = '<div class="crumbs"><button class="mini" data-chapter-back>章节一览</button>'
         + '<span>›</span><span class="small">' + esc(map.chapterNoForView || '') + ' '
         + esc(map.title || '') + '</span></div>';
@@ -4434,6 +4439,10 @@ function renderCharaDetail() {
       $('main').querySelectorAll('[data-tree-node]').forEach(function (node) {
         node.addEventListener('click', function () {
           S.sectionSel = node.getAttribute('data-tree-node');
+          var pane = node.closest('.treeCanvasScroll');
+          chapterNodeOrigin = pane
+            ? { chapter: S.chapterMap, section: S.sectionSel, left: pane.scrollLeft, top: pane.scrollTop, pageTop: $('main').scrollTop }
+            : null;
           render();
         });
       });
@@ -4523,9 +4532,25 @@ function renderSectionDetail() {
       var back = $('main').querySelector('[data-section-back]');
       if (back) {
         back.addEventListener('click', function () {
+          var origin = chapterNodeOrigin;
+          var fromNode = origin && origin.chapter === S.chapterMap && origin.section === S.sectionSel;
           S.sectionSel = null;
           S.questTab = 'normal';
-          render();
+          var painted = render();
+          if (fromNode) {
+            var returnEpoch = renderEpoch;
+            painted.then(function () {
+              requestAnimationFrame(function () {
+                if (returnEpoch !== renderEpoch) { return; }
+                var pane = $('main').querySelector('.treeCanvasScroll');
+                if (pane) {
+                  $('main').scrollTop = origin.pageTop;
+                  pane.scrollLeft = origin.left;
+                  pane.scrollTop = origin.top;
+                }
+              });
+            });
+          }
         });
       }
       var unlock = $('main').querySelector('[data-section-unlock]');

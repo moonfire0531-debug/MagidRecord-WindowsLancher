@@ -4,9 +4,9 @@
  * UI/calendar routing is integrated separately; this core does not open pages.
  */
 (function(root,factory){
-  if(typeof module==='object'&&module.exports)module.exports=factory(require('./battle'),require('./settlement'),require('./native-display-aliases'),require('./group-battle-periods'));
-  else root.MagiaOfflineGroupBattle=factory(root.MagiaOfflineBattle,root.MagiaOfflineSettlement,root.MagiaNativeDisplayAliases,root.MagiaOfflineGroupBattlePeriods);
-}(this,function(battle,settlement,displayAliases,periods){
+  if(typeof module==='object'&&module.exports)module.exports=factory(require('./battle'),require('./settlement'),require('./native-display-aliases'),require('./group-battle-periods'),require('./group-battle-missions'));
+  else root.MagiaOfflineGroupBattle=factory(root.MagiaOfflineBattle,root.MagiaOfflineSettlement,root.MagiaNativeDisplayAliases,root.MagiaOfflineGroupBattlePeriods,root.MagiaOfflineGroupMissions);
+}(this,function(battle,settlement,displayAliases,periods,heartMissions){
   'use strict';
   function clone(x) {
     // Whole profiles clone their data graph without a temporary multi-MB JSON.
@@ -245,6 +245,7 @@
     p.battleSession={formatVersion:1,kind:'GROUP_BATTLE_EVENT',id:id,request:key,phase:'CREATED',record:row,groupRecord:gr,cards:cards,
       simulate:!!simulate,quest:q,native:native,startResponse:clone(body),
       rewardPlan:{victoryRule:{policy:'survive-turn-limit-v1',questBattleId:q.questBattleId,turnLimit:q.limitTurn}}};
+    heartMissions.begin(p,c,now);
     return {profile:p,changed:true,body:body};
   }
   function withAlignmentRates(native,c){
@@ -310,6 +311,8 @@
         var pub=clone(progress);pub.questBattle=clone(master(c,'questBattle',q.questBattleId));body.userQuestBattleList=[pub];
       }
       g.history=g.history.concat([clone(gr)]).slice(-30);
+      // Settled RETIRE and GAMEOVER with observed combat count; empty shells do not.
+      if(params.totalWave>0&&params.totalTurn>0)heartMissions.advance(p,c,now,a,gr,body);
     }
     delete s.gameUser.userQuestBattleResultId;s.userQuestBattleResultList=[clone(q)];body.gameUser=clone(s.gameUser);
     g.receipts=g.receipts.concat([{id:a.id,key:key,body:compact(body)}]).slice(-8);delete p.battleSession;
@@ -417,5 +420,5 @@
     var out={};Object.keys(c).forEach(function(k){out[k]=c[k];});out.groupBattle=periods.select(all[selected],p);return out;
   }
   function handlesResult(p,id){return !!(p.battleSession&&p.battleSession.kind==='GROUP_BATTLE_EVENT')||!!(p.groupBattle&&(p.groupBattle.receipts||[]).some(function(r){return r.id===id;}));}
-  return {isPeriod:periods.accepts,register:periods.register,difficulty:periods.difficulty,scope:scope,join:join,enter:enter,project:project,readProjection:readProjection,detail:detail,bossForDamage:bossForDamage,score:score,scoreDamage:scoreDamage,start:start,get:get,result:result,handlesResult:handlesResult,recoveryState:recoveryState,recoveryAbandon:recoveryAbandon};
+  return {paidWallet:heartMissions.paidWallet,isPeriod:periods.accepts,register:periods.register,difficulty:periods.difficulty,scope:scope,join:join,enter:enter,project:project,readProjection:readProjection,detail:detail,bossForDamage:bossForDamage,score:score,scoreDamage:scoreDamage,start:start,get:get,result:result,handlesResult:handlesResult,recoveryState:recoveryState,recoveryAbandon:recoveryAbandon};
 }));

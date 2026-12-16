@@ -15,15 +15,19 @@
   function stamp(ms){check(whole(ms),'invalid_mission_clock');return new Date(ms).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' ');}
   function validTime(s){return typeof s==='string'&&/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d$/.test(s)&&isFinite(Date.parse(s.replace(/\//g,'-').replace(' ','T')+'Z'));}
   function listKey(kind){check(kind==='daily'||kind==='total','invalid_mission_kind');return kind==='daily'?'userDailyChallengeList':'userTotalChallengeList';}
-  function definition(c,kind,id){
+  function definition(c,kind,id,members){
     check(whole(id)&&id>0,'invalid_challenge_id');
-    check(c.missions&&c.missions.formatVersion===1&&c.missions[kind+'Ids'].indexOf(id)>=0,'unknown_mission_definition');
+    check(c.missions&&c.missions.formatVersion===1&&(members||c.missions[kind+'Ids']).indexOf(id)>=0,'unknown_mission_definition');
     var d=c.tables.challenge[String(id)];check(d&&d.id===id&&whole(d.count)&&d.count>0,'invalid_mission_definition');return d;
   }
   function validate(s,c,kind){
     var rows=s[listKey(kind)]||[],seen={};check(Array.isArray(rows),'invalid_mission_rows');
+    // Repeated indexOf on a compact master boxes IDs on every access.
+    // Take a dense snapshot for this pass only; keep strict ID checks.
+    var ids=c.missions&&c.missions[kind+'Ids'];
+    var members=rows.length>1&&Array.isArray(ids)?ids.slice():null;
     rows.forEach(function(r){
-      definition(c,kind,r.challengeId);check(!seen[r.challengeId],'duplicate_mission');seen[r.challengeId]=true;
+      definition(c,kind,r.challengeId,members);check(!seen[r.challengeId],'duplicate_mission');seen[r.challengeId]=true;
       check(r.userId===s.gameUser.userId&&whole(r.clearedCount),'invalid_owned_mission');
       ['clearedAt','receivedAt'].forEach(function(k){check(r[k]===undefined||validTime(r[k]),'invalid_mission_timestamp');});
     });return rows;

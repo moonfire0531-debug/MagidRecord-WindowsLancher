@@ -66,39 +66,8 @@
   // Original Scene0 despair-class section 104260 and per-boss title masters
   // bind these ten permanent titles to an actual owned quest win. Entry access,
   // section-only clears, lower difficulties and local ranking never prove it.
-  var despair=c.tables.section&&c.tables.section['104260'];
-  if(despair&&despair.sectionId===104260&&despair.questType==='MAIN'&&
-     despair.genericId===42&&despair.genericIndex===60&&despair.difficulty===100&&
-     despair.viewParameterMap&&despair.viewParameterMap.SCENE0_CHALLENGEBATTLE_NUM==='3'){
-   var despairRules=[[8000001,10426001,"委員長の魔女"],[8000002,10426002,"薔薇園の魔女"],[8000003,10426003,"犬の魔女"],[8000004,10426004,"銀の魔女"],[8000005,10426005,"お菓子の魔女"],[8000006,10426006,"影の魔女"],[8000007,10426007,"ハコの魔女"],[8000008,10426008,"落書きの魔女"],[8000009,10426009,"芸術家の魔女"],[8000010,10426010,"鳥かごの魔女"]];
-   despairRules.forEach(function(rule){
-    var q=c.tables.questBattle&&c.tables.questBattle[String(rule[1])];
-    if(!q||q.questBattleId!==rule[1]||q.sectionId!==104260||q.difficulty!==100||
-       !q.parameterMap||q.parameterMap.BOSS_NAME!==rule[2])return;
-    var progress=Array.isArray(s.userQuestBattleList)?s.userQuestBattleList:[];
-    var matches=progress.filter(function(r){return r&&r.questBattleId===rule[1];});
-    if(matches.length===1&&matches[0].userId===uid&&matches[0].cleared===true)earn(rule[0]);
-   });
-  }
-  // Original event1218 notice4389 requires all three Hyakka challenges.
-  // Original result row22540 grants title5218001 after quest5218503; it is
-  // not the identically named 2023 title5197001. Restore only this title,
-  // from the three owned permanent clear rows, never replay other rewards.
-  var hyakka=c.dailyTowerEvents&&c.dailyTowerEvents['1218'],
-      hyakkaSection=c.tables.section&&c.tables.section['521850'];
-  if(hyakka&&hyakka.event&&hyakka.event.eventId===1218&&hyakka.event.eventType==='DAILYTOWER'&&
-     hyakka.event.parameterMap&&hyakka.event.parameterMap.ENDLESSCHALLENGESECTIONID==='521850'&&
-     hyakkaSection&&hyakkaSection.sectionId===521850&&hyakkaSection.eventId===1218&&
-     hyakkaSection.questType==='DAILYTOWER'&&hyakkaSection.parameter==='DAILYTOWERTYPE=ENDLESSCHALLENGE'){
-   var hyakkaProgress=Array.isArray(s.userQuestBattleList)?s.userQuestBattleList:[];
-   if([5218501,5218502,5218503].every(function(id,index){
-    var q=c.tables.questBattle&&c.tables.questBattle[String(id)];
-    if(!q||q.questBattleId!==id||q.eventId!==1218||q.sectionId!==521850||
-       q.questBattleType!=='ENDLESS'||q.sectionIndex!==index+1)return false;
-    var matches=hyakkaProgress.filter(function(r){return r&&r.questBattleId===id;});
-    return matches.length===1&&matches[0].userId===uid&&matches[0].cleared===true;
-   }))earn(5218001);
-  }
+  var despairRules=[[8000001,10426001,"委員長の魔女"],[8000002,10426002,"薔薇園の魔女"],[8000003,10426003,"犬の魔女"],[8000004,10426004,"銀の魔女"],[8000005,10426005,"お菓子の魔女"],[8000006,10426006,"影の魔女"],[8000007,10426007,"ハコの魔女"],[8000008,10426008,"落書きの魔女"],[8000009,10426009,"芸術家の魔女"],[8000010,10426010,"鳥かごの魔女"]];
+  var hyakkaIds=[5218501,5218502,5218503],specialId=5199984;
   // Original event-specific title descriptions and all-three-clear notices
   // map to these already playable offline Hyakka sections. These historical
   // quest IDs are local adaptations, not captured original quest masters.
@@ -141,7 +110,7 @@
    [5197001,1197,519798,"百禍チャレンジクリア【かごめの百怪波瀾】",[5197981,5197982,5197983]],
    [5213001,1213,521398,"百禍チャレンジクリア【百江なぎさは願いを叶えた】",[5213981,5213982,5213983]],
    [5216001,1216,521698,"百禍チャレンジクリア【波打ち際のリボン】",[5216981,5216982,5216983]]
-  ],localHyakkaProgress=Array.isArray(s.userQuestBattleList)?s.userQuestBattleList:[];
+  ];
   // Original 1117 and 1127 Hyakka I-III. Permanent titles depend on winning
   // all three, not on their star counts or on receiving the separate rewards.
   // Older imported wins may omit hydrated masters; the original IDs are fixed.
@@ -149,13 +118,68 @@
    [1117,511750,5117001,'百禍チャレンジクリア【聖夜に刻む１ページ】'],
    [1127,512750,5127001,'百禍チャレンジクリア【ウワサアクアリウムへようこそ】']
   ], needed={}, wins={};
+
+  // Index only title-bearing battle IDs, once per call. Match numeric ID
+  // before checking ownership/clear: even a foreign or losing duplicate
+  // invalidates the proof. null = unseen, false = ambiguous (also on 3+).
+  var battles;
+  function uniqueBattle(id){
+   if(!battles){
+    battles=Object.create(null);
+    var need=function(k){battles[k]=null;};
+    despairRules.forEach(function(r){need(r[1]);});
+    hyakkaIds.forEach(need);
+    localHyakkaRules.forEach(function(r){r[4].forEach(need);});
+    rerunTitles.forEach(function(r){for(var n=1;n<=3;n++)need(r[1]*10+n);});
+    need(specialId);
+    var progress=s.userQuestBattleList;
+    if(Array.isArray(progress))progress.forEach(function(row){
+     var k=row&&row.questBattleId;
+     if(typeof k==='number'&&battles[k]!==undefined)
+      battles[k]=battles[k]===null?row:false;
+    });
+   }
+   return battles[id];
+  }
+  function wonOnce(id){
+   var row=uniqueBattle(id);
+   return !!row&&row.userId===uid&&row.cleared===true;
+  }
+  var despair=c.tables.section&&c.tables.section['104260'];
+  if(despair&&despair.sectionId===104260&&despair.questType==='MAIN'&&
+     despair.genericId===42&&despair.genericIndex===60&&despair.difficulty===100&&
+     despair.viewParameterMap&&despair.viewParameterMap.SCENE0_CHALLENGEBATTLE_NUM==='3'){
+   despairRules.forEach(function(rule){
+    var q=c.tables.questBattle&&c.tables.questBattle[String(rule[1])];
+    if(!q||q.questBattleId!==rule[1]||q.sectionId!==104260||q.difficulty!==100||
+       !q.parameterMap||q.parameterMap.BOSS_NAME!==rule[2])return;
+    if(wonOnce(rule[1]))earn(rule[0]);
+   });
+  }
+  // Original event1218 notice4389 requires all three Hyakka challenges.
+  // Original result row22540 grants title5218001 after quest5218503; it is
+  // not the identically named 2023 title5197001. Restore only this title,
+  // from the three owned permanent clear rows, never replay other rewards.
+  var hyakka=c.dailyTowerEvents&&c.dailyTowerEvents['1218'],
+      hyakkaSection=c.tables.section&&c.tables.section['521850'];
+  if(hyakka&&hyakka.event&&hyakka.event.eventId===1218&&hyakka.event.eventType==='DAILYTOWER'&&
+     hyakka.event.parameterMap&&hyakka.event.parameterMap.ENDLESSCHALLENGESECTIONID==='521850'&&
+     hyakkaSection&&hyakkaSection.sectionId===521850&&hyakkaSection.eventId===1218&&
+     hyakkaSection.questType==='DAILYTOWER'&&hyakkaSection.parameter==='DAILYTOWERTYPE=ENDLESSCHALLENGE'){
+   if(hyakkaIds.every(function(id,index){
+    var q=c.tables.questBattle&&c.tables.questBattle[String(id)];
+    if(!q||q.questBattleId!==id||q.eventId!==1218||q.sectionId!==521850||
+       q.questBattleType!=='ENDLESS'||q.sectionIndex!==index+1)return false;
+    return wonOnce(id);
+   }))earn(5218001);
+  }
   rerunTitles.forEach(function(r){
    var tm=c.tables.title[String(r[2])];
    if(!owned[r[2]]&&!earned[r[2]]&&tm&&tm.id===r[2]&&tm.description===r[3])
     for(var n=1;n<=3;n++)needed[r[1]*10+n]=r;
   });
-  if(Object.keys(needed).length)localHyakkaProgress.forEach(function(x){
-   var id=x&&x.questBattleId,r=typeof id==='number'&&needed[id];if(!r)return;
+  Object.keys(needed).forEach(function(key){
+   var id=Number(key),r=needed[key],x=uniqueBattle(id);if(!x)return;
    // Duplicates, another player's row, and conflicting retained master data
    // do not prove a victory. Do not modify these rows to award a title.
    var rank=id-r[1]*10,b=x.questBattle;
@@ -165,7 +189,7 @@
     (x.sectionIndex==null||x.sectionIndex===rank)&&
     (b==null||typeof b==='object'&&b.questBattleId===id&&b.eventId===r[0]&&b.sectionId===r[1]&&
      b.sectionIndex===rank&&b.questBattleType==='ENDLESS'&&(b.userId==null||b.userId===uid));
-   wins[id]=Object.prototype.hasOwnProperty.call(wins,id)?false:matches;
+   wins[id]=matches;
   });
   rerunTitles.forEach(function(r){
    if(wins[r[1]*10+1]&&wins[r[1]*10+2]&&wins[r[1]*10+3])earn(r[2]);
@@ -188,8 +212,7 @@
     var q=c.tables.questBattle&&c.tables.questBattle[String(id)];
     if(!Object.prototype.hasOwnProperty.call(event.quests,String(id))||!q||q.questBattleId!==id||
        q.eventId!==rule[1]||q.sectionId!==rule[2]||q.questBattleType!=='ENDLESS'||q.sectionIndex!==index+1)return false;
-    var matches=localHyakkaProgress.filter(function(r){return r&&r.questBattleId===id;});
-    return matches.length===1&&matches[0].userId===uid&&matches[0].cleared===true;
+    return wonOnce(id);
    }))return;
    earn(rule[0]);
   });
@@ -216,8 +239,7 @@
     return Object.prototype.hasOwnProperty.call(specialEvent.quests,String(id))&&q&&q.questBattleId===id&&
      q.eventId===1199&&q.sectionId===519998&&q.questBattleType==='ENDLESS'&&q.sectionIndex===index+1;
    })){
-    var specialProgress=localHyakkaProgress.filter(function(r){return r&&r.questBattleId===5199984;});
-    if(specialProgress.length===1&&specialProgress[0].userId===uid&&specialProgress[0].cleared===true)earn(5199002);
+    if(wonOnce(specialId))earn(5199002);
    }
   }
   var stamp=new Date(now===undefined?Date.now():now).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' ');

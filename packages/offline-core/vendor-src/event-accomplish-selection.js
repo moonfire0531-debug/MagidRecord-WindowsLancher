@@ -313,13 +313,14 @@
    }
    take(st.userSectionList,'section','sectionId','s',sc);take(st.userQuestBattleList,'questBattle','questBattleId','q',qb);
    if(foreign||bad)return {kind:'unresolved'};
-   if(!personal)return ((st.userEventAccomplish||{}).eventId===1019 || ['userEventAccomplishCharaList','userEventAccomplishQuestBattleList'].some(function(k){return (st[k]||[]).some(function(r){return r&&r.eventId===1019;});}))?{kind:'unresolved'}:{kind:'opening',mode:'normal',ordinal:1};
+   if(!personal)return ((st.userEventAccomplish||{}).eventId===1019 || ['userEventAccomplishCharaList','userEventAccomplishQuestBattleList'].some(function(k){return st[k]!=null&&!Array.isArray(st[k])||(st[k]||[]).some(function(r){return r&&r.eventId===1019;});}))?{kind:'unresolved'}:{kind:'opening',mode:'normal',ordinal:1};
    var ss=Object.keys(sc).map(Number).sort(function(a,b){return a-b;}), qq=Object.keys(qb).map(Number).sort(function(a,b){return a-b;});
    // Only an exact, validated first-phase roster may survive the second-phase cutover.
    var retainedFront=ch===110&&ss.length===30&&qq.length===150;
    var rewindFull=ch===100&&ss.length===32&&qq.length===160;
    if(!retainedFront&&!rewindFull&&(ss.length!==(50+ch)/5||qq.length!==50+ch))return {kind:'unresolved'};
-   if(retainedFront||rewindFull){
+   // A same-phase snapshot must belong to this player too.
+   {
      if([['userSectionList','section','sectionId',sc],['userQuestBattleList','questBattle','questBattleId',qb]].some(function(v){
        return st[v[0]].some(function(r){if(!r)return true;var d=r[v[1]]||((catalog.tables||{})[v[1]]||{})[r[v[2]]];
          return d&&d.eventId!==1019&&(v[3][r[v[2]]]||v[1]==='questBattle'&&sc[d.sectionId]);});
@@ -347,32 +348,50 @@
    // A later complete roster may survive a rewind. Select only a proven personal
    // frontier at the historical second; never create or edit any quest records.
    var cutoff='2018/03/28 16:00:00', start='2018/03/23 17:00:00', end='2018/04/02 14:59:59';
-   function periodTime(v){return typeof v==='string'&&/^2018\/(?:03\/(?:2[3-9]|3[01])|04\/0[12]) (?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/.test(v)&&v>=start&&v<=end;}
+   // Normalize to the event's civil clock. Retain subsecond order; never round
+   // a post-close clear down to the last playable second. No change to saves.
+   function when(v){
+     if(v==null)return null;
+     if(typeof v!=='string')return '';
+     var m=/^(20\d\d)([-/])(\d\d)\2(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(?:Z|([+-])(\d\d):?(\d\d))?$/.exec(v);
+     if(!m||m[0]!==v||+m[3]<1||+m[3]>12||+m[4]<1||+m[5]>23||+m[6]>59||+m[7]>59||m[9]&&(+m[10]>23||+m[11]>59))return '';
+     var ms=Date.UTC(+m[1],+m[3]-1,+m[4],+m[5],+m[6],+m[7]);
+     if(new Date(ms).getUTCDate()!==+m[4])return '';
+     var offset=m[9]?(m[9]==='-'?-1:1)*(+m[10]*60+(+m[11])):v.slice(-1)==='Z'?0:540;
+     var civil=new Date(ms+(540-offset)*60000).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' ');
+     var tail=(m[8]||'').replace(/0+$/,'');
+     return civil+(tail?'.'+tail:'');
+   }
    var dated=false, rewind=rewindFull, ambiguous=false, prev='', lower=0, upper=qq.length, physicallyCleared=0, visible=0;
-   function inspectTime(v){if(periodTime(v)){dated=true;if(v>stamp)rewind=true;}}
-   qq.forEach(function(id){var r=qb[id].row;inspectTime(r.firstClearedAt);inspectTime(r.lastClearedAt);});
-   ss.forEach(function(id){inspectTime(sc[id].row.clearedAt);});
-   if(rewindFull&&!dated)return {kind:'unresolved'};
-   if(dated&&rewind){
+   function checkTime(v){
+     var at=when(v);
+     if(at==null)return null;
+     if(at<start)ambiguous=true;
+     // Membership includes the whole closing second, not the next second.
+     else if(at.slice(0,19)<=end)dated=true;
+     if(at>stamp)rewind=true;
+     return at;
+   }
+   qq.forEach(function(id){var q=qb[id];q.first=checkTime(q.row.firstClearedAt);q.last=checkTime(q.row.lastClearedAt);});
+   ss.forEach(function(id){var s=sc[id];s.at=checkTime(s.row.clearedAt);});
+   if(ambiguous||rewind&&!dated)return {kind:'unresolved'};
+   // Validate contradictory evidence even if no timestamp is ahead of stamp.
+   {
      var max=50+ch;
-     if(!periodTime(stamp)||!Array.isArray(st.userQuestBattleList)||!Array.isArray(st.userSectionList))return {kind:'unresolved'};
-     var member=st.userEventAccomplish;if(member&&member.eventId===1019&&member.userId!==uid)return {kind:'unresolved'};
-     if(['userEventAccomplishCharaList','userEventAccomplishQuestBattleList'].some(function(k){var ls=st[k];return ls!==undefined&&(!Array.isArray(ls)||ls.some(function(r){return !r||r.eventId===1019&&(r.userId!==uid||k==='userEventAccomplishQuestBattleList'&&!qb[r.questBattleId]);}));}))return {kind:'unresolved'};
      qq.forEach(function(id,i){
-       var e=qb[id],r=e.row, f=r.firstClearedAt,l=r.lastClearedAt, count=r.clearCount;
-       if(r.sectionId!=null&&r.sectionId!==e.v.sectionId || e.v.userId!=null&&e.v.userId!==uid ||
-          count!=null&&(typeof count!=='number'||!isFinite(count)||count%1||count<0||e.c!==(count>0)))ambiguous=true;
+       var e=qb[id],r=e.row, f=e.first,l=e.last, count=r.clearCount;
+       if(r.sectionId!=null&&r.sectionId!==e.v.sectionId || r.sectionIndex!=null&&r.sectionIndex!==e.v.sectionIndex || e.v.userId!=null&&e.v.userId!==uid ||
+          count!=null&&(!Number.isSafeInteger(count)||count<0||e.c!==(count>0)))ambiguous=true;
        if(!e.c){if(f!=null||l!=null||r.rewardDone===true||r.completed===true||[1,2,3].some(function(k){return r['missionStatus'+k]==='CLEARED';}))ambiguous=true;return;}
        physicallyCleared++;
-       if(l!=null&&!periodTime(l)||f!=null&&!periodTime(f)){ambiguous=true;return;}
        if(f==null&&count===1&&l!=null)f=l;
        if(f!=null&&(l!=null&&(l<f||count===1&&l!==f)||prev&&prev>f||i>=150&&f<cutoff)){ambiguous=true;return;}
        if(l!=null&&(prev&&l<prev||i>=150&&l<cutoff)){ambiguous=true;return;}
        if(f!=null){prev=f;if(f<=stamp)lower=Math.max(lower,i+1);else upper=Math.min(upper,i);}
        else if(l!=null&&l<=stamp)lower=Math.max(lower,i+1);
-       if((i+1)%5===0){var sec=sc[e.v.sectionId].row, head=sec.clearedAt;
+       if((i+1)%5===0){var head=sc[e.v.sectionId].at;
          if(head!=null){
-           if(!periodTime(head)||prev&&head<prev||i>=150&&head<cutoff||f!=null&&(head<=stamp)!==(f<=stamp))ambiguous=true;
+           if(prev&&head<prev||i>=150&&head<cutoff||f!=null&&(head<=stamp)!==(f<=stamp))ambiguous=true;
            // A section first-clear cannot postdate its terminal quest's last clear or the next proven first clear.
            // Use its date to reject contradictions only; do not infer an ordinal from a future head alone.
            if(l!=null&&head>l)ambiguous=true;
@@ -386,9 +405,9 @@
      // a later first clear or the first physically unplayed quest supplies the upper bound.
      // A later repeat alone does not date an earlier first clear.
      upper=Math.min(upper,physicallyCleared,max);
-     if(ambiguous||lower!==upper)return {kind:'unresolved'};
+     if(ambiguous||rewind&&lower!==upper)return {kind:'unresolved'};
      visible=lower;
-     if(visible<Math.min(max,qq.length)){
+     if(rewind&&visible<Math.min(max,qq.length)){
        var rule=SPEAK1019[ss[Math.floor(visible/5)]],record=sc[ss[Math.floor(visible/5)]].v;
        return {kind:'saved',mode:rule.m,ordinal:rule.n+visible%5,sourceName:record.charaName,sourceMessage:record.message};
      }

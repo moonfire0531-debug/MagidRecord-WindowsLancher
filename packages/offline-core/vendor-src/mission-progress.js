@@ -15,10 +15,26 @@
   function plus(a,b){check(integer(a)&&integer(b)&&integer(a+b),'invalid_mission_counter');return a+b;}
   function time(ms){return new Date(ms).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' ');}
   function enabled(c){return c.missions&&c.missions.progress&&c.missions.progress.policy==='indexed-producers-m75';}
-  function definitions(c,kind,bean){return c.missions[kind+'Ids'].map(function(id){return c.tables.challenge[String(id)];}).filter(function(d){return d.bean===bean&&!annivMission(c,d.id)&&!monoId(c,d.id);}).sort(function(a,b){return a.count-b.count||a.id-b.id;});}
+  // One catalog scan per kind per pass. Keep master order, duplicate
+  // IDs, and the original per-producer checks and reward ordering.
+  function definitions(c,kind,bean,pass){
+    if(!pass.all){
+      pass.all=c.missions[kind+'Ids'].map(function(id){return c.tables.challenge[String(id)];});
+      var groups=Object.create(null);
+      for(var i=0;i<pass.all.length;i++){
+        var d=pass.all[i];
+        if(!d||typeof d.bean!=='string'){groups=null;break;}
+        (groups[d.bean]||(groups[d.bean]=[])).push(d);
+      }
+      pass.groups=groups;
+    }
+    var rows=pass.groups&&typeof bean==='string'?(pass.groups[bean]||[]):pass.all;
+    return rows.filter(function(d){return d.bean===bean&&!annivMission(c,d.id)&&!monoId(c,d.id);})
+      .sort(function(a,b){return a.count-b.count||a.id-b.id;});
+  }
   function rowMap(s,kind){var map={};(s[KEYS[kind]]||[]).forEach(function(r){check(!map[r.challengeId]&&r.userId===s.gameUser.userId&&integer(r.clearedCount),'invalid_mission_counter_row');map[r.challengeId]=r;});return map;}
-  function priorCount(s,c,kind,bean,day){
-    var n=0,rows=rowMap(s,kind);definitions(c,kind,bean).forEach(function(d){var r=rows[d.id];if(!r)return;
+  function priorCount(s,c,kind,bean,day,pass){
+    var n=0,rows=rowMap(s,kind);definitions(c,kind,bean,pass).forEach(function(d){var r=rows[d.id];if(!r)return;
       // A daily count without a dated completion/receipt has no reliable day.
       // Do not import that ambiguous historical count as today's achievements.
       if(kind==='daily'&&!((r.clearedAt&&r.clearedAt.slice(0,10)===day)||(r.receivedAt&&r.receivedAt.slice(0,10)===day)))return;
@@ -34,8 +50,8 @@
     if(old){check(old.formatVersion===1&&old.userId===s.gameUser.userId&&typeof old.day==='string','invalid_mission_progress_ledger');}
     var out=old?clone(old):{formatVersion:1,userId:s.gameUser.userId,day:day,total:{},daily:{}};
     if(out.day<day){out.day=day;out.daily={};}
-    ['daily','total'].forEach(function(kind){rule[kind+'Beans'].forEach(function(bean){
-      var n=out[kind][bean];if(n===undefined)n=priorCount(s,c,kind,bean,day);check(integer(n),'invalid_mission_counter');
+    ['daily','total'].forEach(function(kind){var pass=Object.create(null);rule[kind+'Beans'].forEach(function(bean){
+      var n=out[kind][bean];if(n===undefined)n=priorCount(s,c,kind,bean,day,pass);check(integer(n),'invalid_mission_counter');
       if(kind==='total'){
         if(bean==='USER_RANK')n=Math.max(n,s.gameUser.level);
         if(bean==='OPEN_ATB_ENHANCEMENT_CELL')n=Math.max(n,(s.userCharaAtbEnhancementCellList||[]).length);
@@ -135,10 +151,10 @@
     var s=p.state,l=ledger(p,c,stamp),rule=c.missions.progress;p.missionProgress=l;
     (s.userDailyChallengeList||[]).forEach(function(r){var d=c.tables.challenge[String(r.challengeId)];if(rule.dailyBeans.indexOf(d.bean)<0&&r.clearedAt&&r.clearedAt.slice(0,10)!==l.day)r.clearedCount=0;});
     ['daily','total'].forEach(function(kind){
-      var map=rowMap(s,kind),rows=s[KEYS[kind]]||[];
+      var map=rowMap(s,kind),rows=s[KEYS[kind]]||[],pass=Object.create(null);
       if(kind==='daily'&&l.day>stamp.slice(0,10)){rows.forEach(function(r){r.clearedCount=0;});s[KEYS[kind]]=rows;return;}
       rule[kind+'Beans'].forEach(function(bean){var count=l[kind][bean];
-        definitions(c,kind,bean).forEach(function(d){
+        definitions(c,kind,bean,pass).forEach(function(d){
           var existing=map[d.id],parent=d.requiredChallengeId&&c.tables.challenge[String(d.requiredChallengeId)];
           if(!existing&&kind==='total'&&parent){
             var parentCount=l.total[parent.bean],parentRow=map[parent.id];

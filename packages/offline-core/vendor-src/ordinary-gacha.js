@@ -747,6 +747,16 @@
     var effects=pool.animationSamples[focus.type+'_'+focus.rarity];check(effects,'missing_gacha_animation_pattern');
     var animation={live2dDetail:kind.live2dDetail,messageId:kind.messageId,message:kind.message,gachaResultList:animations,userGachaGroup:clone(group),autoSalePieceIdList:sold};
     Object.keys(effects).forEach(function(k){animation[k]=k==='direction2AttributeId'?focus.attributeId:effects[k];});
+    // Christmas String first run: only the two attested pickup schedules use these
+    // whiteout lines. Keep the existing animation layout, draw and saved replays intact.
+    var ev1120=catalog.dailyTowerEvents&&catalog.dailyTowerEvents[1120],e1120=ev1120&&ev1120.event;
+    if(!selected&&(pool.schedule.id===581||pool.schedule.id===582)&&
+       e1120&&e1120.eventId===1120&&e1120.eventType==='DAILYTOWER'&&e1120.startAt==='2020/12/16 17:30:00'&&e1120.endAt==='2020/12/28 14:59:59'&&
+       contentTime>=e1120.startAt&&contentTime<=e1120.endAt&&(kind.beanKind==='RARE'||kind.beanKind==='RARE10')){
+      animation.live2dId=101751;
+      animation.messageId=count===10?54:53;
+      animation.message=count===10?'明明该是冷的，却这么温暖。究竟发生了什么……？':'不知在这平安夜，又会结下怎样的缘分呢？';
+    }
     var raw={resultCode:'success',userTotalForces:clone(s.userTotalForces),gachaAnimation:animation};
     Object.keys(delta).forEach(function(k){if(delta[k].length)raw[k]=clone(delta[k]);});
     if(counter)raw.userGachaKindList=[clone(counter)];if(sold.length)raw.gameUser=clone(s.gameUser);

@@ -25,7 +25,7 @@
   function clone(v, homeRow) {
     // Whole profiles clone their data graph without a temporary multi-MB JSON.
     if (v && v.formatVersion === 1 && v.state && typeof MagiaNativeProfileJSON === 'function') return MagiaNativeProfileJSON.clone(v);
-    // Preserve an independent row without a temporary JSON string on a large home visit.
+    // Preserve independent rows without temporary JSON strings on large home and patrol reads.
     if (homeRow === true && typeof MagiaNativeProfileJSON === 'function' && typeof MagiaNativeProfileJSON.clone === 'function') return MagiaNativeProfileJSON.clone(v);
     return JSON.parse(JSON.stringify(v));
   }
@@ -42,11 +42,89 @@
     });
     var out=clone(view);Object.keys(borrowed).forEach(function(k){out[k]=borrowed[k];});return out;
   }
+  // A compose request projects the whole account, but commits only the
+  // original progress lists. Projectors may append battles. Puella Historia
+  // also writes existing carry destinations, even before a receipt replay.
+  // Detach those rows BEFORE storyQuests indexes them. Do not filter or
+  // re-key the other rows: ownership and duplicate checks run in route order.
+  function composeCopyTargets(profile, catalog) {
+    var state=profile.state,rows=state.userQuestBattleList;
+    if(!Array.isArray(rows)||rows.length<512||!state.user||state.user.tutorialId!=='TU997')
+      return null;
+    var carry=catalog.puellaHistoria&&catalog.puellaHistoria.limitedCarry;
+    var targets=Object.create(null),i,j,links,id;
+    if(carry){
+      if(!Array.isArray(carry))return null;
+      for(i=0;i<carry.length;i++){
+        links=carry[i]&&carry[i].quests;
+        if(!Array.isArray(links))return null;
+        for(j=0;j<links.length;j++){
+          id=links[j]&&links[j].to;
+          if(!Number.isSafeInteger(id)||id<=0)return null;
+          targets[id]=true;
+        }
+      }
+    }
+    return targets;
+  }
+  function composeCopy(profile, targets, commit) {
+    var state=profile.state,rows=state.userQuestBattleList;
+    if(!Array.isArray(rows))return projectionCopy(profile);
+    // The first projection can write carry destinations. Only after it
+    // has finished can a native compose transaction share read-only rows.
+    var writing=commit===true&&typeof MagiaNativeProfileJSON==='function'&&typeof MagiaNativeProfileJSON.clone==='function';
+    var view=writing?rows:rows.slice(),i;
+    for(i=0;i<view.length;i++){
+      var row=view[i];
+      if(!row||!Number.isSafeInteger(row.questBattleId)||row.questBattleId<=0)
+        return projectionCopy(profile);
+      if(!writing&&targets[row.questBattleId])view[i]=clone(row,true);
+    }
+    // Keep field order, never remove a property from the source, and keep
+    // all other writable state (including chapters and sections) independent.
+    function replace(obj,key,value){
+      var copy={};
+      Object.keys(obj).forEach(function(k){
+        Object.defineProperty(copy,k,{value:k===key?value:obj[k],writable:true,enumerable:true,configurable:true});
+      });
+      return copy;
+    }
+    if(writing){
+      // Never mutate the pre-charge view: mission deltas compare against
+      // it and a failed item/CC check can follow an earlier item debit.
+      // plan() clones the target piece; apply replaces the inventory and
+      // receipt. Mission and doppel ledgers detach before writing. The
+      // dispatch footer restores all three original progress lists.
+      var next=replace(state);
+      ['gameUser','userItemList','userDailyChallengeList','userTotalChallengeList'].forEach(function(k){
+        if(OWN.call(next,k)&&next[k]!=null)next[k]=clone(next[k],true);
+      });
+      return replace(profile,'state',next);
+    }
+    var copy=projectionCopy(replace(profile,'state',replace(state,'userQuestBattleList',null)));
+    copy.state.userQuestBattleList=view;
+    return copy;
+  }
+  // Only the dispatch footer consumes this object: title rows, quota clock
+  // and gallery unlocks must still see the pre-commit projected sections.
+  function pieceReplyView(p) {
+    return {contentClock:p.contentClock,supportGacha:p.supportGacha,
+      state:{gameUser:p.state.gameUser,userTitleList:p.state.userTitleList,
+        userSectionList:p.state.userSectionList}};
+  }
+  function pieceAction(method,path) {
+    if(String(method).toUpperCase()!=='POST')return null;
+    if(path==='/magica/api/userPieceStorage/save')return 'storage';
+    if(path==='/magica/api/userPieceSet/save')return 'set';
+    var m=/^\/magica\/api\/userPiece\/(protect|unprotect|multipleProtect|unequip|sale|archive|unarchive|compose)$/.exec(path);
+    return m&&m[1];
+  }
+  var storyLists=['userChapterList','userSectionList','userQuestBattleList'];
   function ok(body) { return {status:200,body:body}; }
   function failure(code, status) { return {status:status || 409,body:{resultCode:'error',title:'离线操作未完成',errorCode:code,errorTxt:code==='gacha_cost_changed_reconfirm'?'本次确认的抽卡费用已变更，未扣费。请返回卡池重新确认。':code==='gacha_cost_confirmation_required'?'未收到本次抽卡的费用确认，未扣费。请返回卡池重新确认。':code}}; }
   // Optional, owned import metadata stays local to this selected profile.
   // Existing shipped masters always win; no quests, rewards or inventory are granted.
-  function importedStaticCatalog(catalog, profile) {
+  function importedStaticCatalog(catalog, profile, raid) {
     var state=profile.state, bag=state.offlineImportedMasters;
     if (!bag) return catalog;
     if (profile.kind!=='imported-progress' || bag.policy!=='owned-import-static-v1' ||
@@ -60,16 +138,46 @@
     function ident(kind,row){return kind==='live2d'?row.charaId+':'+row.live2dId:String(row[kind+'Id']);}
     Object.keys(bag.tables).forEach(function(kind){
       if(!OWN.call(specs,kind))throw Error('invalid_imported_master_kind');
-      var definitions=bag.tables[kind],owned={},target=null;
+      var definitions=bag.tables[kind],owned=Object.create(null),target=null;
       if(!definitions||typeof definitions!=='object'||Array.isArray(definitions))throw Error('invalid_imported_master_table');
-      (state[specs[kind]]||[]).forEach(function(row){if(row.userId===state.gameUser.userId)owned[ident(kind,row)]=true;});
-      Object.keys(definitions).forEach(function(id){
+      // Keep only the IDs needed by this import, not a second index of the entire save.
+      var ids=Object.keys(definitions),rows=state[specs[kind]]||[],owner=state.gameUser.userId;
+      if(!Array.isArray(rows))throw Error('invalid_imported_master_table');
+      var scan=raid&&kind==='questBattle',field=kind==='live2d'?null:kind+'Id';
+      for(var i=0;i<ids.length;i++)owned[ids[i]]=false;
+      for(var j=0;j<rows.length;j++){
+        if(!(j in rows))continue;
+        var row=rows[j];
+        // The old slice predicates inspect all numeric battle IDs; ownership
+        // gates the imported definitions separately, never the slice hints.
+        if(scan){
+          var qid=row.questBattleId;
+          if(qid===5061011||qid===5061021)raid.bell=true;
+          if(qid===5072011)raid.cross=true;
+        }
+        if(row.userId===owner){
+          // Use exact numeric property keys on the common path. Keep legacy
+          // string forms, composite costume IDs and explicit String coercion.
+          var key=field?row[field]:ident(kind,row);
+          if(typeof key!=='number'&&typeof key!=='string')key=String(key);
+          if(owned[key]===false)owned[key]=true;
+        }
+      }
+      if(scan)raid.scanned=true;
+      ids.forEach(function(id){
         var definition=definitions[id];
         if(!owned[id]||!definition||typeof definition!=='object'||Array.isArray(definition)||ident(kind,definition)!==id)
           throw Error('unowned_or_mismatched_imported_master');
         if(catalog.tables[kind]&&OWN.call(catalog.tables[kind],id))return;
-        if(!target){target={};Object.keys(catalog.tables[kind]||{}).forEach(function(k){target[k]=catalog.tables[kind][k];});tables[kind]=target;}
-        target[id]=freeze(clone(definition));changed=true;
+        if(!target){
+          var shipped=catalog.tables[kind]||{},keys=Object.keys(shipped);
+          target={};
+          for(var n=0;n<keys.length;n++)target[keys[n]]=shipped[keys[n]];
+          tables[kind]=target;
+        }
+        // Detach even shallow-frozen imports before deep-freezing. The
+        // profile copier falls back to the original JSON round trip.
+        target[id]=freeze(clone(definition,true));changed=true;
       });
     });
     if(!changed)return catalog;
@@ -144,16 +252,112 @@
     if(inner!==undefined&&(!inner||typeof inner!=='object'||Array.isArray(inner)||keys.some(function(k){return inner[k]!==undefined&&inner[k]!==m[k];})))throw Error(reason+'identity_conflict');
     return m;
   }
-  function cnMaid1081Visible(body,state){
+  // The rerun merges two original challenge sections. Only when BOTH section
+  // rows are absent, an identified win inside the second one proves that the
+  // owner had reached it. This decorates the open page, never the save or quest.
+  function cnMaid1081DatedBack(row,m,event,when){
+    var q=row.questBattle;
+    if(!q||q.eventId!==1081||q.sectionId!==508112||q.questBattleId!==m.questBattleId||
+       q.sectionIndex!==m.sectionIndex||q.questBattleType!==undefined&&q.questBattleType!==m.questBattleType||
+       q.userId!==undefined&&q.userId!==row.userId||row.sectionIndex!==undefined&&row.sectionIndex!==m.sectionIndex||
+       row.canPlay!==undefined&&row.canPlay!==true||row.cleared!==true||
+       !Number.isSafeInteger(row.clearCount)||row.clearCount<1)return false;
+    var first=row.firstClearedAt,last=row.lastClearedAt;
+    try{
+      contentClock.parse(when);contentClock.parse(first);
+      if(last!=null)contentClock.parse(last);
+    }catch(invalid){return false;}
+    return event.startAt<=first&&first<=when&&when<=event.endAt&&
+      (last==null||last>=first&&(row.clearCount>1||last===first));
+  }
+  // Local 508190 is one 20-battle section. This is a caption pointer only:
+  // do not fabricate an archived row or hide the player's eleventh battle.
+  function maid1081EarlierCaption(profile,when,event){
+    var w=profile.offlineMaid1081TenthClock,clock=profile.contentClock,state=profile.state,uid=state.gameUser.userId;
+    if(!uid||!w||w.version!==1||w.user!==uid||w.quest!==50819010||w.event!==1081||
+       !clock||clock.version!==1||clock.mode!=='historical')return false;
+    var rows=state.userQuestBattleList.filter(function(x){return x.questBattleId===50819010;}),r=rows[0];
+    if(rows.length!==1||!r||r.userId!==uid||r.cleared!==true||r.firstClearedAt!==w.wall||
+       !Number.isSafeInteger(r.clearCount)||r.clearCount<1||
+       r.eventId!=null&&r.eventId!==1081||r.sectionId!=null&&r.sectionId!==508190||
+       r.questBattle&&(r.questBattle.questBattleId!==50819010||r.questBattle.eventId!==1081||
+                       r.questBattle.sectionId!==508190||r.questBattle.sectionIndex!==10))return false;
+    function valid(t){try{return contentClock.format(contentClock.parse(t))===t;}catch(invalid){return false;}}
+    var lo=event.startAt,hi=event.endAt;
+    if(lo!=='2019/11/22 16:00:00'||hi!=='2019/11/29 14:59:59'||!valid(when)||when<lo||when>hi||
+       !valid(w.wall)||!valid(w.at)||!valid(w.start)||!valid(r.lastClearedAt)||!w.receipt||
+       w.start<lo||w.start>hi||w.at<w.start||w.wall>r.lastClearedAt||r.clearCount===1&&w.wall!==r.lastClearedAt||
+       w.wall>=lo&&w.wall<=hi&&w.wall!==w.at)return false;
+    var at=w.at,a=w.replay;
+    if(at>hi&&a&&a.user===uid&&a.quest===w.quest&&a.firstWall===w.wall&&a.receipt&&a.receipt!==w.receipt&&
+       Number.isSafeInteger(a.count)&&a.count>=2&&a.count<=r.clearCount&&valid(a.wall)&&valid(a.start)&&valid(a.at)&&
+       a.wall>=w.wall&&a.wall<=r.lastClearedAt&&(a.count!==r.clearCount||a.wall===r.lastClearedAt)&&
+       a.start>=lo&&a.start<=a.at&&a.at<=hi)at=a.at;
+    return at>when;
+  }
+  // Two imported challenge sections share one local page. A future creation
+  // cannot date the current header if another record already attests the rear.
+  // Only use the owner's own pair, in this edition; never change progression.
+  function maid1081BeforeRear(profile,event,when,front,rear){
+    var c=profile.contentClock,lo=event.startAt,hi=event.endAt;
+    if(!front||!rear||!c||c.version!==1||c.mode!=='historical'||
+       lo!=='2019/11/22 16:00:00'||hi!=='2019/11/29 14:59:59')return false;
+    function moment(v){
+      var m=typeof v==='string'&&/^(\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d)(?:\.(\d{1,9}))?$/.exec(v);
+      if(!m)return null;
+      try{contentClock.parse(m[1]);}catch(invalid){return null;}
+      return m[1]+'.'+((m[2]||'')+'000000000').slice(0,9);
+    }
+    var now=moment(when),f=moment(front.createdAt),r=moment(rear.createdAt);
+    if(!now||!f||!r||f<moment(lo)||f>now||r<=now||r>moment(hi))return false;
+    function valid(s){
+      var m=cnMaid1081History.section[String(s.sectionId)];
+      return s.canPlay===true&&(!s.section||s.section.userId===undefined||s.section.userId===s.userId)&&
+        ['parameter','questType','genericIndex'].every(function(k){return s[k]===undefined||s[k]===m[k];});
+    }
+    if(!valid(front)||!valid(rear)||rear.cleared!==false||rear.clearedAt!=null||
+       rear.firstClearedAt!=null||rear.lastClearedAt!=null||rear.clearCount!=null&&rear.clearCount!==0||
+       rear.rewardDone!=null&&rear.rewardDone!==false)return false;
+    // The earlier section alone must be sufficient. Leave conflicting evidence
+    // and all confirmed or undated local tenth/later wins to the existing rules.
+    if(front.cleared!==false&&front.cleared!==true)return false;
+    if(front.cleared===true){
+      var at=moment(front.clearedAt);
+      if(!at||at<f||at>now)return false;
+    }else if(front.clearedAt!=null||front.clearCount!=null&&front.clearCount!==0||
+             front.firstClearedAt!=null||front.lastClearedAt!=null)return false;
+    if(profile.offlineMaid1081TenthClock!=null)return false;
+    return !(profile.state.userQuestBattleList||[]).some(function(q){
+      if(!q)return false;
+      var id=q.questBattleId;
+      if(id>=5081121&&id<=5081130||q.sectionId===508112||q.questBattle&&q.questBattle.sectionId===508112)return true;
+      return id>=50819010&&id<=50819020&&(q.cleared!==false||q.clearCount!==0||
+        q.rewardDone!==false||q.firstClearedAt!=null||q.lastClearedAt!=null);
+    });
+  }
+  function cnMaid1081Visible(body,profile,override){
+    var state=profile.state;
     var event=body.eventList&&body.eventList[0];if(!event||event.eventId!==1081||event.eventType!=='DAILYTOWER'||!Array.isArray(body.userSectionList))return;
-    var uid=state.gameUser.userId,seen={},header=0;
+    var uid=state.gameUser.userId,seen={},header=0,hasSection=false,datedBack=false,front,rear;
     ['userSectionList','userQuestBattleList'].forEach(function(key){
       (state[key]||[]).forEach(function(row){var m=cnReadArchivedMaster(key,row,uid,seen,1081);
-        // Only an explicitly available, owner-matched original section is a visibility witness.
-        // A quest flag alone, a locked section or an old local clear does not testify to this.
+        // cnReadArchivedMaster has checked the owner, duplicates and original identities.
+        if(key==='userSectionList'&&m){
+          hasSection=true;
+          if(m.sectionId===508111)front=row;
+          if(m.sectionId===508112)rear=row;
+        }
+        if(key==='userQuestBattleList'&&m&&m.sectionId===508112&&cnMaid1081DatedBack(row,m,event,body.cnSelectionTime))datedBack=true;
         if(key==='userSectionList'&&m&&row.canPlay===true&&m.sectionId>header)header=m.sectionId;
       });
     });
+    if(!hasSection&&datedBack)header=508112;
+    if(header===508112&&!(override&&override.dailyTowerEventId===1081)&&
+       maid1081BeforeRear(profile,event,body.cnSelectionTime,front,rear))header=508111;
+    // The existing wire field selects an original oneShot. Genuine original
+    // history always wins, including against a later local completion.
+    if(!hasSection&&!header&&!(override&&override.dailyTowerEventId===1081)&&
+       maid1081EarlierCaption(profile,body.cnSelectionTime,event))header=508111;
     body.userSectionList.forEach(function(row){if(row.sectionId!==508190)return;
       delete row.cnMaid1081OriginalHeader;
       if(header&&row.userId===uid&&row.canPlay===true&&row.section&&row.section.eventId===1081&&row.section.sectionId===row.sectionId)row.cnMaid1081OriginalHeader=header;
@@ -172,24 +376,63 @@
       (master==='section'&&inner.questType!=null&&inner.questType!==sec.questType))throw Error('invalid_formation_legacy_master');
     seen[master+id]=true;return v;
   }
-  // Present only the reward this owner's successful 1057 battle actually paid.
+  // These six sections changed from ten stones to a specific memoria or a ticket.
+  // Show only the owner's successful battle receipt, never today's catalogue prize.
+  function summerSectionAwardView(body,catalog,battleId,owner){
+    var results=body.userQuestBattleResultList,r=results&&results.length===1&&results[0],q=r&&r.questBattle;
+    if(!q||!owner||r.userId!==owner||!battleId||r.id!==battleId||r.questBattleStatus!=='SUCCESSFUL'||q.questBattleId!==r.questBattleId)return;
+    var sid=q.sectionId,eid=0,pid=0,index=2,cn;
+    switch(sid){
+      case 513410:eid=1134;pid=1625;index=1;cn='假面学生会参上！';break;
+      case 513420:eid=1134;pid=1626;cn='决心的假面';break;
+      case 513520:eid=1135;pid=1631;cn='合理而温柔的作战';break;
+      case 513720:eid=1137;pid=1641;cn='像我一样，带着自豪感';break;
+      case 513498:eid=1134;index=1;break;
+      case 513798:eid=1137;index=1;break;
+      default:return;
+    }
+    var n=q.sectionIndex,code=r.clearReward,award=pid?'MAXPIECE_'+pid+'_1':'ITEM_GACHA_TICKET_1',stones='ITEM_PRESENTED_MONEY_10';
+    if((code!==award&&code!==stones)||r.battleType!==(pid?'QUEST':'NO_CONTINUE')||q.eventId!==eid||q.questBattleType!==(pid?'NORMAL':'ENDLESS')||
+       !Number.isSafeInteger(n)||n<1||n>(pid?10:3)||q.questBattleId!==Number(''+sid+n))return;
+    var sections=(body.userSectionList||[]).filter(function(x){return x.sectionId===sid;});
+    if(sections.length!==1||sections[0].userId!==owner||sections[0].cleared!==true)return;
+    var s=sections[0].section,view;
+    if(!s||s.sectionId!==sid||s.eventId!==eid||s.questType!=='DAILYTOWER'||s.genericIndex!==index||
+       s.parameter!==(pid?'DAILYTOWERTYPE=NORMAL':'DAILYTOWERTYPE=ENDLESSCHALLENGE')||
+       (s.clearRewardCode!==stones&&s.clearRewardCode!==award))return;
+    if(code===award&&pid){
+      var p=catalog.tables.piece[pid];
+      if(!p||p.pieceId!==pid||!p.pieceName||p.rank!=='RANK_4')return;
+      view={presentType:'MAXPIECE',genericId:pid,quantity:1,displayName:cn,piece:{pieceId:pid,pieceName:cn,rank:p.rank}};
+    }else{
+      var key=code===stones?'PRESENTED_MONEY':'GACHA_TICKET',i=catalog.tables.item[key];
+      if(!i||i.itemCode!==key||!i.name||!i.treasureChestColor)return;
+      view={presentType:'ITEM',itemId:key,quantity:code===stones?10:1,displayName:i.name,item:{itemCode:key,itemType:i.itemType,name:i.name,treasureChestColor:i.treasureChestColor,unit:i.unit}};
+    }
+    s.clearRewardCode=code;s.clearReward=view;
+  }
+  // Present only the reward this owner's successful 1057 or 1087 battle actually paid.
   // Do not add this to the live section master: an older paid battle promises ten stones.
-  function front1057AwardView(body,catalog,battleId,owner){
+  function frontTowerAwardView(body,catalog,battleId,owner){
+    summerSectionAwardView(body,catalog,battleId,owner);
     var results=body.userQuestBattleResultList;
     if(!results||results.length!==1)return;
     var r=results[0],code=r.clearReward;
-    if(code!=='PIECE_1342_1'&&code!=='ITEM_PRESENTED_MONEY_10')return;
+    var chocolate=r.questBattle&&r.questBattle.sectionId===508710,sid=chocolate?508710:505710,eid=chocolate?1087:1057;
+    var pid=chocolate?1461:1342,kind=chocolate?'MAXPIECE':'PIECE',prize=kind+'_'+pid+'_1';
+    if(code!==prize&&code!=='ITEM_PRESENTED_MONEY_10')return;
     if(!owner||r.userId!==owner||!battleId||r.id!==battleId||r.questBattleStatus!=='SUCCESSFUL'||
-       !r.questBattle||r.questBattle.questBattleId!==r.questBattleId||r.questBattle.sectionId!==505710)return;
-    var sections=(body.userSectionList||[]).filter(function(x){return x.sectionId===505710;});
+       !r.questBattle||r.questBattle.questBattleId!==r.questBattleId||r.questBattle.sectionId!==sid||(chocolate&&r.questBattle.eventId!==eid))return;
+    var sections=(body.userSectionList||[]).filter(function(x){return x.sectionId===sid;});
     if(sections.length!==1||sections[0].userId!==owner||sections[0].cleared!==true)return;
     var s=sections[0].section;
-    if(!s||s.sectionId!==505710||s.eventId!==1057||s.questType!=='DAILYTOWER'||s.parameter!=='DAILYTOWERTYPE=NORMAL')return;
+    if(!s||s.sectionId!==sid||s.eventId!==eid||s.questType!=='DAILYTOWER'||s.parameter!=='DAILYTOWERTYPE=NORMAL')return;
     var view;
-    if(code==='PIECE_1342_1'){
-      var p=catalog.tables.piece[1342];
-      if(!p||p.pieceId!==1342||!p.pieceName||!p.rank)return;
-      view={presentType:'PIECE',genericId:p.pieceId,quantity:1,displayName:p.pieceName,piece:{pieceId:p.pieceId,pieceName:p.pieceName,rank:p.rank}};
+    if(code===prize){
+      var p=catalog.tables.piece[pid];
+      if(!p||p.pieceId!==pid||!p.pieceName||!p.rank||(chocolate&&p.rank!=='RANK_3'))return;
+      var label=chocolate?'盼望的巧克力约会！':p.pieceName;
+      view={presentType:kind,genericId:p.pieceId,quantity:1,displayName:label,piece:{pieceId:p.pieceId,pieceName:label,rank:p.rank}};
     }else{
       var i=catalog.tables.item.PRESENTED_MONEY;
       if(!i||i.itemCode!=='PRESENTED_MONEY'||!i.name||!i.treasureChestColor)return;
@@ -249,7 +492,7 @@
       if(!definition&&formationRead&&archivedOwner&&(master==='section'||master==='questBattle'))
         definition=formation1063Master(master,row,catalog,archivedOwner,historySeen);
       if (!definition) throw Error('missing_master_' + master + '_' + id);
-      if(key==='userQuestBattleList'&&(definition.eventId===1142||definition.eventId===1082||settlement.isRerunStage(definition)||settlement.isChocolatEX1124(definition)||settlement.isFirstTowerStage(definition)||settlement.isKamihama1130(definition)||settlement.isWinter1120(definition)))settlement.view1142(out,row,definition,missionProfile);
+      if(key==='userQuestBattleList'&&(definition.eventId===1142||definition.eventId===1082||settlement.isRerunStage(definition)||settlement.isChocolatEX1124(definition)||settlement.isFirstTowerStage(definition)||settlement.isKamihama1130(definition)||settlement.isWinter1120(definition)||settlement.isSummer2021Stage(definition)))settlement.view1142(out,row,definition,missionProfile);
       // Catalog definitions are read-only projection metadata; keep row ownership
       // separate without materializing the same master graph for every row.
       out[master] = Object.isFrozen(definition) ? definition : clone(definition);
@@ -279,7 +522,7 @@
   }
   function create(options) {
     var store = options.store, now = options.now || Date.now, currentProfile, titleUpdates=[];
-    function save(id,profile,revision,shopReply){
+    function save(id,profile,revision,shopReply,composeCommit){
       var catalog=options.catalogs[id],projection=Object.create(null),state=Object.create(null);
       // This synchronous serialization-only view owns every branch modified by
       // remember/compact; all other profile fields retain their original data.
@@ -291,6 +534,15 @@
       if(arena.enabled(catalog)&&state.userArenaBattle)state.userArenaBattle=clone(state.userArenaBattle);
       // Earned title rows share the gameplay commit; failed persistence emits no delta.
       var earned=personalization.restoreTitles(projection,catalog,now());
+      if(composeCommit && earned.length){
+        // The durable acknowledgement is prepared before titles are restored.
+        // Retain the rows that triggered the footer, not the projected user,
+        // so a retry can hydrate titles under its own current content clock.
+        if(!profile.pieceComposeLast||profile.pieceComposeLast.revision!==revision+1||
+            !profile.pieceComposeLast.response)throw Error('invalid_piece_title_receipt');
+        projection.pieceComposeLast=clone(profile.pieceComposeLast);
+        projection.pieceComposeLast.response.userTitleList=clone(earned);
+      }
       if(shopReply){
         // LOCAL TAKEOVER: record the first response's title hydration in the
         // very same shop commit. Ordinary purchases with no new title retain
@@ -784,7 +1036,42 @@
       return restart;
     }
     function contentTime(){return contentClock.format(contentClock.time(currentProfile,now()));}
-    function mainPartTwoProfile(profile,catalog,ownedProjection) {
+    // Only for the contiguous, append-only story projections on a fresh
+    // projectionCopy. Hold live rows, never cleared flags or rewards. Do not
+    // carry the lookup into the witch view (which can replace progress lists).
+    function storyQuests(state) {
+      var list=state.userQuestBattleList;
+      if(!Array.isArray(list)||list.length<512||!state.user||state.user.tutorialId!=='TU997')return null;
+      var next=0,byId=Object.create(null),empty=[];
+      function token(id) {
+        if(typeof id==='number'&&id===id)return id;
+        if(typeof id==='string')return '$'+id;
+        return null;
+      }
+      function extend() {
+        while(next<list.length){
+          var row=list[next];
+          if(!row||typeof row!=='object'||Array.isArray(row))return false;
+          var id=token(row.questBattleId);
+          if(id===null)return false;
+          next++;
+          var hit=byId[id];
+          if(!hit)byId[id]=row;
+          else if(Array.isArray(hit))hit.push(row);
+          else byId[id]=[hit,row];
+        }
+        return true;
+      }
+      if(!extend())return null;
+      return function(rows,id) {
+        var key=token(id);
+        if(rows!==list||next>list.length||key===null||!extend())
+          return rows.filter(function(row){return row.questBattleId===id;});
+        var hit=byId[key];
+        return !hit?empty:Array.isArray(hit)?hit:[hit];
+      };
+    }
+    function mainPartTwoProfile(profile,catalog,ownedProjection,findQuest) {
       var tables=catalog.tables,chapter=tables.chapter&&tables.chapter['21'],section=tables.section&&tables.section['102101'];
       if(!catalog.battle||!chapter||!section||profile.state.user.tutorialId!=='TU997')return profile;
       var gate=(profile.state.userChapterList||[]).filter(function(row){return row.chapterId===11;});
@@ -804,7 +1091,7 @@
         var kind=pair[0],key=kind+'Id',list='user'+kind[0].toUpperCase()+kind.slice(1)+'List';
         if(!Array.isArray(s[list]))throw Error('missing_part_two_progress_list');
         pair[1].forEach(function(id){
-          var master=tables[kind][String(id)],rows=s[list].filter(function(row){return row[key]===id;});
+          var master=tables[kind][String(id)],rows=findQuest&&kind==='questBattle'?findQuest(s[list],id):s[list].filter(function(row){return row[key]===id;});
           if(!master||(kind==='questBattle'&&(master.sectionId!==102101||['NORMAL','HARD'].indexOf(master.questBattleType)<0)))throw Error('missing_part_two_entry_master');
           if(rows.length>1||(rows[0]&&rows[0].userId!==owner))throw Error('invalid_part_two_progress');
           if(rows.length)return;
@@ -832,7 +1119,7 @@
       }
       return index;
     }
-    function enhancementProfile(profile,catalog,ownedProjection) {
+    function enhancementProfile(profile,catalog,ownedProjection,findQuest) {
       var rules=catalog.battle && catalog.battle.enhancementQuest;
       if(!rules || profile.state.user.tutorialId!==rules.tutorialId)return profile;
       if(rules.formatVersion!==1 || !Array.isArray(rules.sectionIds) || !Array.isArray(rules.questBattleIds))throw Error('invalid_enhancement_catalog');
@@ -842,10 +1129,10 @@
       [['section',rules.sectionIds],['questBattle',rules.questBattleIds]].forEach(function(pair){
         var kind=pair[0],key=kind+'Id',list='user'+kind[0].toUpperCase()+kind.slice(1)+'List';
         if(!Array.isArray(s[list]))throw Error('missing_enhancement_progress_list');
-        var index=enhancementTargets(s[list],pair[1],key);
+        var lookup=findQuest&&kind==='questBattle',index=lookup?null:enhancementTargets(s[list],pair[1],key);
         pair[1].forEach(function(id){
           var master=catalog.tables[kind][String(id)];if(!master)throw Error('missing_enhancement_master');
-          var rows=index?index[id]:s[list].filter(function(row){return row[key]===id;});
+          var rows=lookup?findQuest(s[list],id):index?index[id]:s[list].filter(function(row){return row[key]===id;});
           if(rows.length>1 || (rows[0]&&rows[0].userId!==s.gameUser.userId))throw Error('invalid_enhancement_progress');
           if(rows.length)return;
           var row={userId:s.gameUser.userId,cleared:false,createdAt:stamp};row[key]=id;
@@ -856,7 +1143,7 @@
       });
       return p;
     }
-    function characterProfile(profile,catalog,ownedProjection) {
+    function characterProfile(profile,catalog,ownedProjection,findQuest) {
       var rules=catalog.battle&&catalog.battle.characterStories;
       if(!rules||profile.state.user.tutorialId!=='TU997')return profile;
       if(rules.formatVersion!==1)throw Error('invalid_character_story_catalog');
@@ -866,7 +1153,7 @@
       // are still raised at the same matching rule, not hidden by last-write wins.
       function typed(v){return typeof v+':'+String(v);}
       function index(list,key){var out=Object.create(null);list.forEach(function(row){var k=typed(row[key]);(out[k]||(out[k]=[])).push(row);});return out;}
-      var characters=index(s.userCharaList,'charaId'),sections=index(s.userSectionList,'sectionId'),quests=index(s.userQuestBattleList,'questBattleId'),previousSections=Object.create(null);
+      var characters=index(s.userCharaList,'charaId'),sections=index(s.userSectionList,'sectionId'),quests=findQuest?null:index(s.userQuestBattleList,'questBattleId'),previousSections=Object.create(null);
       // Reuse this owned projection's strict-id buckets for every story gate.
       var storyLookups={userCharaList:characters,userSectionList:sections};
       Object.keys(catalog.tables.section).forEach(function(id){var def=catalog.tables.section[id];if(def.questType==='CHARA'){var key=typed(def.genericId)+'/'+typed(def.genericIndex);(previousSections[key]||(previousSections[key]=[])).push(def);}});
@@ -880,12 +1167,12 @@
         if(!rows.length){rows=[{userId:s.gameUser.userId,sectionId:rule.sectionId,cleared:false,createdAt:stamp}];s.userSectionList.push(rows[0]);sections[sectionKey]=rows;}
         rows[0].canPlay=battle.characterSectionOpen(s,catalog,def,previousSections,storyLookups);
         rule.questBattleIds.forEach(function(id){
-          var questKey=typed(id),found=quests[questKey]||[],q=catalog.tables.questBattle[String(id)];
+          var questKey=typed(id),found=findQuest?findQuest(s.userQuestBattleList,id):quests[questKey]||[],q=catalog.tables.questBattle[String(id)];
           if(found.length>1||(found.length&&found[0].userId!==s.gameUser.userId))throw Error('invalid_character_story_progress');
           if(found.length)return;
           var row={userId:s.gameUser.userId,questBattleId:id,cleared:false,rewardDone:false,clearCount:0,maxDamage:0,createdAt:stamp};
           for(var i=1;i<=3;i++)row['missionStatus'+i]=(q['mission'+i]||'NONE')==='NONE'?'NONE':'NON_CLEAR';
-          s.userQuestBattleList.push(row);quests[questKey]=[row];
+          s.userQuestBattleList.push(row);if(quests)quests[questKey]=[row];
         });
       });
       return p;
@@ -1324,7 +1611,16 @@
     function hydrateOwnedState(key,profile,catalog){
       return hydrate(key,profile.state[key],catalog,profile.state.gameUser.userId,undefined,undefined,profile);
     }
-    function page(state, catalog, params, deltaOnly, spiritCharaId, formationRead, homeRow, reviewHome) {
+    function patrolSnapshot(){
+      var last,stamp,owner,source;
+      return function(p,c,t){
+        if(!last||t!==stamp||owner!==p||source!==c){
+          last=patrol.project(p,c,t);stamp=t;owner=p;source=c;
+        }
+        return last;
+      };
+    }
+    function page(state, catalog, params, deltaOnly, spiritCharaId, formationRead, homeRow, reviewHome, patrolRead) {
       var keys = params.value === undefined ? (deltaOnly ? [] : Object.keys(state)) :
         typeof params.value === 'string' ? params.value.split(',') : params.value;
       // Full bootstrap responses must create all three collections consumed by
@@ -1349,7 +1645,7 @@
         key = key.trim();
         if(key==='userEventPuellaRaid'&&walpurgis.enabled(catalog))result[key]=walpurgis.raid(currentProfile);
         else if(key==='atbEnhancementCellList'&&catalog.attributeEnhancement)result[key]=attributeEnhancement.page(catalog);
-        else if(catalog.patrol && (key==='patrolAreaList'||key==='userPatrolList'))result[key]=patrol.project(currentProfile,catalog,now())[key];
+        else if(catalog.patrol && (key==='patrolAreaList'||key==='userPatrolList'))result[key]=(patrolRead?patrolRead(currentProfile,catalog,now()):patrol.project(currentProfile,catalog,now()))[key];
         else if(key==='userStatusList'&&((catalog.battle&&catalog.battle.apRule)||arena.enabled(catalog))){
           result[key]=catalog.battle&&catalog.battle.apRule?ap.statuses(state,catalog,now()):clone(state.userStatusList);
           if(arena.enabled(catalog)){var bpState={gameUser:state.gameUser};bpState.userStatusList=result[key];result[key]=arena.progress.statuses(bpState,catalog,now());}
@@ -1368,7 +1664,7 @@
         else if (['itemList','giftList','pieceList','titleList'].indexOf(key)>=0) {
           var table = catalog.tables[key.slice(0,-4)];
           if (!table) throw Error('missing_master_list_' + key);
-          result[key] = Object.keys(table).sort().map(function (id) { return clone(table[id]); });
+          result[key] = Object.keys(table).sort().map(function (id) { return clone(table[id],!!patrolRead); });
         } else throw Error('unsupported_page_value_' + key);
       });
       var eventModels=eventWitch.metadata(state,catalog,contentTime());
@@ -1510,7 +1806,8 @@
       // A pre-opening banner is publicity, not a selectable quest. Keep the normal destination intact.
       if(result.status===200&&path==='/magica/api/page/MyPage'&&profile.contentClock&&profile.contentClock.mode==='historical'&&
          (!profile.activityOverride||profile.activityOverride.ordinarySelectionId!=='none')){
-        var preWall=now(),preTime=contentClock.time(profile,preWall),preStamp=contentClock.format(preTime),preInfo=null;
+        // A suspended MyPage response may span the next preview. Use the same render stamp for both guards.
+        var preStamp=result.body.currentTime,preInfo=null;
         switch(preStamp.slice(0,10)){
         case '2018/11/12':preInfo=["2018/11/12 15:10:00","2018/11/12 17:00:00",180,"0159","#/EventAccomplishTop",284369606];break;
         case '2019/06/17':preInfo=["2019/06/17 15:10:00","2019/06/17 16:00:00",262,"0244","#EventSingleRaidTop",270072238];break;
@@ -1521,6 +1818,108 @@
         case '2020/06/19':preInfo=["2020/06/19 15:10:00","2020/06/19 17:00:00",443,"0389","#EventSingleRaidTop",295610257];break;
         case '2020/07/27':preInfo=["2020/07/27 15:10:00","2020/07/27 17:00:00",460,"0396","#/EventAccomplishTop",137037496];break;
         case '2022/03/07':preInfo=["2022/03/07 15:10:00","2022/03/07 16:00:00",765,"0568","#EventSingleRaidTop",null];break;
+        }
+        // The same banner route resolves a different edition after a clock boundary.
+        // Match the actual banner interval; it is NOT the playable interval.
+        // event, banner, image, original target, render start/end, playable start/exclusive end.
+        // Bind to the exact time used by MypageBanner.html. Another clock read
+        // during this response may have already crossed the render boundary.
+        var swStamp=result.body.currentTime, selectionWindows=[
+          [1003,12,"0008","#/EventTowerTop","2017/09/19 15:10:00","2017/09/29 15:10:00","2017/09/19 16:00:00","2017/09/29 15:00:00"],
+          [1007,28,"0019","#/EventTowerTop","2017/11/10 16:00:00","2017/11/20 14:59:59","2017/11/10 16:00:00","2017/11/20 15:00:00"],
+          [1019,82,"0066","#/EventAccomplishTop","2018/03/23 00:00:00","2018/04/02 14:59:59","2018/03/23 17:00:00","2018/04/02 15:00:00"],
+          [1027,114,"0092","#/EventAccomplishTop","2018/06/08 15:10:00","2018/06/18 14:59:59","2018/06/08 16:00:00","2018/06/18 15:00:00"],
+          [1035,156,"0137","#/EventTowerTop","2018/09/10 15:10:00","2018/09/18 14:59:59","2018/09/10 16:00:00","2018/09/18 15:00:00"],
+          [1036,158,"0141","#/EventTowerTop","2018/09/18 15:10:00","2018/09/25 14:59:59","2018/09/18 16:00:00","2018/09/25 15:00:00"],
+          // SingleRaid: expiry only. Keep existing pre-opening paths; [6] is the display start,
+          // not an assertion of playable time. The whole final second remains valid.
+          [1008,31,"0022","#/EventSingleRaidTop","2017/11/20 16:00:00","2017/11/30 14:59:59","2017/11/20 16:00:00","2017/11/30 15:00:00"],
+          [1015,72,"0057","#EventSingleRaidTop","2018/02/15 00:00:00","2018/02/28 14:59:59","2018/02/15 00:00:00","2018/02/28 15:00:00"],
+          [1023,95,"0079","#/EventSingleRaidTop","2018/05/01 00:00:00","2018/05/14 14:59:59","2018/05/01 00:00:00","2018/05/14 15:00:00"],
+          [1061,257,"0241","#EventSingleRaidTop","2019/06/03 15:10:00","2019/06/10 14:59:59","2019/06/03 15:10:00","2019/06/10 15:00:00"],
+          [1063,262,"0244","#EventSingleRaidTop","2019/06/17 15:10:00","2019/07/01 14:59:59","2019/06/17 15:10:00","2019/07/01 15:00:00"],
+          [1065,268,"0250","#EventSingleRaidTop","2019/07/12 15:10:00","2019/07/26 14:59:59","2019/07/12 15:10:00","2019/07/26 15:00:00"],
+          [1072,296,"0279","#EventSingleRaidTop","2019/09/27 15:10:00","2019/10/09 14:59:59","2019/09/27 15:10:00","2019/10/09 15:00:00"],
+          [1075,309,"0295","#EventSingleRaidTop","2019/10/31 15:10:00","2019/11/11 14:59:59","2019/10/31 15:10:00","2019/11/11 15:00:00"],
+          [1096,415,"0375","#EventSingleRaidTop","2020/04/22 15:00:00","2020/05/01 14:59:59","2020/04/22 15:00:00","2020/05/01 15:00:00"],
+          [1101,441,"0387","#EventSingleRaidTop","2020/06/12 15:10:00","2020/06/19 14:59:59","2020/06/12 15:10:00","2020/06/19 15:00:00"],
+          [1102,443,"0389","#EventSingleRaidTop","2020/06/19 15:10:00","2020/06/29 14:59:59","2020/06/19 15:10:00","2020/06/29 15:00:00"],
+          [1109,479,"0410","#EventSingleRaidTop","2020/09/07 15:10:00","2020/09/18 14:59:59","2020/09/07 15:10:00","2020/09/18 15:00:00"],
+          [1122,549,"0451","#EventSingleRaidTop","2021/01/12 15:00:00","2021/01/25 14:59:59","2021/01/12 15:00:00","2021/01/25 15:00:00"],
+          [1123,553,"0456","#EventSingleRaidTop","2021/01/25 18:00:00","2021/02/05 14:59:59","2021/01/25 18:00:00","2021/02/05 15:00:00"],
+          [1129,579,"0467","#EventSingleRaidTop","2021/03/22 16:00:00","2021/04/02 14:59:59","2021/03/22 16:00:00","2021/04/02 15:00:00"],
+          [1158,765,"0568","#EventSingleRaidTop","2022/03/07 15:10:00","2022/03/18 14:59:59","2022/03/07 15:10:00","2022/03/18 15:00:00"],
+          // 49 DailyTower and 3 Accomplish editions. 68/534 change art mid-event;
+          // 210 and 212 coexist. Always expire against the event, not the artwork.
+          [1010,42,"0030","#/EventDailyTowerTop","2017/12/15 00:00:00","2017/12/25 14:59:59","2017/12/15 17:00:00","2017/12/25 15:00:00"],
+          [1011,47,"0035","#/EventDailyTowerTop","2018/01/01 00:00:00","2018/01/09 14:59:59","2018/01/01 00:00:00","2018/01/09 15:00:00"],
+          [1014,68,"0052","#/EventDailyTowerTop","2018/02/05 00:00:00","2018/02/09 15:59:59","2018/02/05 17:00:00","2018/02/15 15:00:00"],
+          [1014,70,"0054","#/EventDailyTowerTop","2018/02/09 16:00:00","2018/02/15 14:59:59","2018/02/05 17:00:00","2018/02/15 15:00:00"],
+          [1021,86,"0070","#/EventDailyTowerTop","2018/04/02 00:00:00","2018/04/13 14:59:59","2018/04/02 16:00:00","2018/04/13 15:00:00"],
+          [1025,105,"0087","#/EventDailyTowerTop","2018/05/21 00:00:00","2018/06/01 14:59:59","2018/05/21 16:00:00","2018/06/01 15:00:00"],
+          [1028,119,"0097","#/EventDailyTowerTop","2018/06/25 15:10:00","2018/07/06 14:59:59","2018/06/25 16:00:00","2018/07/06 15:00:00"],
+          [1030,129,"0105","#/EventDailyTowerTop","2018/07/20 15:10:00","2018/08/02 14:59:59","2018/07/20 16:00:00","2018/08/02 15:00:00"],
+          [1033,143,"0126","#/EventDailyTowerTop","2018/08/21 00:00:00","2018/09/03 14:59:59","2018/08/21 17:00:00","2018/09/03 15:00:00"],
+          [1040,175,"0155","#/EventDailyTowerTop","2018/10/29 15:10:00","2018/11/09 14:59:59","2018/10/29 16:00:00","2018/11/09 15:00:00"],
+          [1042,180,"0159","#/EventAccomplishTop","2018/11/12 15:10:00","2018/11/26 14:59:59","2018/11/12 17:00:00","2018/11/26 15:00:00"],
+          [1045,191,"0169","#/EventDailyTowerTop","2018/12/11 15:10:00","2018/12/25 14:59:59","2018/12/11 16:00:00","2018/12/25 15:00:00"],
+          [1046,197,"0170","#/EventDailyTowerTop","2019/01/01 00:00:00","2019/01/11 14:59:59","2019/01/01 00:00:00","2019/01/11 15:00:00"],
+          [1050,210,"0197","#/EventDailyTowerTop","2019/02/04 15:10:00","2019/02/15 14:59:59","2019/02/04 16:00:00","2019/02/15 15:00:00"],
+          [1050,212,"0203","#/EventDailyTowerTop","2019/02/08 15:10:00","2019/02/15 14:59:59","2019/02/04 16:00:00","2019/02/15 15:00:00"],
+          [1054,233,"0216","#/EventDailyTowerTop","2019/03/25 15:10:00","2019/04/08 14:59:59","2019/03/25 17:00:00","2019/04/08 15:00:00"],
+          [1056,243,"0225","#/EventDailyTowerTop","2019/04/15 15:10:00","2019/04/26 14:59:59","2019/04/15 17:00:00","2019/04/26 15:00:00"],
+          [1057,246,"0230","#/EventDailyTowerTop","2019/04/26 15:10:00","2019/05/08 14:59:59","2019/04/26 16:45:00","2019/05/08 15:00:00"],
+          [1062,260,"0242","#/EventDailyTowerTop","2019/06/10 15:10:00","2019/06/17 14:59:59","2019/06/10 16:00:00","2019/06/17 15:00:00"],
+          [1064,265,"0247","#/EventDailyTowerTop","2019/07/01 15:10:00","2019/07/12 14:59:59","2019/07/01 16:15:00","2019/07/12 15:00:00"],
+          [1067,272,"0254","#/EventDailyTowerTop","2019/07/26 15:10:00","2019/08/09 14:59:59","2019/07/26 16:00:00","2019/08/09 15:00:00"],
+          [1069,279,"0268","#/EventDailyTowerTop","2019/08/22 00:00:00","2019/09/09 14:59:59","2019/08/22 00:00:00","2019/09/09 15:00:00"],
+          [1071,294,"0278","#/EventDailyTowerTop","2019/09/17 15:10:00","2019/09/27 14:59:59","2019/09/17 16:00:00","2019/09/27 15:00:00"],
+          [1081,317,"0302","#/EventDailyTowerTop","2019/11/22 15:10:00","2019/11/29 14:59:59","2019/11/22 16:00:00","2019/11/29 15:00:00"],
+          [1080,326,"0312","#/EventDailyTowerTop","2019/12/16 16:00:00","2019/12/26 14:59:59","2019/12/16 16:00:00","2019/12/26 15:00:00"],
+          [1082,332,"0323","#/EventDailyTowerTop","2020/01/01 00:00:00","2020/01/10 14:59:59","2020/01/01 00:00:00","2020/01/10 15:00:00"],
+          [1085,350,"0335","#/EventAccomplishTop","2020/01/27 17:00:00","2020/02/07 14:59:59","2020/01/27 17:00:00","2020/02/07 15:00:00"],
+          [1087,362,"0345","#/EventDailyTowerTop","2020/02/14 17:00:00","2020/02/21 14:59:59","2020/02/14 17:00:00","2020/02/21 15:00:00"],
+          [1091,387,"0353","#/EventDailyTowerTop\t","2020/03/23 16:00:00","2020/03/27 14:59:59","2020/03/23 17:00:00","2020/03/27 15:00:00"],
+          [1092,397,"0355","#/EventDailyTowerTop","2020/03/27 16:00:00","2020/04/02 14:59:59","2020/03/27 17:00:00","2020/04/02 15:00:00"],
+          [1093,402,"0369","#/EventDailyTowerTop","2020/04/02 16:00:00","2020/04/13 14:59:59","2020/04/02 17:00:00","2020/04/13 15:00:00"],
+          [1097,418,"0376","#/EventDailyTowerTop","2020/05/01 15:10:00","2020/05/08 14:59:59","2020/05/01 17:00:00","2020/05/08 15:00:00"],
+          [1098,419,"0378","#/EventDailyTowerTop","2020/05/08 15:10:00","2020/05/18 14:59:59","2020/05/08 17:00:00","2020/05/18 15:00:00"],
+          [1100,434,"0386","#/EventDailyTowerTop","2020/05/29 15:10:00","2020/06/12 14:59:59","2020/05/29 17:00:00","2020/06/12 15:00:00"],
+          [1105,456,"0395","#/EventDailyTowerTop","2020/07/15 15:10:00","2020/07/27 14:59:59","2020/07/15 17:00:00","2020/07/27 15:00:00"],
+          [1106,460,"0396","#/EventAccomplishTop","2020/07/27 15:10:00","2020/08/07 14:59:59","2020/07/27 17:00:00","2020/08/07 15:00:00"],
+          [1107,462,"0398","#/EventDailyTowerTop","2020/08/07 15:10:00","2020/08/17 14:59:59","2020/08/07 17:00:00","2020/08/17 15:00:00"],
+          [1108,473,"0403","#/EventDailyTowerTop","2020/08/21 11:00:00","2020/09/07 14:59:59","2020/08/21 14:30:00","2020/09/07 15:00:00"],
+          [1111,488,"0416_1","#/EventDailyTowerTop","2020/09/28 15:10:00","2020/10/05 14:59:59","2020/09/28 17:00:00","2020/10/05 15:00:00"],
+          [1114,493,"0421","#/EventDailyTowerTop","2020/10/12 15:10:00","2020/10/23 14:59:59","2020/10/12 17:00:00","2020/10/23 15:00:00"],
+          [1117,514,"0429","#/EventDailyTowerTop","2020/11/27 15:10:00","2020/12/04 14:59:59","2020/11/27 17:00:00","2020/12/04 15:00:00"],
+          [1120,524,"0439","#/EventDailyTowerTop","2020/12/16 15:00:00","2020/12/28 14:59:59","2020/12/16 17:30:00","2020/12/28 15:00:00"],
+          [1121,534,"0441","#/EventDailyTowerTop","2020/12/28 15:00:00","2020/12/31 23:59:59","2020/12/28 17:00:00","2021/01/12 15:00:00"],
+          [1121,542,"0442","#/EventDailyTowerTop","2021/01/01 00:00:00","2021/01/12 14:59:59","2020/12/28 17:00:00","2021/01/12 15:00:00"],
+          [1124,558,"0455","#/EventDailyTowerTop","2021/02/05 15:10:00","2021/02/12 14:59:59","2021/02/05 17:00:00","2021/02/12 15:00:00"],
+          [1125,562,"0457","#/EventDailyTowerTop","2021/02/12 16:00:00","2021/02/22 14:59:59","2021/02/12 16:00:00","2021/02/22 15:00:00"],
+          [1126,567,"0463","#/EventDailyTowerTop","2021/02/22 17:00:00","2021/03/05 14:59:59","2021/02/22 17:00:00","2021/03/05 15:00:00"],
+          [1127,570,"0462","#/EventDailyTowerTop","2021/03/05 16:00:00","2021/03/15 14:59:59","2021/03/05 16:00:00","2021/03/15 15:00:00"],
+          [1130,586,"0471","#/EventDailyTowerTop","2021/04/02 16:00:00","2021/04/14 14:59:59","2021/04/02 16:00:00","2021/04/14 15:00:00"],
+          [1134,613,"0482","#/EventDailyTowerTop","2021/05/24 16:00:00","2021/06/04 14:59:59","2021/05/24 16:00:00","2021/06/04 15:00:00"],
+          [1135,619,"0484","#/EventDailyTowerTop","2021/06/04 16:00:00","2021/06/11 14:59:59","2021/06/04 16:00:00","2021/06/11 15:00:00"],
+          [1136,620,"0486","#/EventDailyTowerTop","2021/06/11 16:00:00","2021/06/21 14:59:59","2021/06/11 16:00:00","2021/06/21 15:00:00"],
+          [1137,631,"0495","#/EventDailyTowerTop","2021/06/28 15:10:00","2021/07/12 14:59:59","2021/06/28 16:00:00","2021/07/12 15:00:00"],
+          [1213,1218,"0739","#/EventDailyTowerTop","2024/04/22 15:10:00","2024/04/30 14:59:59","2024/04/22 16:00:00","2024/04/30 15:00:00"],
+          [1216,1233,"0741","#/EventDailyTowerTop","2024/05/22 15:10:00","2024/05/31 14:59:59","2024/05/22 16:00:00","2024/05/31 15:00:00"]
+        ];
+        for(var swIdx=0;swIdx<selectionWindows.length;swIdx++){
+          var sw=selectionWindows[swIdx];
+          if(swStamp<=sw[4]||swStamp>=sw[5])continue;
+          var swClock=profile.contentClock;
+          var swItem={
+            eventId:sw[0],bannerId:sw[1],imagePath:'/magica/resource/image_web/banner/announce/banner_'+sw[2],bannerLink:sw[3],
+            startAt:sw[4].replace(/\//g,'-'),endAt:sw[5].replace(/\//g,'-'),selectedAt:swClock.selectedAt,
+            openWallMs:swClock.selectedAt+(contentClock.parse(sw[6])-swClock.anchor),
+            closeWallMs:swClock.selectedAt+(contentClock.parse(sw[7])-swClock.anchor)
+          };
+          // Keep the original primary key and each simultaneous banner's own window.
+          if(!result.body.cnHistoricalSelectionWindow)result.body.cnHistoricalSelectionWindow=swItem;
+          else (result.body.cnHistoricalSelectionWindows||(result.body.cnHistoricalSelectionWindows=[])).push(swItem);
         }
         if(preInfo&&preStamp>preInfo[0]&&preStamp<preInfo[1]){
           result.body.cnHistoricalBannerPreview={bannerId:preInfo[2],imagePath:'/magica/resource/image_web/banner/announce/banner_'+preInfo[3],
@@ -2651,7 +3050,7 @@
         if(method==='POST'&&path==='/magica/api/quest/native/result/send'&&catalog.battle&&catalog.battle.settlementReady===true){
           var rejoin=eventWitch.settlementRejoin(saved,catalog,params),settled=settlement.apply(saved,catalog,params,now());
           if(settled.changed){
-            eventTower.record(saved.profile,settled.profile,catalog,params,settled.body,new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' '));
+            eventTower.record(saved.profile,settled.profile,catalog,params,settled.body,new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' '),contentTime);
             eventBranch.record(saved.profile,settled,catalog,params,new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' '),contentTime(),hydrate);
             eventTraining.record(saved.profile,settled.profile,catalog,params,settled.body);
             dailyTower.economyRecord(saved.profile,settled.profile,catalog,params,settled.body);
@@ -2695,10 +3094,44 @@
             settled.profile.battleReceipts[settled.profile.battleReceipts.length-1].response=settlement.cacheResponse(settled.body);
           }
           if(settled.changed){if(rejoin)rejoin(settled.profile.state);save(id,settled.profile,saved.revision);}
-          front1057AwardView(settled.body,catalog,params.userQuestBattleResultId,settled.profile.state.gameUser.userId);
+          frontTowerAwardView(settled.body,catalog,params.userQuestBattleResultId,settled.profile.state.gameUser.userId);
           return ok(settled.body);
         }
       return null;
+    }
+    function arenaMissionPage(saved,id,catalog,method,path,params){
+      var am=null;
+      if(path.slice(-6)==='Result'&&catalog.activityOverrideScope&&catalog.activityOverrideScope.mirrorSelectionId==='closed'){
+        if(!saved.profile.arenaMissionLastResult)throw Error('arena_mission_result_not_found');
+        var closedMissionResult=page(saved.profile.state,catalog,params,false);
+        Object.keys(saved.profile.arenaMissionLastResult).forEach(function(k){closedMissionResult.body[k]=clone(saved.profile.arenaMissionLastResult[k]);});
+        activityOverride.filterMetadata(closedMissionResult.body,catalog);return closedMissionResult;
+      }
+      if(method==='POST'&&path.slice(-6)==='Result'){
+        var lastScreen=arenaMission.lastScreen(saved.profile,catalog,now());
+        if(lastScreen){
+          var lastPage=page(saved.profile.state,catalog,params,false);
+          Object.keys(saved.profile.arenaMissionLastResult).forEach(function(k){lastPage.body[k]=clone(saved.profile.arenaMissionLastResult[k]);});
+          lastPage.body.userDeckList=hydrate('userDeckList',saved.profile.state.userDeckList,catalog);
+          lastPage.body.eventList=lastScreen.eventList;
+          lastPage.body.cnOfflineMissionResult=lastScreen.cnOfflineMissionResult;
+          return lastPage;
+        }
+      }
+      var amPrepared=arenaMission.prepare(saved,catalog,now());saved={profile:amPrepared.profile,revision:saved.revision};
+      if(path.slice(-5)==='Stage')am=arenaMission.matching(saved,catalog,params,now(),false);
+      var amModels=arenaMission.page(saved.profile,catalog,now()),amResponse=page(saved.profile.state,catalog,params,false);
+      // prepare may create deck22 after the client cached its ordinary decks.
+      // Publish the persisted deck projection even when warm value omits it.
+      amResponse.body.userDeckList=hydrate('userDeckList',saved.profile.state.userDeckList,catalog);
+      if(path.slice(-6)==='Result'){
+        if(!saved.profile.arenaMissionLastResult)throw Error('arena_mission_result_not_found');
+        Object.keys(saved.profile.arenaMissionLastResult).forEach(function(k){amResponse.body[k]=clone(saved.profile.arenaMissionLastResult[k]);});
+      }
+      Object.keys(amModels).forEach(function(k){amResponse.body[k]=amModels[k];});
+      if(am){if(am.changed||amPrepared.changed)save(id,am.profile,saved.revision);Object.keys(am.body).forEach(function(k){amResponse.body[k]=am.body[k];});}
+      else if(amPrepared.changed)save(id,saved.profile,saved.revision);
+      return amResponse;
     }
     function branchDispatch(saved,id,catalog,method,path,params){
         if(eventBranch.enabled(catalog)&&((method==='GET'||method==='POST')&&path==='/magica/api/page/EventBranchTop'||method==='POST'&&path==='/magica/api/event/branch/alternative/end')){
@@ -2713,6 +3146,30 @@
           if(branchTransaction&&branchTransaction.changed)save(id,branchSaved,saved.revision);return branchPage;
         }
       return null;
+    }
+    function readQueryValue(url,params){
+      var query = String(url).split('?')[1];
+      if (query && params.value === undefined) query.split('&').forEach(function (pair) {
+        var parts = pair.split('=');
+        if (decodeURIComponent(parts[0]) === 'value') params.value = decodeURIComponent(parts.slice(1).join('=').replace(/\+/g,' '));
+      });
+    }
+    function patrolAction(patrolSaved,id,catalog,params,action){
+      var handlers={start:'begin',startAll:'beginAll',end:'finish',endAll:'finishAll'};
+      // Patrol writes own only its ledger, deck and earned asset deltas.
+      // Do not commit unrelated generic page projections over imported data.
+      var expedition=patrol[handlers[action]](patrolSaved.profile,catalog,params,now(),options.random||Math.random,
+        (action==='end'||action==='endAll')?function(requestOwned){return requestOwned;}:projectionCopy);
+      // Validate every response master before publishing the atomic save.
+      // Single claims already detached the three reward lists. Use the same
+      // native row copier as home reads, still validating every current master.
+      Object.keys(expedition.body).forEach(function(k){
+        if(MASTERS[k]||k==='gameUser')expedition.body[k]=hydrate(k,expedition.body[k],catalog,null,false,
+          action==='end'&&(k==='userCharaList'||k==='userCardList'||k==='userGiftList'));
+      });
+      expedition.body.offlinePatrolGeneration=action==='end'?patrol.claimGeneration(expedition.profile,catalog,now()):
+        patrol.project(expedition.profile,catalog,now()).offlinePatrolGeneration;
+      if(expedition.changed)save(id,expedition.profile,patrolSaved.revision);currentProfile=expedition.profile;return ok(expedition.body);
     }
     function auxiliaryDispatch(saved,id,catalog,method,path,params,shopEntrySaved){
         if((method==='GET'||method==='POST')&&/^\/magica\/api\/page\/EventTraining(Top|CharaSelect)$/.test(path)){
@@ -2744,7 +3201,12 @@
         });
         // The actual ajaxControl.onceGet uses POST when its caller supplies
         // page parameters. It is still a page read, not an unsupported verb.
-        if ((method === 'GET' || method === 'POST') && path==='/magica/api/page/SupportSelect'){eventTraining.admit(saved.profile,catalog,params,contentTime());return support(saved.profile.state,catalog,params);}
+        if ((method === 'GET' || method === 'POST') && path==='/magica/api/page/SupportSelect'){
+          var supportAt=contentTime();
+          eventTower.admitSupport(saved.profile,catalog,params,supportAt);
+          eventTraining.admit(saved.profile,catalog,params,supportAt);
+          return support(saved.profile.state,catalog,params);
+        }
         if((method==='GET'||method==='POST')&&/^\/magica\/api\/page\/Scene0(Top|StorySelectBeforeFilm1|StorySelectAfterFilm1|BattleSelect|SideStorySelect)$/.test(path)){
           var sceneKeys=params.value===undefined?Object.keys(saved.profile.state):typeof params.value==='string'?params.value.split(','):params.value;
           if(!Array.isArray(sceneKeys))throw Error('invalid_page_value');
@@ -2814,7 +3276,7 @@
         if(dailyTower.enabled(catalog)&&method==='POST'&&path==='/magica/api/quest/getBestRecord')return ok(dailyTower.best(saved.profile,catalog,params));
         if(dailyTower.enabled(catalog)&&(method==='GET'||method==='POST')&&path==='/magica/api/page/EventDailyTowerTop'){
           var towerPage=page(saved.profile.state,catalog,params,false),towerModels=dailyTower.top(saved.profile,catalog,contentTime());
-          Object.keys(towerModels).forEach(function(k){towerPage.body[k]=hydrate(k,towerModels[k],catalog,undefined,undefined,undefined,saved.profile);});cnEndlessReference(towerPage.body,catalog);cnMaid1081Visible(towerPage.body,saved.profile.state);return towerPage;
+          Object.keys(towerModels).forEach(function(k){towerPage.body[k]=hydrate(k,towerModels[k],catalog,undefined,undefined,undefined,saved.profile);});cnEndlessReference(towerPage.body,catalog);cnMaid1081Visible(towerPage.body,saved.profile,catalog.activityOverrideScope);return towerPage;
         }
         if(catalog.eventWitch&&catalog.eventWitch.routesEnabled===true){
           if((method==='GET'||method==='POST')&&path==='/magica/api/page/EventWitchTopPage'&&catalog.eventWitch.mapPolicy){
@@ -2954,7 +3416,7 @@
         }
         if(method==='POST'&&path==='/magica/api/present/receive'&&catalog.presents){
           var inboxSaved={profile:walpurgis.projectPresents(saved.profile,catalog,contentTime(),presents.enqueue),revision:saved.revision};
-          var receivedPresent=presents.receive(inboxSaved,catalog,params,now(),hydrate,contentTime());
+          var receivedPresent=presents.receive(inboxSaved,catalog,params,now(),hydrate,contentTime(),projectionCopy);
           if(receivedPresent.changed)save(id,receivedPresent.profile,saved.revision);
           return ok(receivedPresent.body);
         }
@@ -2985,7 +3447,8 @@
           return ok(spirit.body);
         }
         if(catalog.patrol && (method==='GET'||method==='POST') && /^\/magica\/api\/page\/Patrol(Top|Result|LumpFormation|LumpResult)$/.test(path)){
-          if(path==='/magica/api/page/PatrolTop'){
+          // An existing ledger is never migrated by prepareImported. Avoid decoding the entire save twice.
+          if(path==='/magica/api/page/PatrolTop' && saved.profile.patrolLedger===undefined){
             // Persist migration metadata on the owned, unprojected snapshot.
             // Page-only chapter/mission/arena views must not rewrite old progress.
             var patrolImportSaved=store.load(id),importedPatrol=patrol.prepareImported(patrolImportSaved.profile,catalog,now(),options.random||Math.random);
@@ -2996,21 +3459,34 @@
           }
           // 原结果页先保存浏览器中的结算前数值，再应用 end 响应。热进入时没有
           // value，返回整份已结算存档会提前覆盖旧数值，令经验/羁绊增量消失。
-          var patrolPage=page(saved.profile.state,catalog,params,true),patrolModels=patrol.project(saved.profile,catalog,now());
+          // The original PatrolTop GET requests both the full collection masters
+          // and owned rows. Copy each independently with the native data-only
+          // clone; keep non-plain rows on its original JSON fallback.
+          var patrolRead=method==='GET'&&path==='/magica/api/page/PatrolTop';
+          // Never carry a projection across requests or even a changed clock
+          // tick. The first requested patrol field still performs validation.
+          var view=patrolRead?patrolSnapshot():null;
+          var patrolPage=page(saved.profile.state,catalog,params,true,undefined,false,patrolRead,false,view),
+              patrolModels=(view||patrol.project)(saved.profile,catalog,now());
+          // Current absolute device deadlines belong only to the PatrolTop reply, never a receipt or save.
+          if(path==='/magica/api/page/PatrolTop' && saved.profile.patrolLedger){
+            var activeTeams=saved.profile.patrolLedger.active||{},deadlines=[];
+            patrolModels.userPatrolList.forEach(function(row){
+              var live=activeTeams[String(row.patrolArea.areaKey)];
+              if(!row.canPlay||!live||!live.result||!row.userPatrolResult||row.userPatrolResult.status!=='EXPEDITION'||row.userPatrolResultId!==live.result.id)return;
+              var w=live.wallStartedAt,d=live.durationMs;
+              if(typeof w==='number'&&typeof d==='number'&&w>=0&&d>0&&Math.floor(w)===w&&Math.floor(d)===d&&w+d<=9007199254740991)
+                deadlines.push([live.result.id,w+d]);
+            });
+            if(deadlines.length)patrolModels.offlinePatrolDeadlines=deadlines;
+          }
           var patrolResultPage=/Result$/.test(path);
           Object.keys(patrolModels).forEach(function(k){
             if(!patrolResultPage||k==='offlinePatrolGeneration')patrolPage.body[k]=patrolModels[k];
           });return patrolPage;
         }
-        if(catalog.patrol && method==='POST' && /^\/magica\/api\/patrol\/(start|startAll|end|endAll)$/.test(path)){
-          var action=path.split('/').pop(),handlers={start:'begin',startAll:'beginAll',end:'finish',endAll:'finishAll'};
-          // Patrol writes own only its ledger, deck and earned asset deltas.
-          // Do not commit unrelated generic page projections over imported data.
-          var patrolSaved=store.load(id),expedition=patrol[handlers[action]](patrolSaved.profile,catalog,params,now(),options.random||Math.random,projectionCopy);
-          // Validate every response master before publishing the atomic save.
-          Object.keys(expedition.body).forEach(function(k){if(MASTERS[k]||k==='gameUser')expedition.body[k]=hydrate(k,expedition.body[k],catalog);});
-          expedition.body.offlinePatrolGeneration=patrol.project(expedition.profile,catalog,now()).offlinePatrolGeneration;
-          if(expedition.changed)save(id,expedition.profile,patrolSaved.revision);currentProfile=expedition.profile;return ok(expedition.body);
+        if(catalog.patrol && method==='POST' && /^\/magica\/api\/patrol\/(start|startAll)$/.test(path)){
+          return patrolAction(store.load(id),id,catalog,params,path.split('/').pop());
         }
         if((method==='GET'||method==='POST')&&path==='/magica/api/money/shop/list'){
           var stonePage=stonePurchase.page(saved.profile);stonePage.offlineProfileId=id;return ok(stonePage);
@@ -3030,7 +3506,17 @@
             if(held){var wallet=shopPage.body.userItemList;
               shopPage.body.userItemList=wallet.concat(hydrate('userItemList',[held],catalog));}
           }
-          Object.keys(shopData).forEach(function(k){shopPage.body[k]=shopData[k];});return shopPage;
+          Object.keys(shopData).forEach(function(k){shopPage.body[k]=shopData[k];});
+          var winter=catalog.dailyTowerEvents&&catalog.dailyTowerEvents[1120],shopView=shopPage.body;
+          // Christmas String first run: the original shop selects the nine recorded lines
+          // from this model and prefix. Do not reuse the exchange deadline or affect gacha.
+          if(winter&&winter.event&&winter.event.eventId===1120&&winter.event.eventType==='DAILYTOWER'&&
+             winter.event.startAt==='2020/12/16 17:30:00'&&winter.event.endAt==='2020/12/28 14:59:59'&&
+             shopView.currentTime>=winter.event.startAt&&shopView.currentTime<=winter.event.endAt&&
+             Array.isArray(shopView.campaignList)&&!shopView.campaignList.some(function(row){return row&&row.campaignType==='SHOP_VIEW';})){
+            shopView.campaignList=shopView.campaignList.concat([{campaignType:'SHOP_VIEW',parameterMap:{LIVE2D:'101751',VOICEID:'vo_game_0802_'}}]);
+          }
+          return shopPage;
         }
         if(method==='POST'&&path==='/magica/api/shop/buy'&&catalog.shops){
           var purchase=shops.buy(saved,catalog,params,now(),hydrate,presents.enqueue,contentClock.time(currentProfile,now()));
@@ -3193,14 +3679,13 @@
     function loginAwareMainPage(saved,entry,id,catalog,params,path) {
       var result=mainPage(saved.profile,catalog,params,path,!!entry && !entry.post);
       if(entry&&entry.commit){
-        var next=entry.commit,rev=store.save(id,next,entry.revision),back=store.load(id);
-        if(!back||back.revision!==rev||entry.gift&&JSON.stringify(back.profile.presentBox)!==JSON.stringify(next.presentBox))
-          throw Error('login_gift_write_readback_failed');
-        if(entry.ann&&JSON.stringify(back.profile.fourthAnniversaryHome)!==JSON.stringify(next.fourthAnniversaryHome))throw Error('anniversary_home_readback_failed');
-        if(entry.visit&&(JSON.stringify(back.profile.localAccountAttendance)!==JSON.stringify(next.localAccountAttendance)||
-            back.profile.localAttendanceNewOwner!==next.localAttendanceNewOwner||
-            entry.rows&&JSON.stringify(back.profile.state.userTotalChallengeList)!==JSON.stringify(next.state.userTotalChallengeList)))
-          throw Error('login_attendance_write_readback_failed');
+        var next=entry.commit,rev=store.save(id,next,entry.revision);
+        // Return only the fields being confirmed, not the full pre-commit slot.
+        // Read the new bank after the page-builder stack and its old trees unwind.
+        result.homeReadback={id:id,rev:rev,gift:entry.gift,box:entry.gift?JSON.stringify(next.presentBox):null,
+          ann:entry.ann,annStamp:entry.ann?JSON.stringify(next.fourthAnniversaryHome):null,
+          visit:entry.visit,attendance:entry.visit?JSON.stringify(next.localAccountAttendance):null,
+          newOwner:next.localAttendanceNewOwner,rows:entry.rows,challenge:entry.rows?JSON.stringify(next.state.userTotalChallengeList):null};
       }
       return result;
     }
@@ -3370,10 +3855,19 @@
       if(method==='POST'&&(path==='/magica/api/userQuestAdventure/regist'||path==='/magica/api/userQuestAdventure/skip')&&OWN.call(params,'offlineRebelFirstTicket'))return r1065Record(saved,id,path,params);
       var r=historicalSingleRaidPage(saved,id,method,url,path,params);return r&&r.body&&r.body.offlineRebel1065?r1065Read(r,saved,id):r;
     }
-    function cross1072CatalogForProfile(c,p){if(p.offlineNanoha1096First&&p.offlineNanoha1096First.owner===p.state.gameUser.userId)c=singleRaidKnownPoints.nanoha1096Slice(c);c=bell1061CatalogForProfile(c,p);return p.battleSession&&p.battleSession.quest&&p.battleSession.quest.questBattleId===5072011||(p.state.userQuestBattleList||[]).some(function(x){return x.questBattleId===5072011;})?singleRaidKnownPoints.cross1072Slice(c):c;}
-    function bell1061CatalogForProfile(c,p){
-      c=importedStaticCatalog(c,p);
-      return c.battle&&(p.battleSession&&p.battleSession.quest&&[5061011,5061021].indexOf(p.battleSession.quest.questBattleId)>=0||(p.state.userQuestBattleList||[]).some(function(r){return r.questBattleId===5061011||r.questBattleId===5061021;}))?singleRaidKnownPoints.bell1061Slice(c):c;
+    function cross1072CatalogForProfile(c,p){
+      if(p.offlineNanoha1096First&&p.offlineNanoha1096First.owner===p.state.gameUser.userId)c=singleRaidKnownPoints.nanoha1096Slice(c);
+      // Request-local only: a missing imported table must use the original scan.
+      var raid={scanned:false,bell:false,cross:false};
+      c=importedStaticCatalog(c,p,raid);
+      var active=p.battleSession&&p.battleSession.quest,rows=p.state.userQuestBattleList||[];
+      if(c.battle&&(active&&(active.questBattleId===5061011||active.questBattleId===5061021)||
+          (raid.scanned?raid.bell:rows.some(function(r){return r.questBattleId===5061011||r.questBattleId===5061021;}))))
+        c=singleRaidKnownPoints.bell1061Slice(c);
+      if(active&&active.questBattleId===5072011||
+          (raid.scanned?raid.cross:rows.some(function(r){return r.questBattleId===5072011;})))
+        c=singleRaidKnownPoints.cross1072Slice(c);
+      return c;
     }
     function bell1061Ready(profile,requireIntro){
       if(!profile||profile.kind==='full-unlock'||profile.battleSession||profile.scene0Session||openingPending(profile)||!profile.state.user||['TU997','TU999'].indexOf(profile.state.user.tutorialId)<0||profile.state.gameUser.userQuestBattleResultId)return false;
@@ -3648,27 +4142,46 @@
           }catch(diagnosticError){}
           return ok({resultCode:'success',diagnosticStored:stored,localOnly:true});
         }
+        // Single and batch claims use the unprojected durable profile and their own earned deltas.
+        // Store loads provide independent containers; no global page model is needed to settle.
+        if(catalog.patrol && String(method).toUpperCase()==='POST' && (path==='/magica/api/patrol/end'||path==='/magica/api/patrol/endAll')){
+          readQueryValue(url,params);
+          return patrolAction(saved,id,catalog,params,path.split('/').pop());
+        }
         // Isolate once for every route, then transfer the request-owned tree
         // through projections. Mutation handlers still take their own working
         // copy; this removes repeated full-save cloning before those handlers.
-        // All writable fields are owned; only the read-only lottery
-        // history is borrowed. The pre-projection tree stays intact on failure.
+        // Writable fields are owned. Read-only lottery history and the
+        // non-carry battles on large compose requests may be shared.
         // Shop entry persists quota metadata on the unprojected snapshot, not the
         // page-only unlock view. Retain its revision for CAS instead of decoding
         // the same history again after projections. No write occurs before them.
         var shopEntrySaved=/^(GET|POST)$/i.test(method)&&path==='/magica/api/page/ShopTop'&&catalog.shops?{profile:saved.profile,revision:saved.revision}:null;
+        // Memoria posts still run every validation and page projection. Only the
+        // original progress lists may be serialized: their dated view is not a win.
+        var pieceMethod=pieceAction(method,path),pieceProgress;
+        if(pieceMethod){
+          pieceProgress={};
+          storyLists.forEach(function(k){
+            if(OWN.call(saved.profile.state,k))pieceProgress[k]=saved.profile.state[k];
+          });
+        }
         var loginEntrySaved=homeEntry(saved,method,path);
         var ownedProjection=true;
-        saved.profile=projectionCopy(saved.profile);
+        var targets=pieceMethod==='compose'&&composeCopyTargets(saved.profile,catalog);
+        var copyPiece=targets?function(p){return composeCopy(p,targets);}:projectionCopy;
+        saved.profile=copyPiece(saved.profile);
         prepareHomeVisit(saved,loginEntrySaved,catalog);
-        saved.profile=mainPartTwoProfile(saved.profile,catalog,ownedProjection);
-        saved.profile=enhancementProfile(saved.profile,catalog,ownedProjection);
-        saved.profile=characterProfile(saved.profile,catalog,ownedProjection);
-        saved.profile=sideStory.project(saved.profile,catalog,ownedProjection);
-        saved.profile=puellaHistoria.project(saved.profile,catalog,ownedProjection,contentTime());
-        saved.profile=eventTower.project(saved.profile,catalog,contentTime());
+        var findQuest=storyQuests(saved.profile.state);
+        saved.profile=mainPartTwoProfile(saved.profile,catalog,ownedProjection,findQuest);
+        saved.profile=enhancementProfile(saved.profile,catalog,ownedProjection,findQuest);
+        saved.profile=characterProfile(saved.profile,catalog,ownedProjection,findQuest);
+        saved.profile=sideStory.project(saved.profile,catalog,ownedProjection,findQuest);
+        saved.profile=puellaHistoria.project(saved.profile,catalog,ownedProjection,contentTime(),findQuest);
+        saved.profile=eventTower.project(saved.profile,catalog,contentTime(),findQuest);
         saved.profile=puellaPillar.project(saved.profile,catalog,ownedProjection);
-        saved.profile=eventBranch.project(saved.profile,catalog,contentTime(),new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' '),ownedProjection);
+        saved.profile=eventBranch.project(saved.profile,catalog,contentTime(),new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' '),ownedProjection,findQuest);
+        findQuest=null;
         projectWitchAndTower(saved,catalog,ownedProjection,method,path,params);
         saved.profile=walpurgis.project(saved.profile,catalog,contentTime(),new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' '),ownedProjection);
         saved.profile=eventTraining.project(saved.profile,catalog,contentTime(),ownedProjection);
@@ -3678,36 +4191,11 @@
         if(groupPages.enabled(catalog))saved.profile=groupBattle.project(saved.profile,catalog,now(),ownedProjection);
         projectHomeEvents(saved,catalog,method,path,ownedProjection);
         currentProfile=eventWitch.finishOrdinaryView(saved);
-        var query = String(url).split('?')[1];
-        if (query && params.value === undefined) query.split('&').forEach(function (pair) {
-          var parts = pair.split('=');
-          if (decodeURIComponent(parts[0]) === 'value') params.value = decodeURIComponent(parts.slice(1).join('=').replace(/\+/g,' '));
-        });
+        readQueryValue(url,params);
         method = String(method).toUpperCase();
         if(arenaMission.enabled(catalog)){
           var am=null,amPage=/^\/magica\/api\/page\/EventArenaMission(Top|Stage|Result)$/.test(path);
-          if(amPage&&(method==='GET'||method==='POST')){
-            if(path.slice(-6)==='Result'&&catalog.activityOverrideScope&&catalog.activityOverrideScope.mirrorSelectionId==='closed'){
-              if(!saved.profile.arenaMissionLastResult)throw Error('arena_mission_result_not_found');
-              var closedMissionResult=page(saved.profile.state,catalog,params,false);
-              Object.keys(saved.profile.arenaMissionLastResult).forEach(function(k){closedMissionResult.body[k]=clone(saved.profile.arenaMissionLastResult[k]);});
-              activityOverride.filterMetadata(closedMissionResult.body,catalog);return closedMissionResult;
-            }
-            var amPrepared=arenaMission.prepare(saved,catalog,now());saved={profile:amPrepared.profile,revision:saved.revision};
-            if(path.slice(-5)==='Stage')am=arenaMission.matching(saved,catalog,params,now(),false);
-            var amModels=arenaMission.page(saved.profile,catalog,now()),amResponse=page(saved.profile.state,catalog,params,false);
-            // prepare may create deck22 after the client cached its ordinary decks.
-            // Publish the persisted deck projection even when warm value omits it.
-            amResponse.body.userDeckList=hydrate('userDeckList',saved.profile.state.userDeckList,catalog);
-            if(path.slice(-6)==='Result'){
-              if(!saved.profile.arenaMissionLastResult)throw Error('arena_mission_result_not_found');
-              Object.keys(saved.profile.arenaMissionLastResult).forEach(function(k){amResponse.body[k]=clone(saved.profile.arenaMissionLastResult[k]);});
-            }
-            Object.keys(amModels).forEach(function(k){amResponse.body[k]=amModels[k];});
-            if(am){if(am.changed||amPrepared.changed)save(id,am.profile,saved.revision);Object.keys(am.body).forEach(function(k){amResponse.body[k]=am.body[k];});}
-            else if(amPrepared.changed)save(id,saved.profile,saved.revision);
-            return amResponse;
-          }
+          if(amPage&&(method==='GET'||method==='POST'))return arenaMissionPage(saved,id,catalog,method,path,params);
           if(method==='POST'&&path==='/magica/api/event/arenaMission/reload')am=arenaMission.matching(saved,catalog,params,now(),true);
           else if(method==='POST'&&path==='/magica/api/event/arenaMission/start')am=arenaMission.start(saved,catalog,params,'offline-arena-mission-'+id+'-'+saved.revision,now());
           else if(method==='POST'&&['/magica/api/quest/native/get','/magica/api/quest/native/result/send'].indexOf(path)>=0&&arenaMission.handlesResult(saved.profile,params.userQuestBattleResultId))am=path==='/magica/api/quest/native/get'?arenaMission.get(saved,catalog,params,now()):arenaMission.result(saved,catalog,params,now());
@@ -3745,6 +4233,10 @@
           // A warm original client may omit these models. Always deliver the
           // newly seeded decks/quest/section, never leave its old locks cached.
           ['userDeckList','userQuestBattleList','userSectionList'].forEach(function(k){if(!OWN.call(heartPage.body,k))heartPage.body[k]=hydrateOwnedState(k,currentProfile,catalog);});
+          if(OWN.call(heartPage.body,'userLimitedChallengeList')&&!OWN.call(heartPage.body,'userItemList')){
+            var heldMedal=groupBattle.paidWallet(currentProfile,catalog,now());
+            if(heldMedal)heartPage.body.userItemList=hydrate('userItemList',[heldMedal],catalog);
+          }
           return heartPage;
         }
         if(groupPages.enabled(catalog)&&method==='POST'&&path.indexOf('/magica/api/regularEvent/groupBattle/')===0)return groupAction(saved,id,catalog,path,params);
@@ -3898,19 +4390,39 @@
         }
         var nativeBattleResult=nativeBattleDispatch(saved,id,catalog,method,path,params);if(nativeBattleResult)return nativeBattleResult;
         var settledResult=settlementDispatch(saved,id,catalog,method,path,params);if(settledResult)return settledResult;
-        if(method==='POST'&&(/^\/magica\/api\/userPiece\/(protect|unprotect|multipleProtect|unequip|sale|archive|unarchive)$/.test(path)||path==='/magica/api/userPieceStorage/save'||path==='/magica/api/userPieceSet/save')) {
-          var pieceOp=pieceOperations.apply(saved,catalog,path==='/magica/api/userPieceStorage/save'?'storage':path==='/magica/api/userPieceSet/save'?'set':path.split('/').pop(),params,hydrate,new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' '),projectionCopy);
-          if(pieceOp.changed)save(id,pieceOp.profile,saved.revision);
-          return ok(pieceOp.body);
-        }
-        if(method==='POST'&&path==='/magica/api/userPiece/compose') {
-          var composedPiece=pieceCompose.apply(saved,catalog,params,new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' '),hydrate,options.random,projectionCopy);
-          if(composedPiece.changed){
-            missions.advance(saved.profile,composedPiece.profile,catalog,{action:'piece'},now(),composedPiece.body,hydrate);
-            composedPiece.profile.pieceComposeLast.response=clone(composedPiece.body);
+        if(pieceMethod){
+          var pieceStamp=new Date(now()).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' ');
+          var pieceOp=pieceMethod==='compose'
+            ?pieceCompose.apply(saved,catalog,params,pieceStamp,hydrate,options.random,
+              targets?function(p){return composeCopy(p,targets,true);}:projectionCopy)
+            :pieceOperations.apply(saved,catalog,pieceMethod,params,hydrate,pieceStamp,projectionCopy);
+          // A malformed quota date must fail before we commit the cost, not
+          // while preparing the first response after the head was advanced.
+          // Discard this preview; the receipt keeps unshifted account dates.
+          if(pieceMethod==='compose'&&pieceOp.body.gameUser)
+            contentClock.projectUser(pieceOp.body.gameUser,currentProfile,now());
+          if(pieceOp.changed){
+            if(pieceMethod==='compose'){
+              missions.advance(saved.profile,pieceOp.profile,catalog,{action:'piece'},now(),pieceOp.body,hydrate);
+              pieceOp.profile.pieceComposeLast.response=clone(pieceOp.body);
+            }
+            // Transfer the untouched pre-projection rows, including absence and
+            // original order. No second decode or additional deep copy of the slot.
+            storyLists.forEach(function(k){
+              if(OWN.call(pieceProgress,k))pieceOp.profile.state[k]=pieceProgress[k];
+              else delete pieceOp.profile.state[k];
+            });
+            var pieceRevision=saved.revision;
+            // Everything written below comes from the independently prepared
+            // transaction. Keep the pre-commit view for the response footer,
+            // not the entire projected slot during the second read and save.
+            if(pieceMethod==='compose'&&currentProfile===saved.profile){
+              currentProfile=pieceReplyView(currentProfile);
+              saved=null;
+            }
+            save(id,pieceOp.profile,pieceRevision,null,pieceMethod==='compose');
           }
-          if(composedPiece.changed)save(id,composedPiece.profile,saved.revision);
-          return ok(composedPiece.body);
+          return ok(pieceOp.body);
         }
         if(method==='POST'&&path==='/magica/api/userItem/use')return useApItem(saved,id,catalog,params);
         if(method==='POST'&&path==='/magica/api/userChara/sale')return sellDestinyGems(saved,id,catalog,params);
@@ -3931,6 +4443,17 @@
         if(error&&error.groupResultNumbers)rejected.body.groupResultNumbers=error.groupResultNumbers;return rejected; }
     }
     return {dispatch:function(method,url,input){return dailyTower.withCatalogValidation(function(){titleUpdates=[];try{var response=dispatch(method,url,input);
+      if(response.homeReadback){
+        var proof=response.homeReadback;delete response.homeReadback;
+        try{
+          var back=store.load(proof.id);
+          if(!back||back.revision!==proof.rev||proof.gift&&JSON.stringify(back.profile.presentBox)!==proof.box)throw Error('login_gift_write_readback_failed');
+          if(proof.ann&&JSON.stringify(back.profile.fourthAnniversaryHome)!==proof.annStamp)throw Error('anniversary_home_readback_failed');
+          if(proof.visit&&(JSON.stringify(back.profile.localAccountAttendance)!==proof.attendance||back.profile.localAttendanceNewOwner!==proof.newOwner||
+              proof.rows&&JSON.stringify(back.profile.state.userTotalChallengeList)!==proof.challenge))throw Error('login_attendance_write_readback_failed');
+          back=null;
+        }catch(error){return failure(String(error&&error.message||'offline_failure'));}
+      }
       if(response.paidRestart){
         var plan=response.paidRestart;
         currentProfile=null;

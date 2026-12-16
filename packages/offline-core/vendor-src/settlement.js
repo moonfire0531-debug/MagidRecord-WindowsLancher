@@ -96,6 +96,36 @@
   // Reconcile a real 1-2 record without replacing its original status, dates,
   // mission tally or later quest rows. Ambiguous evidence does not hold a paid
   // 1-1 battle hostage, nor does it authorize inventing a NEW point.
+  // Receipt time stays on the device clock. Record the selected era separately,
+  // only on the transition that actually occurred, never when loading an old save.
+  function nano1096Mark(profile,now,bucket,kind,pid,stamp,retry){
+    var c=profile.contentClock,uid=profile.state.gameUser.userId;
+    if(!bucket||bucket.owner!==uid||!c||c.version!==1||c.mode!=='historical'||
+       !Number.isSafeInteger(c.anchor)||!Number.isSafeInteger(c.selectedAt)||c.selectedAt<0||!Number.isSafeInteger(now)||now<c.selectedAt)return;
+    var ms=c.anchor+(now-c.selectedAt);
+    var lo=Date.UTC(2020,3,22,17),hi=Date.UTC(2020,4,1,15),s=profile.battleSession,r=s&&s.record,op=r&&r.createdAt;
+    var wall=typeof op==='string'?Date.parse(op.replace(/\//g,'-').replace(' ','T')+'Z'):NaN;
+    var source=kind==='openedNext'?({12:11,21:12,22:21})[pid]:pid,q=r&&r.questBattleId;
+    if(!Number.isSafeInteger(ms)||ms<lo||ms>=Date.UTC(2100,0,1)||!r||r.userId!==uid||
+       !(source===11?q===5096011:source===12?q===5096021:source===21&&q>=5096041&&q<=5096043))return;
+    var continuous=isFinite(wall)&&time(wall)===op&&c.selectedAt<=wall&&wall<=now;
+    var begin=continuous?c.anchor+(wall-c.selectedAt):NaN;
+    // The stored start is rounded to seconds. For a post-close witness the entire
+    // possible start interval must lie inside this edition (or be independently stamped).
+    var upper=continuous?c.anchor+(Math.min(now,wall+999)-c.selectedAt):NaN;
+    // The paid quest and its result are real even if the saved wall start has
+    // only second precision. Preserve the actual return clock, not a guessed start.
+    var at=time(ms),from=continuous&&begin>=lo&&upper<hi?time(begin):null;
+    if(retry&&!bucket.cn1096MapTimes)return;var marks=bucket.cn1096MapTimes||(bucket.cn1096MapTimes={});
+    if(typeof marks!=='object'||Array.isArray(marks))return;var w=marks[kind],mark={event:1096,owner:uid,point:pid,receipt:stamp,at:at};
+    if(ms>=hi||retry){mark.paidQuest=q;mark.paidId=s.id;mark.wallMs=now;mark.anchor=c.anchor;mark.selected=c.selectedAt;}
+    if(from){mark.from=from;mark.wallStart=op;}
+    if(!retry){if(!w)marks[kind]=mark;return;}
+    // A fresh paid result can witness an earlier playable clock. Never pay the
+    // first-completion reward again, and never backdate from a cold resubmission.
+    if(w&&ms<hi&&w.event===1096&&w.owner===uid&&w.point===pid&&
+       retry.indexOf(w.receipt)>=0&&stamp>=w.receipt&&at<w.at&&(!w.replay||at<w.replay.at))w.replay=mark;
+  }
   function nanoha1096Next(profile,catalog,now,response,sid,pid){
     sid=sid||509602;pid=pid||12;var qid=sid*10+1;
     var s=profile.state,uid=s.gameUser.userId,ptSource=catalog.singleRaidArchiveMasters.editions[1096].pointBySection[sid],
@@ -120,6 +150,12 @@
        sec&&q&&typeof sec.cleared==='boolean'&&typeof q.cleared==='boolean'&&sec.cleared!==q.cleared||q&&typeof q.cleared==='boolean'&&p&&q.cleared!==(p.status==='CLEAR'))return false;
     // No credit (or deduction) for any 1-2 objective. If just one side was
     // preserved, fill only the missing container; never infer a clear timestamp.
+    if(!p&&!sec&&!q&&(pid===12||pid===21||pid===22)){
+      var ledger=profile.offlineNanoha1096First,from=pid===12?11:pid===21?12:21,bucket=pid===12?ledger:ledger&&(pid===21?ledger.area12:ledger.area21);
+      var prior=(s.userEventSingleRaidPointList||[]).filter(function(x){return x&&x.userId===uid&&x.eventId===1096&&x.pointId===from;});
+      var wallStamp=new Date(now).toISOString().slice(0,19).replace(/-/g,'/').replace('T',' ');
+      if(prior.length===1&&(prior[0].completedAt===wallStamp||prior[0].clearedAt===wallStamp))nano1096Mark(profile,now,bucket,'openedNext',pid,wallStamp);
+    }
     if(!p){p={userId:uid,eventId:1096,pointId:pid,status:sec&&sec.cleared||q&&q.cleared?'CLEAR':'NEW',point:clone(ptSource)};if(!sec&&!q)p.missionCount=0;s.userEventSingleRaidPointList.push(p);}
     if(!sec){sec={userId:uid,eventId:1096,sectionId:sid,canPlay:true,cleared:p.status==='CLEAR'};s.userSectionList.push(sec);}
     response.userEventSingleRaidPointList.push(clone(p));response.userSectionList=(response.userSectionList||[]).concat([hydrated(catalog,'section',sec)]);return true;
@@ -305,7 +341,10 @@
       // Only completeSection can supply these tokens for the matching frozen section promise.
       var promised1661=verifiedSectionGrant===verified1142Max&&sectionGrant==='section:514220'&&code==='MAXPIECE_1661_1';
       var promisedTower=verifiedSectionGrant===verifiedTowerMax&&(sectionGrant==='section:512020'&&code==='MAXPIECE_1577_1'||sectionGrant==='section:513001'&&code==='MAXPIECE_1614_1'||sectionGrant==='section:508210'&&code==='MAXPIECE_1446_1'||
-        sectionGrant==='section:511720'&&code==='MAXPIECE_1439_1'||sectionGrant==='section:512720'&&code==='MAXPIECE_1531_1');
+        sectionGrant==='section:508710'&&code==='MAXPIECE_1461_1'||
+        sectionGrant==='section:511720'&&code==='MAXPIECE_1439_1'||sectionGrant==='section:512720'&&code==='MAXPIECE_1531_1'||sectionGrant==='section:513410'&&code==='MAXPIECE_1625_1'||
+        sectionGrant==='section:513420'&&code==='MAXPIECE_1626_1'||sectionGrant==='section:513520'&&code==='MAXPIECE_1631_1'||
+        sectionGrant==='section:513720'&&code==='MAXPIECE_1641_1');
       if(maxed&&!promisedTower&&!promised1661&&(((!c.dailyTower||c.dailyTower.sectionIds.indexOf(sectionId)<0)&&!puellaSection)||master(c,'section',sectionId).clearRewardCode!==code))throw Error('invalid_maxpiece_section_reward');
       var pieceId=Number(piece[2]),definition=master(c,'piece',pieceId),level=maxed?growth.pieceMaxLevel(definition.rank,4):1,lb=maxed?4:0,stats=growth.pieceStats(definition,level,lb),
         id=sectionPieceId(s.gameUser.userId,sectionGrant+'|'+code,0);
@@ -467,6 +506,12 @@
       var piece=master(catalog,'piece',bonus.pieceId),skill=piece.skillId===id?piece.pieceSkill:(piece.skillId2===id?piece.pieceSkill2:null),art=skill&&skill.eventArt1;
       if((q.questBattleId===5061011||q.questBattleId===5061021&&catalog.bell1061Second)&&catalog.bell1061First){var es=catalog.bell1061First.pieces[bonus.pieceId];skill=es&&(piece.skillId===id?es.pieceSkill:piece.skillId2===id?es.pieceSkill2:null);art=skill&&skill.eventArt1;}
       if(q.questBattleId===5072011&&q.eventId===1072&&catalog.cross1072First){var xs=catalog.cross1072First.pieces[bonus.pieceId];skill=xs&&(piece.skillId===id?xs.pieceSkill:piece.skillId2===id?xs.pieceSkill2:null);art=skill&&skill.eventArt1;}
+      // Same skill IDs also exist outside the 2021 event. The original four
+      // event arts are an edition-local overlay, not mutations of global pieces.
+      if(q.eventId===1134&&bonus.tart1134Skill){
+        if(!skill||skill.id!==id||bonus.tart1134Skill.eventArtId1!==bonus.artId)throw Error('tart1134_equipment_skill');
+        skill=bonus.tart1134Skill;art=skill.eventArt1;
+      }
       if(!art||skill.eventId!==q.eventId||bonus.eventId!==q.eventId||bonus.itemId!==extra.itemId||
           art.artId!==bonus.artId||art.effectCode!=='DROPADD'||art.genericValue!==extra.itemId||
           art.effectValue!==bonus.effectValue||bonus.effectValue!==number(bonus.quantity,'event_bonus')*1000)throw Error('invalid_event_bonus_master');
@@ -1167,8 +1212,8 @@
   }
   // Keep the established reconstructed-scope guards. Fixed/event/master rewards
   // are separate; material pools are selected per quest/enemy above.
-  function authoredDropSlots(rule,currency){
-    return rule&&!rule.policy&&(!rule.additionalDrop||rule.additionalDrop.localReconstruction&&rule.additionalDrop.localReconstruction.policy==='local-event-currency-gap-v1')&&Array.isArray(rule.enemyDrops)&&
+  function authoredDropSlots(rule,currency,independentDrop){
+    return rule&&!rule.policy&&(!rule.additionalDrop||rule.additionalDrop===independentDrop||rule.additionalDrop.localReconstruction&&rule.additionalDrop.localReconstruction.policy==='local-event-currency-gap-v1')&&Array.isArray(rule.enemyDrops)&&
       rule.enemyDrops.length>0&&rule.enemyDrops.every(function(choices){
         return Array.isArray(choices)&&choices.length===2&&
           choices[0].weight===3&&choices[0].reward===currency&&choices[0].box==='BOX_BRONZE'&&
@@ -1176,6 +1221,12 @@
       });
   }
   function towerAuthoredDropSlots(q,r){
+    // This original medal draw is independent of enemy boxes. Keep the same
+    // enemy-material lottery and material search for both admission phases.
+    if(q&&q.eventId===1134&&[513410,513420,513490].indexOf(q.sectionId)>=0&&growth.integer(q.sectionIndex)&&q.sectionIndex>=1&&q.sectionIndex<=10&&
+       q.questBattleId===Number(''+q.sectionId+q.sectionIndex)&&r&&r.questBattleId===q.questBattleId&&q.addDropNum===1&&
+       q.addDropItemId==='EVENT_DAILYTOWER_1134_EXCHANGE_1'&&r.additionalDrop&&r.additionalDrop.policy==='master-count-lottery-v1'&&r.additionalDrop.itemId===q.addDropItemId)
+      return authoredDropSlots(r,'RICHE_100',r.additionalDrop);
     // Only the 38 bound anniversary rows use the recovered 300 CC default.
     // All other reconstructed event rules, including old 100 CC rules, keep their policy.
     if(!q||q.eventId!==1142||!r||r.questBattleId!==q.questBattleId||
@@ -1719,6 +1770,7 @@
   function checkedTowerSection(c,active,rule,def){
     var id=rule.sectionId,eid,pid;
     if(id===505410){eid=1054;pid=1329;}else if(id===508210){eid=1082;pid=1446;}
+    else if(id===508710){eid=1087;pid=1461;}
     else if(id===511720){eid=1117;pid=1439;}
     else if(id===512720){eid=1127;pid=1531;}else return false;
     var old='ITEM_PRESENTED_MONEY_10',prize=(id===505410?'PIECE_':'MAXPIECE_')+pid+'_1',live=c.battle.sectionRules[id],q=active.quest,ids=[];
@@ -1798,14 +1850,23 @@
     return index===1&&rule.clearRewardCode===award?verifiedTowerMax:true;
   }
   // The promise belongs to this paid run, not the catalogue on the day of settlement.
-  function checkedWinter1120(c,a,r,def,owner){
+  function checkedPeriodSection(c,a,r,def,owner){
     var id=r.sectionId;
-    if(id!==512020&&id!==512098)return false;
-    var rear=id===512020,count=rear?10:3,award=rear?'MAXPIECE_1577_1':'ITEM_GACHA_TICKET_1',
-      old='ITEM_PRESENTED_MONEY_10',q=a.quest,e=c.dailyTowerEvents&&c.dailyTowerEvents[1120],live=c.battle.sectionRules[id],ids=[];
+    var eid=Math.floor(id/100)-4000,piece=0,index=2;
+    switch(id){
+      case 512020:piece=1577;break;
+      case 513410:piece=1625;index=1;break;
+      case 513420:piece=1626;break;
+      case 513520:piece=1631;break;
+      case 513720:piece=1641;break;
+      case 512098:case 513498:case 513798:index=1;break;
+      default:return false;
+    }
+    var count=piece?10:3,award=piece?'MAXPIECE_'+piece+'_1':'ITEM_GACHA_TICKET_1',
+      old='ITEM_PRESENTED_MONEY_10',q=a.quest,e=c.dailyTowerEvents&&c.dailyTowerEvents[eid],live=c.battle.sectionRules[id],ids=[];
     function reject(){throw Error('section_reward_definition_changed');}
-    if(!e||!e.event||e.event.eventId!==1120||e.sectionIds.indexOf(id)<0||q.eventId!==1120||q.sectionId!==id||
-       def.eventId!==1120||def.sectionId!==id||def.questType!=='DAILYTOWER'||def.genericIndex!==(rear?2:1)||def.parameter!=='DAILYTOWERTYPE='+(rear?'NORMAL':'ENDLESSCHALLENGE')||
+    if(!e||!e.event||e.event.eventId!==eid||e.sectionIds.indexOf(id)<0||q.eventId!==eid||q.sectionId!==id||
+       def.eventId!==eid||def.sectionId!==id||def.questType!=='DAILYTOWER'||def.genericIndex!==index||def.parameter!=='DAILYTOWERTYPE='+(piece?'NORMAL':'ENDLESSCHALLENGE')||
        a.phase!=='LOTTERY'||!a.record||a.record.userId!==owner||a.record.questBattleStatus!=='LOTTERY'||a.record.id!==a.id||a.record.questBattleId!==q.questBattleId||
        a.record.usedAp!==a.usedAp||!growth.integer(a.usedAp)||a.usedAp<0)reject();
     for(var i=1;i<=count;i++)ids.push(Number(''+id+i));
@@ -1813,11 +1874,41 @@
     function matches(rule,code){
       if(!rule||(code!==old&&code!==award))return false;
       var shape={sectionId:id,requiredQuestIds:ids,clearRewardCode:code,unlock:{chapterIds:[],sectionIds:[],questBattleIds:[]}};
-      if(code===award)shape.winter1120SectionAward=1;
+      if(code===award)shape[eid===1120?'winter1120SectionAward':'summer2021SectionAward']=1;
       return canonical(rule)===canonical(shape);
     }
     if(!matches(r,r.clearRewardCode)||!matches(live,def.clearRewardCode))reject();
-    return rear&&r.clearRewardCode===award?verifiedTowerMax:true;
+    return piece&&r.clearRewardCode===award?verifiedTowerMax:true;
+  }
+  // NORMAL first two section IDs (defining the step), then one required quest count per transition.
+  // The save section need not be the oneShot key (506211 -> 506220).
+  var pairedSequence={
+   1010:[501001,501002,10,2,2,2,2,2,2,2,2],1014:[501401,501402,6,3,3,5,4,5,3,3,4],
+   1028:[502801,502802,10],1030:[503010,503020,12],1054:[505410,505420,10],
+   1062:[506210,506211,7],1081:[508101,508102,10],1092:[509210,509220,12],
+   1120:[512010,512020,10],1127:[512710,512720,10],1216:[521610,521620,12],
+   1021:[502101,502102,4,2,2,2,2,2,2,2,2],
+   1033:[503301,503302,2,1,1,1,1,1,1,1,1],
+   1045:[504501,504502,5,5,5],
+   1050:[505001,505002,3,3,3,3,4,3,3,3,3,3],
+   1069:[506901,506902,1,1,1,1,1,1,1,1,1],
+   1098:[509810,509820,10,10],
+   1121:[512110,512120,5,10],
+   1130:[513001,513002,8,2,2,2,2,2,2]
+  };
+  function pairLast(v){return v[0]+(v.length-2)*(v[1]-v[0]);}
+  function pairCount(v,id){
+   var i=(id-v[0])/(v[1]-v[0]);
+   return Number.isSafeInteger(i)&&i>=0&&i<v.length-2?v[2+i]:0;
+  }
+  // The short stamps of these specific editions refer to single-year events.
+  function earnedOpening(definition){
+    var d=definition.openDate;
+    if((definition.eventId===1069||definition.eventId===1098)&&typeof d==='string'&&/^\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/.test(d))
+      return (definition.eventId===1069?'2019/':'2020/')+d;
+    if(definition.eventId===1054&&definition.sectionId===505490&&d==='03/25 17:00:00')return '2019/'+d;
+    if(definition.eventId===1014&&definition.sectionId===501402&&d==='02/05 17:00:00')return '2018/'+d;
+    return d;
   }
   function completeSection(profile,catalog,active,plan,row,response,stamp,changed,now,first){
     var s=profile.state;
@@ -1831,8 +1922,59 @@
     if(towerProof&&(towerProof.rewarded||!rule.requiredQuestIds.every(function(id){return !!towerProof.clears[id];})))return;
     if(!rule.requiredQuestIds.every(function(id){return one(s.userQuestBattleList,'questBattleId',id).cleared===true;}))return;
     var section=one(s.userSectionList,'sectionId',rule.sectionId),definition=master(catalog,'section',rule.sectionId);
-    if(section.cleared===true&&!towerProof)return;
-    var winter1120=checkedWinter1120(catalog,active,rule,definition,s.gameUser.userId),story1130=checkedStory1130(catalog,active,rule,definition,s.gameUser.userId),anniv1142=checked1142Section(catalog,active,rule,definition),towerSection=checkedTowerSection(catalog,active,rule,definition);
+    // Challenge 11 is independently dated. The first ten switch only the
+    // original caption, not admission. Challenge sections step by one even
+    // where the same edition's NORMAL sections step by ten.
+    var headerTen=[1010,1021,1028,1030,1040,1045,1054].indexOf(active.quest.eventId)>=0&&
+        definition.eventId===active.quest.eventId&&rule.sectionId===(4000+active.quest.eventId)*100+90&&
+        definition.parameter==='DAILYTOWERTYPE=CHALLENGE'&&!definition.openConditionSectionId,
+        expectedTab=headerTen?'DAILYTOWERTYPE=CHALLENGE':'DAILYTOWERTYPE=NORMAL';
+    if(section.cleared===true&&!towerProof){
+      // Only a real repeat of this edition's paid/started finale can
+      // date the menu after a first win that landed across the closing second.
+      var edition=active.quest.eventId,duo=typeof edition==='number'&&pairedSequence[edition],origin=duo?duo[0]:edition===1124?512410:(4000+edition)*100+1,
+          serialReplay=headerTen||!!duo||edition===1011||edition===1056||edition===1091||edition===1108||edition===1124,
+          witness=serialReplay?section.cnSequentialDailyFirst:section.cnPairStoryFirst,
+          front=serialReplay?rule.sectionId:origin+9,step=headerTen?1:duo?duo[1]-duo[0]:serialReplay&&edition!==1124?1:10,
+          ev=catalog.dailyTowerEvents&&catalog.dailyTowerEvents[edition],
+          length=edition===1097?9:10;
+      if(serialReplay&&witness){
+        var schedules=ev&&Array.isArray(ev.schedule)&&ev.schedule.filter(function(sched){
+          return sched.sectionId===front&&sched.parameter===expectedTab&&sched.openDate===definition.openDate;
+        });
+        if(!schedules||schedules.length!==1||!Number.isSafeInteger(schedules[0].questNum)||schedules[0].questNum<1)return;
+        length=schedules[0].questNum;
+        if(headerTen?length!==10:duo&&length!==pairCount(duo,front))return;
+      }
+      var finale=Number(''+front+length);
+      if(!first&&witness&&(serialReplay||[1046,1057,1064,1067,1071,1080,1082,1087,1097,1100,1105,1107,1111,1114,1117,1125,1126,1134,1135,1136,1137].indexOf(edition)!==-1)&&
+         rule.sectionId===front&&active.quest.questBattleId===finale&&active.quest.questBattleType==='NORMAL'&&
+         active.quest.sectionIndex===length&&definition.sectionId===front&&definition.eventId===edition&&
+         definition.parameter===expectedTab&&
+         (serialReplay&&!headerTen&&front!==origin?front>origin&&definition.openConditionSectionId===front-step:!definition.openConditionSectionId)&&
+         rule.requiredQuestIds.length===length&&rule.requiredQuestIds.every(function(id,i){return id===Number(''+front+(i+1));})){
+        var back=catalog.tables.section[front+step],
+            fin=one(s.userQuestBattleList,'questBattleId',finale),clock=profile.contentClock;
+        if(ev&&ev.event&&ev.event.eventId===edition&&typeof ev.event.endAt==='string'&&back&&back.eventId===edition&&
+           back.sectionId===front+step&&(headerTen?!back.openConditionSectionId:back.openConditionSectionId===front)&&back.parameter===definition.parameter&&
+           section.userId===s.gameUser.userId&&witness.user===section.userId&&witness.event===edition&&
+           witness.section===front&&witness.quest===finale&&witness.wall===section.clearedAt&&witness.wall===fin.firstClearedAt&&
+           typeof witness.at==='string'&&witness.at>ev.event.endAt&&fin.userId===witness.user&&fin.cleared===true&&
+           Number.isSafeInteger(fin.clearCount)&&fin.clearCount>=2&&fin.lastClearedAt===stamp&&stamp>=witness.wall&&
+           clock&&clock.version===1&&clock.mode==='historical'&&Number.isSafeInteger(clock.selectedAt)&&
+           Number.isSafeInteger(clock.anchor)&&Number.isSafeInteger(now)&&now>=clock.selectedAt){
+          var msReplay=clock.anchor+(now-clock.selectedAt);
+          if(Number.isSafeInteger(msReplay)&&msReplay>=0&&msReplay<=4102444800000){
+            var when=time(msReplay),prior=witness.inPeriodReplay;
+            if(when>=earnedOpening(definition)&&when>=ev.event.startAt&&when<=ev.event.endAt&&
+               (!prior||prior.user===witness.user&&prior.quest===finale&&prior.firstWall===witness.wall&&when<prior.at))
+              witness.inPeriodReplay={user:witness.user,quest:finale,firstWall:witness.wall,receipt:active.id,wall:stamp,at:when,count:fin.clearCount};
+          }
+        }
+      }
+      return;
+    }
+    var periodAward=checkedPeriodSection(catalog,active,rule,definition,s.gameUser.userId),story1130=checkedStory1130(catalog,active,rule,definition,s.gameUser.userId),anniv1142=checked1142Section(catalog,active,rule,definition),towerSection=checkedTowerSection(catalog,active,rule,definition);
     if(definition.clearRewardCode!==rule.clearRewardCode){
       // Honor only this edition's precisely matching, already-frozen older reward promise.
       // Existing cleared sections return above; they are never retroactively re-awarded.
@@ -1859,7 +2001,7 @@
         late1082=definition.clearRewardCode===liveRule.clearRewardCode&&canonical(rule)===canonical(promised)&&
           canonical(liveRule)===canonical(catalog.battle.sectionRules[508220]);
       }
-      if(!winter1120&&!story1130&&!anniv1142&&!towerSection&&!late1082&&!front1057&&(!prior||archive.policy!=='festival1093-original-area-awards-v1'||active.quest.eventId!==1093||
+      if(!periodAward&&!story1130&&!anniv1142&&!towerSection&&!late1082&&!front1057&&(!prior||archive.policy!=='festival1093-original-area-awards-v1'||active.quest.eventId!==1093||
          definition.eventId!==1093||definition.questType!=='DAILYTOWER'||definition.clearRewardCode!==archive.current[rule.sectionId]||
          rule.clearRewardCode!=='ITEM_PRESENTED_MONEY_10'||canonical(rule)!==canonical(prior)))
         throw Error('section_reward_definition_changed');
@@ -1907,7 +2049,7 @@
       if(delta.length)response[listName]=delta;
     });
     var seen=plan.storyAwardHistory;
-    if(!(seen&&seen.sectionAt))codes(rule.clearRewardCode).forEach(function(code){reward(s,catalog,code,stamp,changed,'section:'+rule.sectionId,winter1120||story1130||anniv1142||towerSection);});
+    if(!(seen&&seen.sectionAt))codes(rule.clearRewardCode).forEach(function(code){reward(s,catalog,code,stamp,changed,'section:'+rule.sectionId,periodAward||story1130||anniv1142||towerSection);});
     // 1010 normal menu: retain when THIS owner actually finished the preceding
     // group in the selected calendar. The new field is for the menu only.
     if(first&&active.quest.eventId===1010&&definition.eventId===1010&&definition.parameter==='DAILYTOWERTYPE=NORMAL'&&
@@ -1925,28 +2067,34 @@
       }
     }
     // The local reward receipt uses wall time. Record the selected content clock
-    // only on the real first completion of the ten-quest prerequisite.
-    var pe=active.quest.eventId,frontPair=(4000+pe)*100+10,serial=pe===1011||pe===1056||pe===1091||pe===1108,
-        firstSerial=(4000+pe)*100+1,lastSerial=firstSerial+(pe===1091?1:pe===1108?4:pe===1011?6:7),
+    // only on the real first completion of the edition-specific prerequisite.
+    var pe=active.quest.eventId,sequence=typeof pe==='number'&&pairedSequence[pe],frontPair=(4000+pe)*100+10,serial=!!sequence||pe===1011||pe===1056||pe===1091||pe===1108||pe===1124,
+        serialStep=sequence?sequence[1]-sequence[0]:pe===1124?10:1,firstSerial=sequence?sequence[0]:pe===1124?512410:(4000+pe)*100+1,lastSerial=sequence?pairLast(sequence):pe===1124?512440:firstSerial+(pe===1091?1:pe===1108?4:pe===1011?6:7),
         mark=serial?'cnSequentialDailyFirst':'cnPairStoryFirst',need=pe===1097?9:10;
-    if(serial){frontPair=rule.sectionId;need=pe===1091?10:pe===1108?[3,8,8,7][frontPair-firstSerial]:frontPair===firstSerial?6:2;}
-    var serialFront=serial&&frontPair>=firstSerial&&frontPair<lastSerial&&
-        (frontPair===firstSerial?!definition.openConditionSectionId:definition.openConditionSectionId===frontPair-1)&&
-        catalog.tables.section[frontPair+1]&&catalog.tables.section[frontPair+1].openConditionSectionId===frontPair&&
+    if(serial){frontPair=rule.sectionId;need=sequence?pairCount(sequence,frontPair):pe===1124?[10,5,7][(frontPair-firstSerial)/10]:pe===1091?10:pe===1108?[3,8,8,7][frontPair-firstSerial]:frontPair===firstSerial?6:2;}
+    var nextSerial=sequence&&catalog.tables.section[frontPair+serialStep];
+    var serialFront=serial&&(!sequence||need>0&&nextSerial&&nextSerial.eventId===pe&&nextSerial.sectionId===frontPair+serialStep&&
+        nextSerial.parameter===definition.parameter)&&frontPair>=firstSerial&&frontPair<lastSerial&&(frontPair-firstSerial)%serialStep===0&&
+        (frontPair===firstSerial?!definition.openConditionSectionId:definition.openConditionSectionId===frontPair-serialStep)&&
+        catalog.tables.section[frontPair+serialStep]&&catalog.tables.section[frontPair+serialStep].openConditionSectionId===frontPair&&
         active.quest.sectionId===frontPair&&rule.requiredQuestIds.indexOf(active.quest.questBattleId)>=0;
-    var pairedRear=(pe===1080||pe===1097||pe===1100||pe===1105||pe===1107||pe===1117||pe===1126)&&catalog.tables.section[frontPair+10];
+    var pairedRear=[1046,1057,1064,1067,1071,1080,1082,1087,1097,1100,1105,1107,1111,1114,1117,1125,1126].indexOf(pe)!==-1&&catalog.tables.section[frontPair+10];
     var verifiedPair=pairedRear&&pairedRear.eventId===pe&&pairedRear.sectionId===frontPair+10&&
         pairedRear.parameter==='DAILYTOWERTYPE=NORMAL'&&!definition.openConditionSectionId&&pairedRear.openConditionSectionId===frontPair&&
         active.quest.sectionId===frontPair&&rule.requiredQuestIds.indexOf(active.quest.questBattleId)>=0;
-    if(first && (serialFront||verifiedPair||pe>=1134&&pe<=1137) && definition.eventId===pe && definition.sectionId===frontPair &&
-       rule.sectionId===frontPair && definition.parameter==='DAILYTOWERTYPE=NORMAL' && active.quest.questBattleType==='NORMAL' &&
+    if(headerTen){frontPair=rule.sectionId;mark='cnSequentialDailyFirst';need=10;}
+    if(first && (headerTen||serialFront||verifiedPair||pe>=1134&&pe<=1137) && definition.eventId===pe && definition.sectionId===frontPair &&
+       rule.sectionId===frontPair && definition.parameter===expectedTab && active.quest.questBattleType==='NORMAL' &&
        section.userId===s.gameUser.userId && !section.cleared && !section.clearedAt && !section[mark] &&
        rule.requiredQuestIds.length===need && rule.requiredQuestIds.every(function(id,i){return id===Number(''+frontPair+(i+1));})){
       var clk=profile.contentClock;
       if(clk&&clk.mode==='historical'&&clk.version===1&&Number.isSafeInteger(clk.anchor)&&Number.isSafeInteger(clk.selectedAt)&&
          Number.isSafeInteger(now)&&now>=clk.selectedAt){
         var ms=clk.anchor+(now-clk.selectedAt);
-        if(Number.isSafeInteger(ms)&&ms>=0&&ms<=4102444800000&&time(ms)>=definition.openDate)
+        if(Number.isSafeInteger(ms)&&ms>=0&&ms<=4102444800000&&time(ms)>=earnedOpening(definition)&&
+           // Keep the existing in-period receipt formats, including for downgrades.
+           (pe!==1010||headerTen||time(ms)>'2017/12/25 14:59:59')&&
+           (pe!==1014||time(ms)>'2018/02/15 14:59:59'))
           section[mark]={event:pe,section:frontPair,quest:active.quest.questBattleId,user:section.userId,wall:stamp,at:time(ms)};
       }
     }
@@ -2006,7 +2154,19 @@
     var k=q.cnDailyTowerKeyCost,ticket=q.endStory===aid&&q.consumeType==='ITEM'&&q.ap===0&&q.useItemId==='EVENT_DAILYTOWER_1081_KEY'&&q.needItemNum===20&&k&&k.policy==='daily-tower-rerun-tickets-v1'&&k.quantity===20&&k.originalQuestBattleId===5081020;
     return ticket||q.startStory===aid&&q.consumeType==='NORMAL'&&q.ap===10&&!q.useItemId&&!k?aid:null;
   }
-  function transitionEnd(q){return maid1081End(q)||aquarium1107End(q)||recipe1124End(q)||apTowerEnd(q)||winterEnd(q);}
+  // These four 2021 events have edition-specific victory scenes. A saved pre-update
+  // admission keeps its original start scene, but a loss must never expose a new ending.
+  var tower2021Ends={"513410-7":5134104,"513410-18":51341010,"513420-2":5134202,"513510-10":51351010,"513520-6":5135206,"513520-9":5135209,"513520-10":51352010,"513610-10":51361010,"513620-10":51362010,"513710-10":51371010,"513720-10":51372010};
+  Object.keys(tower2021Ends).forEach(function(aid){rerunEnds[aid]=tower2021Ends[aid];});
+  function tower2021End(q){
+    if(!q||q.eventId<1134||q.eventId>1137||q.questBattleType!=='NORMAL'||!!q.startStory===!!q.endStory)return null;
+    var aid=q.endStory||q.startStory,id=tower2021Ends[aid],sec=q.sectionId,k=q.cnDailyTowerKeyCost;
+    if(!id||q.questBattleId!==id||String(sec)!==aid.split('-')[0]||Number(String(sec)+q.sectionIndex)!==id||Math.floor(sec/100)-4000!==q.eventId)return null;
+    if(q.consumeType==='NORMAL'&&q.ap===10&&!q.useItemId&&!k&&(q.eventId===1134||q.startStory===aid))return aid;
+    var cost=sec%100===10?20:30;
+    return q.eventId!==1134&&q.consumeType==='ITEM'&&q.ap===0&&q.useItemId==='EVENT_DAILYTOWER_'+q.eventId+'_KEY'&&q.needItemNum===cost&&k&&k.policy==='summer2021-original-ticket-v1'&&k.quantity===cost&&k.originalQuestBattleId===id?aid:null;
+  }
+  function transitionEnd(q){return tower2021End(q)||maid1081End(q)||aquarium1107End(q)||recipe1124End(q)||apTowerEnd(q)||winterEnd(q);}
   function transitionResult(row,success){
     var q=row.questBattle,aid=transitionEnd(q);if(!aid||q.endStory!==aid||q.startStory||success)return;
     // A loss, withdrawal or pre-upgrade admission does not promise an ending.
@@ -2015,6 +2175,7 @@
   function rerunId(aid){return typeof aid==='string'&&Object.prototype.hasOwnProperty.call(rerunEnds,aid)?rerunEnds[aid]:0;}
   function rerunMaster(q,aid){
     var id=rerunId(aid),sec=id&&Number(aid.split('-')[0]);
+    if(Object.prototype.hasOwnProperty.call(tower2021Ends,aid))return tower2021End(q)===aid;
     if(sec===508101)return maid1081End(q)===aid;
     if(sec===510710||sec===510720)return aquarium1107End(q)===aid;
     if(sec===512430)return recipe1124End(q)===aid;
@@ -2142,15 +2303,21 @@
     var s=q.sectionId,n=q.sectionIndex,max=s===512098?3:s===512095?5:s===512010||s===512020||s===512090?10:0;
     return growth.integer(n)&&n>=1&&n<=max&&q.questBattleId===Number(''+s+n);
   }
+  // The four original 2021 Daily Towers use the same proved mission vocabulary as 1120.
+  function isSummer2021Stage(q){
+    if(!q||[1134,1135,1136,1137].indexOf(q.eventId)<0||!growth.integer(q.sectionId))return false;
+    var k=q.sectionId-(q.eventId+4000)*100,n=q.sectionIndex,max=k===10||k===20||k===90?10:k===95?5:k===98&&(q.eventId===1134||q.eventId===1137)?3:0;
+    return growth.integer(n)&&n>=1&&n<=max&&q.questBattleId===Number(''+q.sectionId+n);
+  }
   function rules1142(q){
-    if(isWinter1120(q)){
-      var s1120=q.sectionId,i1120=q.sectionIndex,story1120=s1120===512010||s1120===512020,ex1120=s1120===512095,end1120=s1120===512098;
+    if(isWinter1120(q)||isSummer2021Stage(q)){
+      var s1120=q.sectionId%100,i1120=q.sectionIndex,story1120=s1120===10||s1120===20,ex1120=s1120===95,end1120=s1120===98;
       var rev1120=end1120?[40+10*i1120,30+10*i1120,20+10*i1120].map(function(t){return 'ACTION_'+t;}):
         [ex1120?'CLEAR':(!story1120&&i1120>5?'HP_10':'HP_30'),story1120?'ACTION_10':'ACTION_25','NOT_CONTINUE'];
-      var prize1120=end1120?'ITEM_PRISM_5':ex1120?'ITEM_EVENT_DAILYTOWER_1120_EXCHANGE_1_50':story1120?'ITEM_PRESENTED_MONEY_3':'ITEM_PRISM_3';
+      var prize1120=end1120?'ITEM_PRISM_5':ex1120?'ITEM_EVENT_DAILYTOWER_'+q.eventId+'_EXCHANGE_1_50':story1120?'ITEM_PRESENTED_MONEY_3':'ITEM_PRISM_3';
       var fresh1120=q.missionRewardCode===prize1120&&rev1120.every(function(k,j){return q['mission'+(j+1)]===k;});
       if(!fresh1120&&!(q.missionRewardCode==='ITEM_PRESENTED_MONEY_3'&&old1142.every(function(k,j){return q['mission'+(j+1)]===k;})))return null;
-      return {rev:rev1120,codes:fresh1120?rev1120:old1142,newRules:fresh1120,key:'offline1120Conditions',ownedProof:true,useBestTurn:end1120};
+      return {rev:rev1120,codes:fresh1120?rev1120:old1142,newRules:fresh1120,key:q.eventId===1120?'offline1120Conditions':'offlineSummer2021Conditions',ownedProof:true,useBestTurn:end1120};
     }
     if(isKamihama1130(q)){
       var n=q.sectionIndex,rev1130=[40+10*n,30+10*n,20+10*n].map(function(t){return 'ACTION_'+t;});
@@ -2250,6 +2417,10 @@
       if(!marked||!memo.pending){
         for(var j=0;j<3;j++)if(row['missionStatus'+(j+1)]==='CLEARED'){
           if(source&&!marked)absorb1142(e,source.codes[j]);
+          // Even an unlabelled owned win can retain the common no-continue predicate.
+          // Never convert a bare no-death or turn slot into HP or a different turn limit.
+          if(!source&&!marked&&rule.key==='offlineSummer2021Conditions'&&old1142[j]===rule.rev[j]&&
+             row.cleared===true&&row.clearCount>0&&profile&&profile.state.gameUser.userId===row.userId)absorb1142(e,old1142[j]);
           if(!source||!source.newRules||marked)e.legacyMask|=1<<j;
         }
       }
@@ -2337,6 +2508,35 @@
       w=p.offlineBell1061FirstClock={version:1,owner:f.uid,quest:5061011,seen:f.empty?at:0,start:at,wins:f.wins,
         winAt:f.wins?0:null,killAt:Array(f.kills).fill(0),starAt:f.stars.map(function(v){return v?0:null;})};
     }else if(known1061(p,f)){w.seen=Math.min(w.seen,at);w.start=at;}
+  }
+  // Capture the content second only on the real tenth win. Never backfill an
+  // imported clear, use wall time as event time, or affect the price or unlock.
+  function maid1081TenthClock(profile,active,progress,first,stamp,now){
+    var q=active.quest,c=profile.contentClock,h=profile.offlineMaid1081TenthClock,
+        paid=active.dailyTowerKeyCost,uid=profile.state.gameUser.userId,start=active.limitedMissionContentTime,
+        lo='2019/11/22 16:00:00',hi='2019/11/29 14:59:59';
+    if(q.eventId!==1081||q.sectionId!==508190||q.sectionIndex!==10||q.questBattleType!=='NORMAL'||
+       q.useItemId!=='EVENT_DAILYTOWER_1081_KEY'||!paid||paid.eventId!==1081||paid.itemId!==q.useItemId||
+       paid.debited!==true||paid.quantity!==120||q.needItemNum!==120||!uid||progress.userId!==uid||
+       active.record.userId!==uid||progress.questBattleId!==50819010||!active.id||
+       !c||c.version!==1||c.mode!=='historical'||!Number.isSafeInteger(c.anchor)||
+       !Number.isSafeInteger(c.selectedAt)||!Number.isSafeInteger(now)||now<c.selectedAt||
+       typeof start!=='string'||start<lo||start>hi||typeof active.record.createdAt!=='string')return;
+    var wall=Date.parse(active.record.createdAt.replace(/\//g,'-').replace(' ','T')+'Z');
+    // Match the whole one-second creation stamp, including fractional anchors.
+    var a=Math.max(wall,c.selectedAt),b=Math.min(wall+999,now),ms=c.anchor+(now-c.selectedAt);
+    if(!Number.isSafeInteger(wall)||a>b||time(wall)!==active.record.createdAt||ms<0||ms>4102444800000||
+       start<time(c.anchor+(a-c.selectedAt))||start>time(c.anchor+(b-c.selectedAt)))return;
+    var at=time(ms);if(at<start)return;
+    if(first){
+      if(h===undefined&&!progress.firstClearedAt&&!progress.lastClearedAt&&!progress.clearCount)
+        profile.offlineMaid1081TenthClock={version:1,event:1081,quest:50819010,user:uid,
+          start:start,at:at,wall:stamp,receipt:active.id};
+    }else if(h&&h.version===1&&h.event===1081&&h.user===uid&&h.quest===50819010&&h.wall===progress.firstClearedAt&&
+             h.at>hi&&h.start>=lo&&h.start<=hi&&h.receipt&&h.receipt!==active.id&&stamp>=h.wall&&at<=hi&&
+             Number.isSafeInteger(progress.clearCount)&&progress.clearCount>0&&(!h.replay||at<h.replay.at)){
+      h.replay={user:uid,quest:h.quest,firstWall:h.wall,wall:stamp,start:start,at:at,count:progress.clearCount+1,receipt:active.id};
+    }
   }
   function settle1061Clock(p,w,now,win,kills,row){
     if(!w)return;
@@ -2430,6 +2630,7 @@
       var m1142=rules1142(q),home1142=m1142&&rules1142(catalog.tables.questBattle[String(q.questBattleId)]),w1142;
       var liveRerun=catalog.tables.questBattle[String(q.questBattleId)];
       if(isChocolatEX1124(liveRerun)&&(!isChocolatEX1124(q)||!m1142||!home1142))throw Error('recipe1124_ex_frozen_mission_mismatch');
+      if(isSummer2021Stage(liveRerun)&&(!isSummer2021Stage(q)||!m1142||!home1142))throw Error('summer2021_frozen_mission_mismatch');
       if(isWinter1120(liveRerun)&&(!isWinter1120(q)||!m1142||!home1142))throw Error('winter1120_frozen_mission_mismatch');
       if(isKamihama1130(liveRerun)&&(!isKamihama1130(q)||!m1142||!home1142))throw Error('kamihama1130_frozen_mission_mismatch');
       if(isFirstTowerStage(liveRerun)&&(!isFirstTowerStage(q)||!m1142||!home1142))throw Error('first_tower_frozen_mission_mismatch');
@@ -2446,21 +2647,45 @@
         codes(q.missionRewardCode).forEach(function(code){reward(s,catalog,code,stamp,changed);});progress.rewardDone=true;
       }
       dropCodes.forEach(function(code){reward(s,catalog,code,stamp,changed);});
-      // A 1093 Normal first win has two clocks. Keep the receipt on wall time;
-      // keep the selected calendar only for this owner's dated selection view.
-      if(first && q.eventId===1093 && q.sectionId>=509301 && q.sectionId<=509311 &&
+      if(q.questBattleId===50819010)maid1081TenthClock(profile,active,progress,first,stamp,now);
+      // A 1093 Normal first win has two clocks. Keep the receipt on wall time.
+      // Either battle can start in-period but finish after closing. Retain
+      // both ends only for a continuous historical clock. A genuine in-period
+      // replay can then advance the selector without paying the first win again.
+      if(q.eventId===1093 && q.sectionId>=509301 && q.sectionId<=509311 &&
          q.questBattleType==='NORMAL' && (q.sectionIndex===1||q.sectionIndex===2) &&
          q.questBattleId===q.sectionId*10+q.sectionIndex && progress.questBattleId===q.questBattleId &&
-         progress.userId===s.gameUser.userId && !progress.firstClearedAt && !progress.lastClearedAt &&
-         !progress.clearCount && !progress.cn1093FirstWin){
-        var fc=profile.contentClock;
+         progress.userId===s.gameUser.userId){
+        var fc=profile.contentClock,fw1093=progress.cn1093FirstWin;
         if(fc && fc.version===1 && fc.mode==='historical' && Number.isSafeInteger(fc.anchor) &&
            Number.isSafeInteger(fc.selectedAt) && Number.isSafeInteger(now) && now>=fc.selectedAt){
           var ft=fc.anchor+(now-fc.selectedAt);
           if(Number.isSafeInteger(ft) && ft>=0 && ft<=4102444800000){
-            var when=time(ft);
-            if(when>='2020/04/02 17:00:00' && when<='2020/04/13 14:59:59')
+            var when=time(ft),lo1093='2020/04/02 17:00:00',hi1093='2020/04/13 14:59:59';
+            if(first && !progress.firstClearedAt && !progress.lastClearedAt && !progress.clearCount && !fw1093 &&
+               when>=lo1093 && when<=hi1093){
               progress.cn1093FirstWin={event:1093,section:q.sectionId,quest:q.questBattleId,user:progress.userId,wall:stamp,at:when};
+            }else if(row.userId===progress.userId && row.questBattleId===q.questBattleId){
+              var from1093=active.limitedMissionContentTime,wall1093=row.createdAt;
+              var ms1093=typeof wall1093==='string'?Date.parse(wall1093.replace(/\//g,'-').replace(' ','T')+'Z'):NaN;
+              // Both recorded starts have second precision. Compare the whole
+              // possible start interval, including a fractional clock anchor.
+              var begin1093=Math.max(ms1093,fc.selectedAt),end1093=Math.min(ms1093+999,now);
+              if(begin1093<=end1093 && time(ms1093)===wall1093 && typeof from1093==='string' &&
+                 from1093>=lo1093 && from1093<=hi1093 && from1093<=when &&
+                 from1093>=time(fc.anchor+begin1093-fc.selectedAt) && from1093<=time(fc.anchor+end1093-fc.selectedAt)){
+                if(first && !progress.firstClearedAt && !progress.lastClearedAt && !progress.clearCount && !fw1093 && when>hi1093){
+                  progress.cn1093FirstWin={event:1093,section:q.sectionId,quest:q.questBattleId,user:progress.userId,
+                    wall:stamp,at:when,closed:{start:from1093,wallStart:wall1093}};
+                }else if(!first && fw1093 && fw1093.closed && fw1093.at>hi1093 && when<=hi1093 &&
+                   fw1093.event===1093 && fw1093.section===q.sectionId && fw1093.quest===q.questBattleId &&
+                   fw1093.user===progress.userId && fw1093.wall===progress.firstClearedAt &&
+                   Number.isSafeInteger(progress.clearCount) && progress.clearCount>0 && wall1093>=fw1093.wall &&
+                   (!fw1093.replay||when<fw1093.replay.at)){
+                  fw1093.replay={start:from1093,wallStart:wall1093,wall:stamp,at:when};
+                }
+              }
+            }
           }
         }
       }
@@ -2492,16 +2717,21 @@
         }
       }
       progress.cleared=true;progress.clearCount=add(progress.clearCount||0,1,'clear_count');progress.lastClearedAt=stamp;
-      // 1014 only. Wall time still belongs to the ordinary settlement receipt.
+      // 1014 only. Preserve the content clock for normal photo cursors as well as the challenge ending.
       // A win already present when upgrading has no known first local content time.
-      if(first && q.eventId===1014 && (q.sectionId===501490||q.sectionId===501491) &&
-          q.sectionIndex>=1 && q.sectionIndex<=5 && q.questBattleId===q.sectionId*10+q.sectionIndex &&
+      if(first && q.eventId===1014 && ((q.sectionId===501490||q.sectionId===501491)&&q.sectionIndex<=5||
+          q.questBattleType==='NORMAL'&&q.sectionId>=501401&&q.sectionId<=501410&&
+          q.sectionIndex<=[6,3,3,5,4,5,3,3,4,5][q.sectionId-501401]) &&
+          q.sectionIndex>=1 && q.questBattleId===q.sectionId*10+q.sectionIndex &&
           s.gameUser.userId===progress.userId && profile.contentClock && profile.contentClock.version===1 &&
           profile.contentClock.mode==='historical' && typeof profile.contentClock.anchor==='number' &&
           typeof profile.contentClock.selectedAt==='number'){
         var c1014=profile.contentClock,t1014=c1014.anchor+Math.max(0,now-c1014.selectedAt);
-        if(isFinite(t1014)&&t1014>=0&&t1014<=4102444800000)
-          progress.cn1014FirstWin={edition:1014,quest:q.questBattleId,user:progress.userId,at:time(t1014)};
+        if(isFinite(t1014)&&t1014>=0&&t1014<=4102444800000){
+          var at1014=time(t1014);
+          if(q.sectionId>=501490||(at1014>='2018/02/05 17:00:00'&&at1014<='2018/02/15 14:59:59'))
+            progress.cn1014FirstWin={edition:1014,quest:q.questBattleId,user:progress.userId,at:at1014};
+        }
       }
       // Capture only a new win needed to recognize the documented 1030 story B4 menu.
       // A replay or migrated save must not acquire an invented first-win content time.
@@ -2549,19 +2779,25 @@
       var aa2=profile.offlineNanoha1096First,area2=aa2&&(is21?aa2.area21:aa2.area12),u2=s.gameUser.userId,list2=s.userEventSingleRaidPointList||[],p2=one(list2.filter(function(x){return x.eventId===1096&&x.userId===u2;}),'pointId',pid2);
       if(!aa2||aa2.owner!==u2||!area2||area2.owner!==u2||area2.policy!==(is21?'area21-kills-v1':'area12-damage-v1')||!p2.point||p2.point.sectionId!==sid2||p2.point.missionType!==(is21?'ENEMY_COUNT':'TOTAL_DAMAGE')||p2.point.missionRequiredCount!==target2||!growth.integer(area2.count)||area2.count<0||area2.count>target2||p2.missionCount!==area2.count)throw Error('nanoha1096_area12_progress');
       var prev2=area2.count;area2.count=prev2+Math.min(target2-prev2,actual2);p2.missionCount=area2.count;var flag2=prev2<target2&&area2.count===target2;
-      if(flag2){if(p2.completedAt||p2.point.missionRewardCodes!==(is21?'ITEM_EVENT_SINGLERAID_1096_EXCHANGE_2_3':'ITEM_EVENT_SINGLERAID_1096_EXCHANGE_2_1'))throw Error('nanoha1096_area12_flag_conflict');p2.completedAt=stamp;reward(s,catalog,p2.point.missionRewardCodes,stamp,changed);}
-      var sec2=one(s.userSectionList,'sectionId',sid2);if(success){if(is21)area2.cleared=true;p2.status='CLEAR';if(!p2.clearedAt)p2.clearedAt=stamp;sec2.cleared=true;if(!sec2.clearedAt)sec2.clearedAt=stamp;response.userSectionList=[hydrated(catalog,'section',sec2)];}
+      if(flag2){if(p2.completedAt||p2.point.missionRewardCodes!==(is21?'ITEM_EVENT_SINGLERAID_1096_EXCHANGE_2_3':'ITEM_EVENT_SINGLERAID_1096_EXCHANGE_2_1'))throw Error('nanoha1096_area12_flag_conflict');p2.completedAt=stamp;if(!is21)nano1096Mark(profile,now,area2,'objective',12,stamp);reward(s,catalog,p2.point.missionRewardCodes,stamp,changed);}
+      var sec2=one(s.userSectionList,'sectionId',sid2);if(success){if(is21)area2.cleared=true;if(p2.status==='NEW'&&!p2.clearedAt)nano1096Mark(profile,now,area2,'firstClear',pid2,stamp);p2.status='CLEAR';if(!p2.clearedAt)p2.clearedAt=stamp;sec2.cleared=true;if(!sec2.clearedAt)sec2.clearedAt=stamp;response.userSectionList=[hydrated(catalog,'section',sec2)];}
       response.userEventSingleRaidPointList=[clone(p2)];if(!area2.next&&(success||area2.count===target2)&&p2.point.connectPointId===link2&&(!is21||!s.userQuestBattleList.some(function(v){return v&&(v.questBattleId===5096052||v.questBattleId===5096053);}))&&nanoha1096Next(profile,catalog,now,response,is21?509605:509604,link2))area2.next=true;
+      if(!is21&&!flag2&&actual2>=target2&&p2.completedAt)nano1096Mark(profile,now,area2,'objective',pid2,stamp,[p2.completedAt]);
+      if(success&&p2.clearedAt)nano1096Mark(profile,now,area2,'firstClear',pid2,stamp,[p2.clearedAt]);
+      if(area2.next&&(success||actual2>=target2))nano1096Mark(profile,now,area2,'openedNext',link2,stamp,[p2.clearedAt,p2.completedAt]);
       if(!success)row.dropRewardCodes='';response.offlineNanoha1096Result={questBattleId:q.questBattleId,previous:prev2,count:area2.count,flag:flag2,nextPoint:area2.next?link2:null};response.offlineNanoha1096Result[is21?'defeats':'damage']=actual2;
     }
     if(summary.nanoha1096Kills!==undefined){
       var aa=profile.offlineNanoha1096First,uid=s.gameUser.userId,list=s.userEventSingleRaidPointList||[],p11=one(list.filter(function(x){return x.eventId===1096&&x.userId===uid;}),'pointId',11),ee=catalog.singleRaidArchiveMasters.editions[1096];
       if(!aa||aa.owner!==uid||aa.policy!=='nanoha-first-v1'||!growth.integer(aa.count)||aa.count<0||aa.count>8||p11.missionCount!==aa.count||p11.point.sectionId!==509601)throw Error('nanoha1096_progress_conflict');
       var before=aa.count;aa.count=Math.min(8,before+summary.nanoha1096Kills);p11.missionCount=aa.count;var earned=before<8&&aa.count===8;
-      if(earned){if(p11.completedAt||p11.point.missionRewardCodes!=='ITEM_EVENT_SINGLERAID_1096_EXCHANGE_2_1')throw Error('nanoha1096_flag_conflict');p11.completedAt=stamp;reward(s,catalog,p11.point.missionRewardCodes,stamp,changed);}
-      var sec=one(s.userSectionList,'sectionId',509601);if(success){p11.status='CLEAR';if(!p11.clearedAt)p11.clearedAt=stamp;sec.cleared=true;if(!sec.clearedAt)sec.clearedAt=stamp;response.userSectionList=[hydrated(catalog,'section',sec)];}
+      if(earned){if(p11.completedAt||p11.point.missionRewardCodes!=='ITEM_EVENT_SINGLERAID_1096_EXCHANGE_2_1')throw Error('nanoha1096_flag_conflict');p11.completedAt=stamp;nano1096Mark(profile,now,aa,'objective',11,stamp);reward(s,catalog,p11.point.missionRewardCodes,stamp,changed);}
+      var sec=one(s.userSectionList,'sectionId',509601);if(success){if(p11.status==='NEW'&&!p11.clearedAt)nano1096Mark(profile,now,aa,'firstClear',11,stamp);p11.status='CLEAR';if(!p11.clearedAt)p11.clearedAt=stamp;sec.cleared=true;if(!sec.clearedAt)sec.clearedAt=stamp;response.userSectionList=[hydrated(catalog,'section',sec)];}
       response.userEventSingleRaidPointList=[clone(p11)];if(!aa.next&&(success||aa.count===8)){
         if(p11.point.connectPointId===12&&nanoha1096Next(profile,catalog,now,response)){aa.next=true;delete aa.nextHeld;}else aa.nextHeld=true;}
+      if(!earned&&summary.nanoha1096Kills>=8&&p11.completedAt)nano1096Mark(profile,now,aa,'objective',11,stamp,[p11.completedAt]);
+      if(success&&p11.clearedAt)nano1096Mark(profile,now,aa,'firstClear',11,stamp,[p11.clearedAt]);
+      if(aa.next&&(success||summary.nanoha1096Kills>=8))nano1096Mark(profile,now,aa,'openedNext',12,stamp,[p11.clearedAt,p11.completedAt]);
       if(!success)row.dropRewardCodes='';response.offlineNanoha1096Result={questBattleId:5096011,defeats:summary.nanoha1096Kills,previous:before,count:aa.count,flag:earned,nextPoint:aa.next?12:null};
     }
     bellSecondRecord(profile,catalog,active,summary,success,stamp,response,changed);
@@ -2612,5 +2848,5 @@
     delete profile.battleSession;
     return {profile:profile,body:response,changed:true};
   }
-  return {start1061Clock:start1061Clock,view1061Clock:view1061Clock,isWinter1120:isWinter1120,isKamihama1130:isKamihama1130,rerunRegister:rerunRegister,rerunEnds:function(){return clone(rerunEnds);},isFirstTowerStage:isFirstTowerStage,isRerunStage:isRerunStage,isChocolatEX1124:isChocolatEX1124,begin1142:begin1142,close1142:close1142,view1142:view1142,awakeningDetailPreview:awakeningDetailPreview,bellSecondOutcome:bellSecondOutcome,rebel1065Victory:rebel1065Victory,materialSearchIds:materialSearchIds,apply:apply,cacheResponse:cacheResponse,requestKey:requestKey,makePlan:makePlan,definitionForPhase:definitionForPhase,plannedDrops:plannedDrops,displayDrops:displayDrops,enemyCount:enemyCount,additionalDrops:additionalDrops,validateResult:validateResult};
+  return {start1061Clock:start1061Clock,view1061Clock:view1061Clock,isWinter1120:isWinter1120,isSummer2021Stage:isSummer2021Stage,isKamihama1130:isKamihama1130,rerunRegister:rerunRegister,rerunEnds:function(){return clone(rerunEnds);},isFirstTowerStage:isFirstTowerStage,isRerunStage:isRerunStage,isChocolatEX1124:isChocolatEX1124,begin1142:begin1142,close1142:close1142,view1142:view1142,awakeningDetailPreview:awakeningDetailPreview,bellSecondOutcome:bellSecondOutcome,rebel1065Victory:rebel1065Victory,materialSearchIds:materialSearchIds,apply:apply,cacheResponse:cacheResponse,requestKey:requestKey,makePlan:makePlan,definitionForPhase:definitionForPhase,plannedDrops:plannedDrops,displayDrops:displayDrops,enemyCount:enemyCount,additionalDrops:additionalDrops,validateResult:validateResult};
 }));

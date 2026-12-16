@@ -346,7 +346,7 @@ header.compact-toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) min
 .launcher-search-row>#calendarSearch{min-width:0}
 .launcher-search-row>#profileDetails{max-width:30%}
 .launcher-search-row>#rotationRetry{flex:none;height:26px;white-space:nowrap;padding:1px 5px;font-size:max(11px,12rem);line-height:1.15}
-header.compact-toolbar{grid-template-columns:auto minmax(0,1fr) auto auto}
+header.compact-toolbar{grid-template-columns:minmax(0,auto) minmax(210px,1fr) auto auto}
 .compact-toolbar>.toolbar-actions{grid-column:3/5}
 .compact-toolbar>.launcher-search-row{grid-column:1/4}
 .compact-toolbar>.slot-shortcuts{grid-column:4;grid-row:2;display:flex;flex-wrap:nowrap;align-items:center;gap:3px;align-self:center}
@@ -361,7 +361,7 @@ header.compact-toolbar{grid-template-columns:auto minmax(0,1fr) auto auto}
 @media(max-width:620px){.launcher-search-row>#calendarSearch{min-width:40px}}
 
 .slot-shortcuts [aria-pressed="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
-@media(max-width:640px){.compact-toolbar>.slot-shortcuts{grid-row:2;grid-column:1/-1;justify-self:end}.compact-toolbar>.rotation-grid{grid-row:4}.compact-toolbar>.toolbar-messages{grid-row:5}}
+@media(max-width:800px){.compact-toolbar>.slot-shortcuts{grid-row:2;grid-column:1/-1;justify-self:end;max-width:100%;flex-wrap:wrap;justify-content:flex-end}.compact-toolbar>.rotation-grid{grid-row:4}.compact-toolbar>.toolbar-messages{grid-row:5}}
 /* Tight type and row spacing; marked dates keep their dot beside the number. */
 .date-panel .month-nav{height:auto;min-height:0;align-items:center;grid-template-columns:32px minmax(0,1fr) 32px;gap:2px}
 .month-nav button{min-height:0;padding:0 1px;line-height:1.1}

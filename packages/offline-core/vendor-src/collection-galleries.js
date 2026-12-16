@@ -40,7 +40,7 @@
       result.userPieceCollectionList=remember(profile,catalog).state.userPieceCollectionList.map(function(r){var out=clone(r);out.piece=clone(catalog.tables.piece[String(r.pieceId)]);return out;});
     }else if(kind==='DoppelCollection'){
       result.doppelList=clone(c.doppelList);
-      result.userDoppelList=rows(s,'userDoppelList').map(function(r){var out=clone(r),master=c.doppelList.filter(function(d){return d.id===r.doppelId;})[0];if(!master)throw Error('unknown_owned_doppel');out.doppel=clone(master);return out;});
+      result.userDoppelList=rows(s,'userDoppelList').map(function(r){var out=clone(r),id=r.doppelId,master=integer(id)&&catalog.tables.doppel[String(id)];if(!master||master.id!==id)throw Error('unknown_owned_doppel');out.doppel=clone(master);return out;});
     }else if(kind==='EnemyCollection'){
       var seen={};
       rows(s,'userQuestBattleList').forEach(function(r){

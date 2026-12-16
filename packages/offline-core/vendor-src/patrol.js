@@ -66,13 +66,24 @@
     var out=shallow(p);out.patrolLedger=next;return out;
   }
 
-  function ledger(p,c){
+  // Single-claim snapshots are still independent data, without a JSON string
+  // round trip when the same native copier used for profile rows is available.
+  function claimCopy(v){
+    if(v&&typeof v==='object'&&typeof MagiaNativeProfileJSON==='function'&&typeof MagiaNativeProfileJSON.clone==='function')
+      return MagiaNativeProfileJSON.clone(v);
+    return clone(v);
+  }
+  function ledger(p,c,viewOnly,singleWrite){
     var x=p.patrolLedger,uid=p.state.gameUser.userId;
     if(!x){
       check(!(p.state.userPatrolList||[]).length,'patrol_existing_progress_migration_required');
       return {version:1,userId:uid,generation:0,cursors:clone(rules(c).roots),active:{},history:{},receipts:[]};
     }
-    check(x.version===1&&x.userId===uid&&whole(x.generation),'invalid_patrol_ledger');x=clone(x);
+    check(x.version===1&&x.userId===uid&&whole(x.generation),'invalid_patrol_ledger');
+    // Model projection and single receipt lookup may read the original.
+    // Every ledger mutation still owns and compacts a complete working copy.
+    if(viewOnly===true)return x;
+    x=singleWrite===true?claimCopy(x):clone(x);
     if(Array.isArray(x.receipts))x.receipts.forEach(function(receipt){if(receipt)compactReceipt(receipt.body);});
     if(x.lastBatchEnd)compactReceipt(x.lastBatchEnd.body);
     return x;
@@ -126,15 +137,28 @@
     // not hide owned progress; expedition duration still uses wall time.
     return (p.state.userSectionList||[]).some(function(x){return x.userId===p.state.gameUser.userId&&x.sectionId===root.conditionSectionId&&x.cleared===true;});
   }
+  // Preserve isolation even for old JSON with non-scalar identifiers or dates.
+  function detachedScalar(v){return v&&typeof v==='object'?clone(v):v;}
   function shownResult(r,p,wall){
     var out=clone(r.result);
     // The displayed civil clock follows the selected era, but changing era
     // never earns expedition hours. Wall-clock elapsed survives restart.
     out.startedAt=clock.format(clock.time(p,wall)-Math.max(0,wall-r.wallStartedAt));
-    if(r.imported===true){out.offlineOriginalStartedAt=r.result.startedAt;out.offlineTimingPolicy='offline-patrol-import-full-duration-v1';}
+    if(r.imported===true){out.offlineOriginalStartedAt=detachedScalar(r.result.startedAt);out.offlineTimingPolicy='offline-patrol-import-full-duration-v1';}
     return out;
   }
-  function project(p,c,wall){
+  function project(p,c,wall){return projectModels(p,c,wall,null);}
+  // Only a single claim needs a partial view. Still visit every history,
+  // cursor and active result; a bad row outside the reply must still fail.
+  // The selector is internal and depends only on the stable area id.
+  function claimRows(p,c,wall,single,keep){
+    return projectModels(p,c,wall,single?keep:null).userPatrolList.filter(keep);
+  }
+  function claimGeneration(p,c,wall){
+    // Re-check the actual final clock, including legacy receipts with no rows.
+    return projectModels(p,c,wall,function(){return false;}).offlinePatrolGeneration;
+  }
+  function projectModels(p,c,wall,keep){
     check(whole(wall),'invalid_patrol_clock');
     // The fourth bundled CN archive carries original patrol snapshots, not the
     // local scheduler's wall clock, frozen reward plans or replay receipts.
@@ -153,19 +177,25 @@
       });
       return {patrolAreaList:clone(rules(c).areaList),userPatrolList:archived,offlinePatrolGeneration:0};
     }
-    var x=ledger(p,c);
-    var models={patrolAreaList:clone(rules(c).areaList),offlinePatrolGeneration:x.generation,userPatrolList:rules(c).areaList.map(function(a){
+    var x=ledger(p,c,true);
+    var models={patrolAreaList:keep?null:clone(rules(c).areaList),offlinePatrolGeneration:x.generation,userPatrolList:rules(c).areaList.map(function(a){
       var h=x.history[String(a.patrolAreaId)],row=h?clone(h):{userId:uid,patrolAreaId:a.patrolAreaId,clearCount:0,createdAt:p.state.gameUser.createdAt};
       var live=x.active[String(a.areaKey)];
       // Original PatrolTop selects the first canPlay row in each area. Keep an
       // existing expedition visible across era/eligibility changes, without
       // exposing another cursor row. New departures still use unlocked() in begin().
-      row.patrolArea=clone(a);row.canPlay=live?live.result.patrolAreaId===a.patrolAreaId:
+      // Only the response's area masters need detached copies. Discarded
+      // rows stay private and follow the same validation and time conversion.
+      row.patrolArea=(!keep||keep(row))?clone(a):null;
+      row.canPlay=live?live.result.patrolAreaId===a.patrolAreaId:
         x.cursors[String(a.areaKey)]===a.patrolAreaId&&unlocked(p,c,a,wall);
-      if(live&&live.result.patrolAreaId===a.patrolAreaId){row.userPatrolResultId=live.result.id;row.userPatrolResult=shownResult(live,p,wall);}
+      if(live&&live.result.patrolAreaId===a.patrolAreaId){row.userPatrolResultId=detachedScalar(live.result.id);row.userPatrolResult=shownResult(live,p,wall);}
       return row;
     })};
-    if(x.migration)models.offlinePatrolMigration=clone(x.migration);
+    // Keep the import record in the save; only the inherited trips use its timing policy.
+    if(x.migration&&Object.keys(x.active).some(function(group){
+      var live=x.active[group];return live&&live.imported===true;
+    }))models.offlinePatrolMigration=clone(x.migration);
     return models;
   }
   function selectedSlots(a,forces){
@@ -288,13 +318,19 @@
     check(!p.battleSession,'battle_in_progress');check(whole(wall),'invalid_patrol_clock');
     check(Object.keys(params).every(function(k){return ['userPatrolResultId','timeStamp'].indexOf(k)>=0;}),'unexpected_patrol_parameter');
     check(typeof params.userPatrolResultId==='string'&&params.userPatrolResultId.length,'invalid_patrol_receipt');
-    var x=ledger(p,c),id=params.userPatrolResultId,receipt=x.receipts.filter(function(v){return v.id===id;});
-    if(receipt.length)return {profile:(owned ? p : (typeof copyForWrite==='function'?copyForWrite:clone)(p)),body:replay(p,c,receipt[0].body,wall),changed:false};
+    // On single retries read all IDs in order, but detach only the first
+    // matching receipt. Never compact a borrowed receipt or stale inventory.
+    var x=ledger(p,c,!owned),id=params.userPatrolResultId,receipt=x.receipts.filter(function(v){return v.id===id;});
+    if(receipt.length){
+      var paid=owned?receipt[0].body:compactReceipt(claimCopy(receipt[0].body));
+      return {profile:(owned ? p : (typeof copyForWrite==='function'?copyForWrite:clone)(p)),body:replay(p,c,paid,wall,!owned),changed:false};
+    }
+    if(!owned)x=ledger(p,c,false,true);
     var keys=Object.keys(x.active).filter(function(k){return x.active[k].result.id===id;});check(keys.length===1,'unknown_patrol_receipt');
     var group=keys[0],live=x.active[group],a=area(c,live.result.patrolAreaId);
     check(wall>=live.wallStartedAt&&wall-live.wallStartedAt>=live.durationMs,'patrol_not_finished');
     var profile=(owned ? p : (typeof copyForWrite==='function'?copyForWrite:clone)(p)),s=profile.state,uid=s.gameUser.userId,plan=live.plan,time=clock.format(clock.time(p,wall)),result=shownResult(live,p,wall);
-    var changedCards=[],changedCharas=[],changedGifts=[];
+    var detach=owned?clone:claimCopy,changedCards=[],changedCharas=[],changedGifts=[];
     s.gameUser.riche=add(s.gameUser.riche,plan.riche);
     live.charaIds.forEach(function(cid,i){
       var chara=one(s.userCharaList,'charaId',cid),card=one(s.userCardList,'id',chara.userCardId),def=master(c,'card',card.cardId);
@@ -318,7 +354,7 @@
       // bonds at 64000. Retain any legacy over-cap balance rather than silently
       // reducing existing progress; the result still reports the base award.
       chara.bondsTotalPt=Math.max(chara.bondsTotalPt,Math.min(64000,add(chara.bondsTotalPt,plan.bonds)));result['bondsPt'+(i+1)]=plan.bonds;
-      var cc=clone(card),ch=clone(chara);cc.card=clone(def);ch.chara=clone(master(c,'chara',cid));changedCards.push(cc);changedCharas.push(ch);
+      var cc=detach(card),ch=detach(chara);cc.card=detach(def);ch.chara=detach(master(c,'chara',cid));changedCards.push(cc);changedCharas.push(ch);
     });
     plan.codes.forEach(function(code){
       var reward=parseReward(code);if(reward.type==='RICHE'){s.gameUser.riche=add(s.gameUser.riche,reward.quantity);return;}
@@ -332,27 +368,28 @@
     history.clearCount=add(history.clearCount,1);history.firstClearedAt=history.firstClearedAt||time;history.lastClearedAt=time;history.userPatrolResultId=id;history.userPatrolResult=clone(result);
     x.history[String(a.patrolAreaId)]=history;x.cursors[group]=a.nextAreaId;delete x.active[group];x.generation=add(x.generation,1);delete x.lastStart;delete x.lastBatchStart;profile.patrolLedger=x;
     var body={resultCode:'success',gameUser:clone(s.gameUser),userTotalForces:clone(s.userTotalForces),userCardList:changedCards,userCharaList:changedCharas,
-      userGiftList:changedGifts.map(function(v){var out=clone(v);out.gift=clone(master(c,'gift',v.giftId));return out;}),
-      userPatrolResultList:[result],userPatrolList:project(profile,c,wall).userPatrolList.filter(function(v){return v.patrolAreaId===a.patrolAreaId||v.patrolAreaId===a.nextAreaId;})};
-    x.receipts.push({id:id,body:compactReceipt(clone(body))});x.receipts=x.receipts.slice(-16);
+      userGiftList:changedGifts.map(function(v){var out=detach(v);out.gift=detach(master(c,'gift',v.giftId));return out;}),
+      userPatrolResultList:[result],userPatrolList:claimRows(profile,c,wall,!owned,function(v){return v.patrolAreaId===a.patrolAreaId||v.patrolAreaId===a.nextAreaId;})};
+    x.receipts.push({id:id,body:compactReceipt(detach(body))});x.receipts=x.receipts.slice(-16);
     return {profile:profile,body:body,changed:true};
   }
-  function replay(p,c,receipt,wall){
+  function replay(p,c,receipt,wall,single){
     // Keep the reward receipt immutable, but do not send obsolete inventory
     // balances after subsequent training, purchases, evolution or dispatches.
-    var body=clone(receipt),s=p.state,chars={},cardIds={};
+    // Only finishTeam's single-claim branch passes an already detached body.
+    var body=single?receipt:clone(receipt),s=p.state,chars={},cardIds={},copy=single?claimCopy:clone;
     if(body.gameUser)body.gameUser=clone(s.gameUser);
     if(body.userTotalForces)body.userTotalForces=clone(s.userTotalForces);
     (body.userCardList||[]).forEach(function(r){cardIds[r.id]=true;});
     (body.userCharaList||[]).forEach(function(r){chars[r.charaId]=true;});
     if(body.userCharaList)body.userCharaList=s.userCharaList.filter(function(r){return chars[r.charaId];}).map(function(r){
-      cardIds[r.userCardId]=true;var out=clone(r);out.chara=clone(master(c,'chara',r.charaId));return out;
+      cardIds[r.userCardId]=true;var out=copy(r);out.chara=copy(master(c,'chara',r.charaId));return out;
     });
-    if(body.userCardList)body.userCardList=s.userCardList.filter(function(r){return cardIds[r.id];}).map(function(r){var out=clone(r);out.card=clone(master(c,'card',r.cardId));return out;});
+    if(body.userCardList)body.userCardList=s.userCardList.filter(function(r){return cardIds[r.id];}).map(function(r){var out=copy(r);out.card=copy(master(c,'card',r.cardId));return out;});
     if(body.userGiftList)body.userGiftList=body.userGiftList.map(function(r){var rows=s.userGiftList.filter(function(v){return v.giftId===r.giftId;});check(rows.length<=1,'duplicate_patrol_gift');
-      var out=rows.length?clone(rows[0]):clone(r);if(!rows.length)out.quantity=0;out.gift=clone(master(c,'gift',r.giftId));return out;
+      var out=rows.length?copy(rows[0]):copy(r);if(!rows.length)out.quantity=0;out.gift=copy(master(c,'gift',r.giftId));return out;
     });
-    if(body.userPatrolList){var selected={};body.userPatrolList.forEach(function(r){selected[r.patrolAreaId]=true;});body.userPatrolList=project(p,c,wall).userPatrolList.filter(function(r){return selected[r.patrolAreaId];});}
+    if(body.userPatrolList){var selected={};body.userPatrolList.forEach(function(r){selected[r.patrolAreaId]=true;});body.userPatrolList=claimRows(p,c,wall,single,function(r){return selected[r.patrolAreaId];});}
     return body;
   }
   function merge(body,delta){
@@ -387,11 +424,11 @@
     profile.patrolLedger.lastBatchStart={key:key,body:clone(body)};
     return {profile:profile,body:body,changed:true};
   }
-  function finishAll(p,c,params,wall){
+  function finishAll(p,c,params,wall,unusedRandom,copyForWrite){
     check(!p.battleSession,'battle_in_progress');check(whole(wall),'invalid_patrol_clock');
     check(Object.keys(params).every(function(k){return ['userPatrolResultId','_offlinePatrolFrom','timeStamp'].indexOf(k)>=0;}),'unexpected_patrol_parameter');
     check(params.userPatrolResultId===0&&whole(params._offlinePatrolFrom),'invalid_patrol_bulk_end');
-    var x=ledger(p,c),key=String(params._offlinePatrolFrom),profile=clone(p),body={resultCode:'success'};
+    var x=ledger(p,c),key=String(params._offlinePatrolFrom),profile=(typeof copyForWrite==='function'?copyForWrite:clone)(p),body={resultCode:'success'};
     if(x.lastBatchEnd&&x.lastBatchEnd.key===key)return {profile:profile,body:replay(p,c,x.lastBatchEnd.body,wall),changed:false};
     check(params._offlinePatrolFrom===x.generation,'stale_patrol_generation');
     var due=Object.keys(x.active).sort().filter(function(k){var r=x.active[k];return wall>=r.wallStartedAt&&wall-r.wallStartedAt>=r.durationMs;});
@@ -411,5 +448,5 @@
     profile.patrolLedger.lastBatchEnd={key:key,body:compactReceipt(clone(body))};
     return {profile:profile,body:body,changed:true};
   }
-  return {prepareImported:prepareImported,compactForSave:compactForSave,project:project,begin:begin,finish:finish,beginAll:beginAll,finishAll:finishAll,freezePlan:freezePlan,selectedSlots:selectedSlots,forces:forces,duration:duration};
+  return {prepareImported:prepareImported,compactForSave:compactForSave,project:project,claimGeneration:claimGeneration,begin:begin,finish:finish,beginAll:beginAll,finishAll:finishAll,freezePlan:freezePlan,selectedSlots:selectedSlots,forces:forces,duration:duration};
 }));

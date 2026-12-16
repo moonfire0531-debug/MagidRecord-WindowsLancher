@@ -10,6 +10,65 @@
  function whole(n){return typeof n==='number'&&isFinite(n)&&n>=0&&Math.floor(n)===n&&n<=9007199254740991;}
  function positive(n){return whole(n)&&n>0;}
  function label(s){return String(s||'').replace(/＠/g,' ').replace(/\s+/g,' ').trim();}
+ // Only localized captions in the existing selection list. Keys bind the
+ // recorded shop number and its original text, never the wallet currency.
+ var menuTitles={
+  1:["マギアストーン","魔法石"],
+  2:["ミラーズコイン","镜币"],
+  3:["サポートPt","协助Pt"],
+  72:["デイリーコイン","每日硬币"],
+  4:["マギアチップ","魔法晶片"],
+  252:["デスティニー＠ボトル","命运＠之瓶"],
+  360:["みたまの勲章","御魂勋章"],
+  639:["イノセント＠ジェムの欠片","纯真＠宝石碎片"],
+  797:["キモチメダル　＠幸福の魔女","心魔奖章　＠幸福的魔女"],
+  794:["かごめの＠百怪波瀾","笼目的＠百怪波澜"],
+  796:["ミラーズ＠ランキング","镜界＠排名"],
+  193:["キモチメダル　＠アクアマリン","心魔奖章　＠海蓝宝石"],
+  788:["波打ち際の＠リボン","海边的＠缎带"],
+  795:["水着衣装＠交換チケット","泳装服装＠兑换券"],
+  176:["キモチメダル サファイアの唇","心魔奖章 蓝宝石之唇"],
+  222:["キモチメダル 従順なルビーのへそ","心魔奖章 顺从的红宝石之脐"],
+  720040:["デスティニー＠ボトル（百江渚实现了愿望）","命运＠之瓶（百江渚实现了愿望）"],
+  793:["調整屋コイン＠黄緑","调整专家币＠黄绿"],
+  1910000507:["調整屋コイン 紫","调整专家币 紫"],
+  1910000638:["調整屋コイン 桃","调整专家币 粉"],
+  1910000696:["調整屋コイン 茶","调整专家币 茶"],
+  1910000705:["調整屋コイン 黄緑","调整专家币 黄绿"],
+  1910000786:["調整屋コイン 黄緑","调整专家币 黄绿"],
+  1910000830:["調整屋コイン 茶","调整专家币 茶"],
+  1910000880:["調整屋コイン 黄緑","调整专家币 黄绿"],
+  1910000940:["調整屋コイン 茶","调整专家币 茶"],
+  1910001041:["調整屋コイン 茶","调整专家币 茶"],
+  1910001053:["調整屋コイン 桃","调整专家币 粉"],
+  1910001156:["調整屋コイン 茶","调整专家币 茶"],
+  1910001300:["調整屋コイン 茶","调整专家币 茶"],
+  1910001357:["調整屋コイン 茶","调整专家币 茶"],
+  1910001436:["調整屋コイン 茶","调整专家币 茶"],
+  1910001583:["調整屋コイン 紺","调整专家币 深蓝"],
+  1910001614:["調整屋コイン 茶","调整专家币 茶"],
+  1910001804:["調整屋コイン 水","调整专家币 浅蓝"],
+  1910001836:["調整屋コイン 茶","调整专家币 茶"],
+  1700001531:["選べる★4メモリア交換チケット 青","自选★4记忆结晶兑换券 蓝"],
+  1700001530:["調整屋コイン 青","调整专家币 蓝"],
+  1700001264:["調整屋コイン オレンジ","调整专家币 橙"],
+  742:["過去メモリア","往期记忆结晶"],
+  66:["デスティニー クリスタル","命运 水晶"],
+  189:["みたまの特訓 はぐむ編","御魂的特训 育梦篇"],
+  190:["調整屋コイン 橙","调整专家币 橙"],
+  192:["ひな祭り 交換チケット","女儿节 兑换券"],
+  194:["調整屋コイン 黒","调整专家币 黑"],
+  247:["マギアストーン （有償）","魔法石 （付费）"],
+  367:["育成応援 ショップ","育成支援 商店"],
+  789:["調整屋コイン 黄","调整专家币 黄"],
+  790:["水着魔法少女 2018-2019","泳装魔法少女 2018-2019"],
+  791:["水着魔法少女 2020-2021","泳装魔法少女 2020-2021"],
+  792:["水着魔法少女 2022","泳装魔法少女 2022"]
+ };
+ function menuTitle(shop){
+  var pair=menuTitles[shop.shopId];
+  return label(pair&&pair[0]===shop.name?pair[1]:shop.name);
+ }
  function shallow(x){var r={};Object.keys(x).forEach(function(k){r[k]=x[k];});return r;}
  function master(c,type,id){return !!(c.tables&&c.tables[type]&&c.tables[type][String(id)]);}
  function offerProblem(c,shop,o){
@@ -54,11 +113,11 @@
    else if(missing.length)text='部分恢复 · 已实现 '+offers.length+' 项；已知另缺 '+missing.length+' 项';
    else text='已实现 '+offers.length+' 项；完整度待核实';
    var heart=medalEvent(c,shop);
-   out.push({id:'shop:'+shop.shopId,label:(heart?heart.regularEventId+'期心魔奖章 · ':'')+label(shop.name),disabled:!tested.usable,selectable:tested.usable,status:!tested.usable?'MISSING_DATA':local||missing.length?'PARTIAL':'IMPLEMENTED_TOTAL_UNKNOWN',implementedOfferCount:offers.length,completionPercent:null,completionLabel:text,reason:!tested.usable?tested.issues.join('；'):'兑换仍需满足持有货币、限购及前置条件；原始全量与货币获取途径尚未全部核实。'});
+   out.push({id:'shop:'+shop.shopId,label:(heart?heart.regularEventId+'期心魔奖章 · ':'')+menuTitle(shop),disabled:!tested.usable,selectable:tested.usable,status:!tested.usable?'MISSING_DATA':local||missing.length?'PARTIAL':'IMPLEMENTED_TOTAL_UNKNOWN',implementedOfferCount:offers.length,completionPercent:null,completionLabel:text,reason:!tested.usable?tested.issues.join('；'):'兑换仍需满足持有货币、限购及前置条件；原始全量与货币获取途径尚未全部核实。'});
   });
   Object.keys(annotations).forEach(function(id){
    if(seen[id])return;var a=annotations[id];
-   out.push({id:'shop:'+id,label:label(a.name),disabled:true,selectable:false,status:'NOT_INTEGRATED',implementedOfferCount:0,completionPercent:null,completionLabel:'未接入 · '+(a.missingReason||'缺少已接入的兑换目录'),reason:a.missingReason||'缺少已接入的兑换目录'});
+   out.push({id:'shop:'+id,label:menuTitle(a),disabled:true,selectable:false,status:'NOT_INTEGRATED',implementedOfferCount:0,completionPercent:null,completionLabel:'未接入 · '+(a.missingReason||'缺少已接入的兑换目录'),reason:a.missingReason||'缺少已接入的兑换目录'});
   });return out;
  }
  function scope(view,original,id){

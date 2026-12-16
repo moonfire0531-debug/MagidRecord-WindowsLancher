@@ -2,9 +2,9 @@
  * UI-independent application session. The host owns the sole execution queue.
  */
 (function(root,factory){
- if(typeof module==='object'&&module.exports)module.exports=factory(require('./profiles'),require('./session'),require('./content-clock'),require('./archived-friends'),require('./activity-override'),require('./shops'),require('./patrol'),require('./full-unlock-growth'));
- else root.MagiaOfflineService=factory(root.MagiaOfflineProfiles,root.MagiaOfflineSession,root.MagiaOfflineContentClock,root.MagiaOfflineArchivedFriends,root.MagiaOfflineActivityOverride,root.MagiaOfflineShops,root.MagiaOfflinePatrol,root.MagiaOfflineFullUnlockGrowth);
-}(this,function(Profiles,Session,Clock,Friends,ActivityOverride,Shops,Patrol,FullGrowth){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./profiles'),require('./session'),require('./content-clock'),require('./archived-friends'),require('./activity-override'),require('./shops'),require('./patrol'),require('./full-unlock-growth'),require('./growth'));
+ else root.MagiaOfflineService=factory(root.MagiaOfflineProfiles,root.MagiaOfflineSession,root.MagiaOfflineContentClock,root.MagiaOfflineArchivedFriends,root.MagiaOfflineActivityOverride,root.MagiaOfflineShops,root.MagiaOfflinePatrol,root.MagiaOfflineFullUnlockGrowth,root.MagiaOfflineGrowth);
+}(this,function(Profiles,Session,Clock,Friends,ActivityOverride,Shops,Patrol,FullGrowth,Growth){
  'use strict';
  function publicOwnedPanels(response,panelOwner){
     // The original ordinary WebView consumes flat instance stats, not the
@@ -112,6 +112,43 @@
    describe:function(){return {profileId:options.profileId,activityOverrideOnly:true};},
    dispatch:function(method,url,body){return control.dispatch(method,url,body)||{status:403,body:{resultCode:'error',errorCode:'activity_override_only_route'}};}};
  }
+ // Old offline DeckFormation.deckSet sorted the four visible members by
+ // place, then appended the benched member with its PREVIOUS helper place.
+ // Reconcile only this unambiguous layout. Never invent, remove or swap IDs.
+ function repairBenchPositions(profile,catalog,apply) {
+  if(!profile||profile.battleSession||!catalog||!catalog.tables)return false;
+  var s=profile.state,user=s&&s.gameUser&&s.gameUser.userId,changed=false;
+  if(!user||!Array.isArray(s.userDeckList)||!Array.isArray(s.userFormationSheetList)||!Array.isArray(s.userCardList))return false;
+  s.userDeckList.forEach(function(d){
+   if(!d||d.userId!==user||typeof d.deckType!=='number'||d.deckType%1!==0||d.deckType<11||d.deckType>19||
+      !d.userCardId5||d.switchNpcEventId||s.userDeckList.filter(function(k){return k&&k.deckType===d.deckType;}).length!==1)return;
+   var sheets=catalog.tables.formationSheet,sheet=sheets&&sheets[d.formationSheetId];
+   if(!sheet||sheet.id!==d.formationSheetId||Object.keys(sheet).filter(function(k){return /^placeSkillId[1-9]$/.test(k);}).length!==5||
+      !s.userFormationSheetList.some(function(k){return k&&k.userId===user&&k.formationSheetId===sheet.id;}))return;
+   function valid(n){return typeof n==='number'&&n%1===0&&n>=1&&n<=9&&sheet['placeSkillId'+n]!==undefined;}
+   var pos=d.questPositionHelper,old=d.questPositionId5,prev=0,duplicate=false,cards=[];
+   if(!valid(pos)||!valid(old)||old===pos)return;
+   for(var i=1;i<=10;i++){
+    var id=d['userCardId'+i],p=d['questPositionId'+i];
+    if(d['switchNpcFlag'+i]||d['rentalPieceSetId'+i])return;
+    if(i>5){if(id!=null||p!=null)return;continue;}
+    if(!id||typeof id!=='string'||cards.indexOf(id)>=0)return;
+    cards.push(id);
+    if(i===5)continue;
+    if(!valid(p)||p<=prev||p===pos)return;
+    if(p===old)duplicate=true;
+    prev=p;
+   }
+   if(!duplicate||(d.questEpisodeUserCardId&&cards.indexOf(d.questEpisodeUserCardId)<0))return;
+   if(!cards.every(function(id){
+    var a=s.userCardList.filter(function(c){return c&&c.id===id;});
+    return a.length===1&&a[0].enabled===true&&a[0].userId===user;
+   }))return;
+   if(apply)d.questPositionId5=pos;
+   changed=true;
+  });
+  return changed;
+ }
  function start(bridge,catalog,options){
   catalog=unpackCatalog(catalog);
   if(!catalog||!catalog.tables||!options)throw Error('missing_service_configuration');
@@ -151,7 +188,27 @@
   var panelOwner=growthSaved.profile.state.gameUser.userId;
   // The just-loaded profile already supplies the launch clock. Only reopen it if reconciliation is needed.
   var reconcileClock=chosen && (!!growthSaved.profile.historicalDayAdvance || !sameClock(growthSaved.profile.contentClock,chosen));
+  var checkChapters=!options.profileManagement&&Array.isArray(growthSaved.profile.state.userChapterList)&&
+    growthSaved.profile.state.userChapterList.some(function(r){return r&&!Object.prototype.hasOwnProperty.call(r,'userId');});
+  var forceGap=!options.profileManagement&&Growth.editorForceGap(growthSaved.profile,catalog);
+  var fixBench=!options.profileManagement&&repairBenchPositions(growthSaved.profile,catalog,false);
   growthSaved=null;
+  if(checkChapters||forceGap||fixBench){
+   // Drop the startup proof before reopening a large edited slot. Validate the
+   // live bank inside one read scope, retaining the normal CAS and readback.
+   startup=null;
+   store.withReadScope(function(){
+    var latest=store.load(id);
+    if(!latest||latest.profile.state.gameUser.userId!==panelOwner)throw Error('stale_profile');
+    var chapters=checkChapters&&Profiles.repairEditorChapters(latest.profile,catalog);
+    if(forceGap){
+     if(forceGap!==Growth.editorForceGap(latest.profile,catalog))throw Error('stale_profile');
+     latest.profile.state.userTotalForces.totalForces+=forceGap;
+    }
+    var repaired=fixBench&&repairBenchPositions(latest.profile,catalog,true);
+    if(chapters||forceGap||repaired)store.save(id,latest.profile,latest.revision);
+   });
+  }
   var launchClock=chosen;
   function slotToken(){var slot=options.activitySlot;return slot?String(slot.slotId)+'/'+String(slot.generation):id;}
   function sameClock(a,b){return a&&b&&a.version===b.version&&a.mode===b.mode&&a.anchor===b.anchor&&a.selectedAt===b.selectedAt;}
@@ -163,9 +220,10 @@
    var l=catalog.loginStories;
    return !!(l&&l.formatVersion===1&&l.campaigns.some(function(f){return f.storyIds.indexOf(p.adventureId)>=0;}));
   }
-  function applyChosenClock(){
+  function applyChosenClock(claimTail){
    if(!chosen)return false;
-   var latest=store.load(id);
+   var latest=claimTail===true?store.loadClaimClock(id,chosen,control.apply):store.load(id);
+   if(latest===true)return false; // Exact committed bank and fresh activity projection.
    // Saved advancement is authoritative if a process died before the picker mirror
    // updated. A new explicitly committed picker clock (including backwards) still wins.
    var mark=latest.profile.historicalDayAdvance;
@@ -182,7 +240,9 @@
    if(catalog.shops)latest.profile=Shops.prepare(latest.profile,catalog,options.now===undefined?Date.now():options.now).profile;
    latest.profile.contentClock=chosen;store.save(id,latest.profile,latest.revision);return true;
   }
-  if(reconcileClock && applyChosenClock())startup=null;
+  // Keep validation scoped to this startup clock transaction. The old bank is
+  // still reread and compared by save(), without materializing it a second time.
+  if(reconcileClock && store.withReadScope(applyChosenClock))startup=null;
   if(startup)startup.select(id);else store.select(id);
   startup=null;
   var catalogs={};catalogs[id]=catalog;
@@ -247,21 +307,27 @@
     battleClockSnapshot=null;loginStoryClockNeutral=false;
     if(store.selected()!==id)return {status:409,body:{resultCode:'error',errorCode:'offline_profile_selection_changed'}};
     var activityPath=String(url).replace(/^https?:\/\/[^/]+/,'').split('?')[0];
-    if(!(((method==='POST'&&(activityPath==='/magica/api/quest/native/recovery/check'||loginClockRead(activityPath,body)))||
+    // A PatrolTop GET can migrate a legacy party. Keep its normal load
+    // after writes. Only these two POSTs can use the verified commit tail.
+    var claimPost=method==='POST'&&(activityPath==='/magica/api/userPiece/compose'||activityPath==='/magica/api/patrol/end');
+    var pairedClock=claimPost||(method==='GET'&&activityPath==='/magica/api/page/PatrolTop');
+    if(!((pairedClock||(method==='POST'&&(activityPath==='/magica/api/quest/native/recovery/check'||loginClockRead(activityPath,body)))||
          (method==='GET'&&(activityPath==='/magica/api/page/TopPage'||activityPath==='/magica/api/page/MyPage')))&&chosen&&
-         store.checkStableClock(id,chosen,control.apply)))applyChosenClock();
+         store.checkStableClock(id,chosen,control.apply,pairedClock?'before':null,claimPost)))applyChosenClock();
     if(activityPath==='/magica/api/offline/historical-day/advance')return historicalDay(method,body);
     var response=Friends.dispatch(requestSession(activityPath),method,url,body,function(){return store.load(id).profile;},catalog,options.now===undefined?Date.now():options.now,persistFriendRelation,Session.peerProfiles);
     // Mutation dispatch is never replayed. The request-scoped battle store
     // preserves its original era without withholding the user's browsing date.
     // Re-project only read endpoints if a legacy handoff changed the clock.
-    if(response.status===200&&!loginStoryClockNeutral&&applyChosenClock()&&/^(GET|POST)$/i.test(method)&&
+    if(response.status===200&&!loginStoryClockNeutral&&
+        !(pairedClock&&chosen&&store.checkStableClock(id,chosen,control.apply,'after'))&&
+        applyChosenClock(claimPost)&&/^(GET|POST)$/i.test(method)&&
         /^\/magica\/api\/page\/(TopPage|MyPage|GachaTop|GachaResult|SelectableGachaCharaSelect|SelectableGachaPieceSelect|FormationTop)(?:\?|$)/.test(String(url).replace(/^https?:\/\/[^/]+/,'')))
      response=Friends.dispatch(requestSession(activityPath),method,url,body,function(){return store.load(id).profile;},catalog,options.now===undefined?Date.now():options.now,persistFriendRelation,Session.peerProfiles);
     return publicOwnedPanels(response,panelOwner);
    });
    }finally{peerRows=null;}
-   },describe:function(){var current=store.load(id);return {profileId:id,kind:current.profile.kind,revision:current.revision};}};
+   },describe:function(){return store.describe(id,control.apply);}};
  }
  return {start:start,unpackCatalog:unpackCatalog};
 }));

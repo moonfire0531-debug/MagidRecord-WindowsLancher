@@ -19,26 +19,28 @@
   var out={},quests={},sections={};
   function add(d,key,extension){
    if(!d||!d.routesEnabled)return;
-   var e=d.event,id=e&&e.eventId;
+   var e=d.event,id=e&&e.eventId,questIds;
    check(typeof id==='number'&&id>0&&id===Math.floor(id)&&e.eventType==='DAILYTOWER','daily_tower_event_identity');
    if(key!==undefined)check(String(id)===key,'daily_tower_registry_key');
    if(out[id]){check(out[id]===d||JSON.stringify(out[id])===JSON.stringify(d),'daily_tower_event_conflict');return;}
    // Registry entries are closed running definitions, not banner/event masters.
    // A header alone must never make an un-recovered event look playable.
-   check(Array.isArray(d.sectionIds)&&d.sectionIds.length&&d.quests&&Object.keys(d.quests).length&&Array.isArray(d.schedule),'daily_tower_definition_incomplete');
+   check(Array.isArray(d.sectionIds)&&d.sectionIds.length&&d.quests&&(questIds=Object.keys(d.quests)).length&&Array.isArray(d.schedule),'daily_tower_definition_incomplete');
    check(typeof e.startAt==='string'&&typeof e.endAt==='string'&&e.startAt<=e.endAt,'daily_tower_event_dates');
    d.sectionIds.forEach(function(sid){
     check(!sections[sid],'daily_tower_section_event_conflict');sections[sid]=id;
     if(extension){var s=c.tables.section[sid];check(s&&s.sectionId===sid&&s.eventId===id,'daily_tower_section_missing');}
    });
-   Object.keys(d.quests).forEach(function(qid){
+   for(var i=0;i<questIds.length;i++){
+    var qid=questIds[i];
     check(!quests[qid],'daily_tower_quest_event_conflict');quests[qid]=id;
     if(extension){
      var q=c.tables.questBattle[qid],n=c.battle&&c.battle.quests[qid];
      check(q&&String(q.questBattleId)===qid&&q.eventId===id&&d.sectionIds.indexOf(q.sectionId)>=0,'daily_tower_quest_missing');
      check(n&&n.native&&Array.isArray(n.native.waveList)&&n.native.waveList.length,'daily_tower_native_missing');
     }
-   });out[id]=d;
+   }
+   out[id]=d;
   }
   add(c.dailyTower,undefined,false);
   Object.keys(c.dailyTowerEvents||{}).forEach(function(key){add(c.dailyTowerEvents[key],key,true);});
@@ -130,8 +132,17 @@
  function sectionOpen(p,c,time,id,index,definition){var d=definition||c.dailyTower,s=c.tables.section[String(id)],forced=c.activityOverrideScope&&c.activityOverrideScope.dailyTowerEventId===d.event.eventId;return active(p,c,time,d)&&d.sectionIds.indexOf(id)>=0&&s&&(forced||sectionDateReached(d,s,time))&&previousSectionCleared(p,s,index);}
  function projectionIndex(s){
   var index={sections:Object.create(null),quests:Object.create(null)};
-  [['userSectionList','sectionId','sections'],['userQuestBattleList','questBattleId','quests']].forEach(function(pair){
-   owned(s,pair[0]).forEach(function(row){var key=typeof row[pair[1]]+':'+String(row[pair[1]]),map=index[pair[2]];(map[key]||(map[key]=[])).push(row);});
+  owned(s,'userSectionList').forEach(function(row){
+   var key=typeof row.sectionId+':'+String(row.sectionId),map=index.sections;(map[key]||(map[key]=[])).push(row);
+  });
+  // Quests are only counted. Keep the full owner sweep and defer duplicate
+  // rejection until the same event visits that id; section rows are writable.
+  owned(s,'userQuestBattleList').forEach(function(row){
+   var id=row.questBattleId;
+   // Preserve invalid-ID coercion failures, but never alias a string or array to a number.
+   if(typeof id!=='number'){String(row.questBattleId);return;}
+   var map=index.quests;
+   map[id]=(map[id]||0)+1;
   });return index;
  }
  function projectOne(p,c,time,stamp,index,d){
@@ -142,9 +153,9 @@
    if(rows.length)rows[0].canPlay=available;
    else if(available){var row={userId:s.gameUser.userId,sectionId:id,canPlay:true,cleared:false,createdAt:stamp};sections.push(row);index.sections[typeof id+':'+String(id)]=[row];}
   });
-  Object.keys(d.quests).forEach(function(key){var id=Number(key),q=c.tables.questBattle[key],rows=index.quests['number:'+String(id)]||[];check(rows.length<=1,'duplicate_daily_tower_quest');
-   if(!rows.length&&sectionOpen(p,c,time,q.sectionId,index,d)){var row={userId:s.gameUser.userId,questBattleId:id,cleared:false,rewardDone:false,clearCount:0,maxDamage:0,createdAt:stamp};
-    for(var i=1;i<=3;i++)row['missionStatus'+i]=q['mission'+i]==='NONE'?'NONE':'NON_CLEAR';quests.push(row);index.quests['number:'+String(id)]=[row];}
+  Object.keys(d.quests).forEach(function(key){var id=Number(key),q=c.tables.questBattle[key],count=index.quests[id]||0;check(count<=1,'duplicate_daily_tower_quest');
+   if(!count&&sectionOpen(p,c,time,q.sectionId,index,d)){var row={userId:s.gameUser.userId,questBattleId:id,cleared:false,rewardDone:false,clearCount:0,maxDamage:0,createdAt:stamp};
+    for(var i=1;i<=3;i++)row['missionStatus'+i]=q['mission'+i]==='NONE'?'NONE':'NON_CLEAR';quests.push(row);index.quests[id]=1;}
   });s.userSectionList=sections;s.userQuestBattleList=quests;
   // Original ENDLESS mode selects three independent presets (61..63), not
   // three consecutive battles. Empty presets must exist before the UI opens.
@@ -194,10 +205,15 @@
   var second=old[0],nest=second&&second.section;
   if(old.length>1||second&&(second.userId!==uid||second.canPlay!==true||
     second.eventId!==undefined&&second.eventId!==e||nest!==undefined&&(!nest||nest.sectionId!==undefined&&nest.sectionId!==pair[1]||
-    nest.eventId!==undefined&&nest.eventId!==e||nest.questType!==undefined&&nest.questType!=='DAILYTOWER'||
+    nest.userId!==undefined&&nest.userId!==uid||nest.eventId!==undefined&&nest.eventId!==e||nest.questType!==undefined&&nest.questType!=='DAILYTOWER'||
     nest.parameter!==undefined&&nest.parameter!=='DAILYTOWERTYPE=CHALLENGE')))return;
   if(archive.sectionId!==pair[1]||archive.parameter!=='DAILYTOWERTYPE=CHALLENGE')return;
   var readAt=stamp(model.cnSelectionTime),endAt=stamp(model.eventList[0].endAt),startAt=stamp(model.eventList[0].startAt),openAt=stamp(sec.openDate);
+  // Only a creation within this edition is evidence of content time.
+  // Never let a later unlock corroborate an undated win or a mere prefix.
+  // A separately dated, fully identified rear win remains independent.
+  var born=second&&stamp(second.createdAt);
+  if(born&&startAt&&endAt&&readAt&&born>=startAt&&born<=endAt&&born>readAt)second=null;
   function witness(row,m,id,section,strict){
    if(!m||m.questBattleId!==id||m.eventId!==e||m.sectionId!==section||!Number.isSafeInteger(m.sectionIndex)||m.sectionIndex<1||m.sectionIndex>10||
       row.userId!==uid||row.cleared!==true||row.canPlay!==undefined&&row.canPlay!==true||
@@ -206,7 +222,7 @@
    if((strict||row.eventId!==undefined)&&row.eventId!==e||(strict||row.sectionId!==undefined)&&row.sectionId!==section||
      (strict||n!==undefined)&&(!n||typeof n!=='object'||Array.isArray(n)||(strict||n.eventId!==undefined)&&n.eventId!==e||
      (strict||n.sectionId!==undefined)&&n.sectionId!==section||(strict||n.questBattleId!==undefined)&&n.questBattleId!==id||
-     (strict||n.sectionIndex!==undefined)&&n.sectionIndex!==m.sectionIndex))return false;
+     n.userId!==undefined&&n.userId!==uid||(strict||n.sectionIndex!==undefined)&&n.sectionIndex!==m.sectionIndex))return false;
    var f=row.firstClearedAt,l=row.lastClearedAt;if(f===undefined&&l===undefined)return !strict;
    var a=stamp(f),z=stamp(l),lo=section===pair[1]?openAt:startAt;
    // A dated first win still predates a later replay. It is the first win
@@ -290,7 +306,7 @@
  // 1010: do not let a later normal-section victory change the speaker at an
  // earlier selected time. A date-only opening cannot substitute for that victory.
  // Work exclusively on the response; challenge is an independent date tab.
- function christmas1010ArchiveHeader(model,c,state,at){
+ function christmas1010ArchiveHeader(model,c,state,at,independent){
   var read=stamp(at),end=stamp('2017/12/25 14:59:59'),uid=state.gameUser.userId,
       cutoff=null,ss=model.userSectionList,lateWin={},lateSection={};
   ss.forEach(function(x){delete x.cn1010FirstSectionClear;});
@@ -298,6 +314,7 @@
   state.userSectionList.forEach(function(x){
    if(!x||x.userId!==uid||x.cleared!==true||x.sectionId<501001||x.sectionId>501009)return;
    var id=x.sectionId,def=c.tables.section[id],next=c.tables.section[id+1],z=x.cn1010FirstSectionClear;
+   if(independent[id])return;
    if(!Number.isSafeInteger(id)||!def||!next||def.sectionId!==id||next.openConditionSectionId!==id||
       def.eventId!==1010||next.eventId!==1010||def.parameter!=='DAILYTOWERTYPE=NORMAL'||
       x.eventId!=null&&x.eventId!==1010||x.section&&(x.section.eventId!==1010||x.section.sectionId!==id))return;
@@ -336,7 +353,7 @@
  // the page copy, not progression, rewards, replays or the pending battle.
  function festival1093View(p,c,time){
   var d=c.dailyTower,uid=p.state.gameUser.userId,lo=d.event.startAt,end=stamp(d.event.endAt),now=stamp(time),
-      out={future:{},quests:{},cut:509312};
+      out={future:{},quests:{},lateFirst:{},cut:509312};
   if(!uid||!now||!end||c.activityOverrideScope&&c.activityOverrideScope.dailyTowerEventId===1093)return out;
   function sec(id){var v=c.tables.section[id];return v&&v.sectionId===id&&id>=509301&&id<=509311&&v.eventId===1093&&
     v.questType==='DAILYTOWER'&&v.parameter==='DAILYTOWERTYPE=NORMAL'&&
@@ -346,13 +363,36 @@
     (r.eventId==null||r.eventId===1093)&&(r.sectionId==null||r.sectionId===s.sectionId)&&
     (n==null||n.questBattleId===id&&n.sectionId===s.sectionId&&n.eventId===1093&&n.sectionIndex===q.sectionIndex)&&
     (r.clearCount==null||Number.isSafeInteger(r.clearCount)&&r.clearCount>0);}
+  // Both original battles have a prerequisite downstream. Unpaired timestamps
+  // outside the period are not proof. Never use a replay's wall date as the
+  // historical date or synthesize progress for the original save.
+  function closedTime(r,s,v){
+   if(!v.closed||!Number.isSafeInteger(r.clearCount)||!validOpeningStamp(v.at)||
+      v.at<=d.event.endAt||!validOpeningStamp(r.lastClearedAt))return null;
+   function bound(start,wallStart,finish,wall){
+    function ms(x){return Date.parse(x.replace(/\//g,'-').replace(' ','T')+'Z');}
+    return validOpeningStamp(start)&&inPeriod(start,s)&&validOpeningStamp(wallStart)&&validOpeningStamp(wall)&&
+      start<=finish&&wallStart<=wall&&Math.abs((ms(finish)-ms(start))-(ms(wall)-ms(wallStart)))<=1000;
+   }
+   if(!bound(v.closed.start,v.closed.wallStart,v.at,v.wall))return null;
+   var b=v.replay;
+   if(!b)return stamp(v.at);
+   if(r.clearCount<2||!validOpeningStamp(b.at)||!bound(b.start,b.wallStart,b.at,b.wall)||
+      b.wallStart<v.wall||b.wall>r.lastClearedAt||r.clearCount===2&&b.wall!==r.lastClearedAt)return stamp(v.at);
+   return inPeriod(b.at,s)||stamp(v.at);
+  }
   var needed={};(p.state.userQuestBattleList||[]).forEach(function(r){
    var id=r.questBattleId;if(id<5093011||id>5093112)return;
    var q=c.tables.questBattle[id],s=q&&sec(q.sectionId);if(!s||q.eventId!==1093||q.questBattleId!==id||
     q.questBattleType!=='NORMAL'||(q.sectionIndex!==1&&q.sectionIndex!==2)||id!==s.sectionId*10+q.sectionIndex||!matches(r,q,s))return;
    var f=stamp(r.firstClearedAt),l=stamp(r.lastClearedAt);if(!f||r.lastClearedAt!=null&&(!l||l<f||r.clearCount===1&&l!==f))return;
    var at=inPeriod(r.firstClearedAt,s),v=r.cn1093FirstWin;
-   if(!at&&v&&v.event===1093&&v.section===s.sectionId&&v.quest===id&&v.user===uid&&v.wall===r.firstClearedAt)at=inPeriod(v.at,s);
+   if(!at&&v&&v.event===1093&&v.section===s.sectionId&&v.quest===id&&v.user===uid&&v.wall===r.firstClearedAt){
+    at=v.closed?closedTime(r,s,v):inPeriod(v.at,s);
+    // Each second battle requires its own first. Scope the additional start
+    // check to paired cross-close wins; leave unpaired older saves alone.
+    if(v.closed&&q.sectionIndex===1&&at&&at>now)out.lateFirst[id]=true;
+   }
    if(at&&at>now){out.quests[id]=true;needed[s.sectionId]=true;}
   });
   (p.state.userSectionList||[]).forEach(function(r){
@@ -382,50 +422,133 @@
  // first section clear is known to be later; no timestamp migration for old banks.
  // A serial event opens the next original section only after both its
  // scheduled time and the same player's actual prerequisite clear.
- function datedStoryPair(e){return e===1097||e===1080||e===1100||e===1105||e===1107||e===1117||e===1126;}
- function serialDaily(e){return e===1011||e===1056||e===1091||e===1108;}
- function laterFrontClear(p,c,time,serialFront){
+ function datedStoryPair(e){return [1046,1057,1064,1067,1071,1080,1082,1087,1097,1100,1105,1107,1111,1114,1117,1125,1126].indexOf(e)!==-1;}
+ // NORMAL first two section IDs (defining the step), then one required quest count per transition.
+ // The save section need not be the oneShot key (506211 -> 506220).
+ var pairedSequence={
+  1010:[501001,501002,10,2,2,2,2,2,2,2,2],1014:[501401,501402,6,3,3,5,4,5,3,3,4],
+  1028:[502801,502802,10],1030:[503010,503020,12],1054:[505410,505420,10],
+  1062:[506210,506211,7],1081:[508101,508102,10],1092:[509210,509220,12],
+  1120:[512010,512020,10],1127:[512710,512720,10],1216:[521610,521620,12],
+  1021:[502101,502102,4,2,2,2,2,2,2,2,2],
+  1033:[503301,503302,2,1,1,1,1,1,1,1,1],
+  1045:[504501,504502,5,5,5],
+  1050:[505001,505002,3,3,3,3,4,3,3,3,3,3],
+  1069:[506901,506902,1,1,1,1,1,1,1,1,1],
+  1098:[509810,509820,10,10],
+  1121:[512110,512120,5,10],
+  1130:[513001,513002,8,2,2,2,2,2,2]
+ };
+ function pairLast(v){return v[0]+(v.length-2)*(v[1]-v[0]);}
+ function pairCount(v,id){
+  var i=(id-v[0])/(v[1]-v[0]);
+  return Number.isSafeInteger(i)&&i>=0&&i<v.length-2?v[2+i]:0;
+ }
+ function serialDaily(e){return typeof e==='number'&&!!pairedSequence[e]||e===1011||e===1056||e===1091||e===1108||e===1124;}
+ function serialStep(e){var v=pairedSequence[e];return v?v[1]-v[0]:e===1124?10:1;}
+ function serialFirst(e){return pairedSequence[e]?pairedSequence[e][0]:e===1124?512410:(4000+e)*100+1;}
+ function serialLast(e){return pairedSequence[e]?pairLast(pairedSequence[e]):e===1124?512440:serialFirst(e)+(e===1091?1:e===1108?4:e===1011?6:7);}
+ function inStoryTail(v,id){return id>=v.rear&&id<=v.last&&(v.step!==10||(id-v.rear)%10===0);}
+ // Reuse the two earlier receipt formats on read only. A 1014 battle is a
+ // section witness only at the section's own clear stamp, never on a later replay.
+ function firstMenuReceipt(p,c,e,s){
+  if(s.cnSequentialDailyFirst!=null)return s.cnSequentialDailyFirst;
+  var id=s.sectionId,uid=p.state.gameUser.userId;
+  if(e===1010&&id>=501001&&id<=501009){
+   var z=s.cn1010FirstSectionClear;
+   if(z&&z.edition===e&&z.section===id&&z.user===uid&&z.wall===s.clearedAt&&stamp(z.at)&&stamp(z.at)<=stamp(c.dailyTower.event.endAt))
+    return {event:e,section:id,quest:z.quest,user:uid,wall:z.wall,at:z.at};
+  }
+  if(e!==1014||id<501401||id>501410||!s.clearedAt)return null;
+  var hits=p.state.userQuestBattleList.filter(function(r){
+   var q=c.tables.questBattle[r.questBattleId];
+   return q&&q.eventId===e&&q.sectionId===id&&r.userId===uid&&r.cleared===true&&r.firstClearedAt===s.clearedAt;
+  }),w=hits.length===1&&hits[0].cn1014FirstWin;
+  if(w&&w.edition===e&&w.user===uid&&w.quest===hits[0].questBattleId&&stamp(w.at)&&stamp(w.at)<=stamp(c.dailyTower.event.endAt))
+   return {event:e,section:id,quest:w.quest,user:uid,wall:s.clearedAt,at:w.at};
+  return null;
+ }
+ // Only these menus have two independent ten-quest challenge tabs with
+ // a first-uncleared-section caption. Their original oneShot IDs differ.
+ function firstChallengeTab(e){
+  return [1010,1021,1028,1030,1040,1045,1054].indexOf(e)<0?0:(4000+e)*100+90;
+ }
+ function laterFrontClear(p,c,time,serialFront,independent){
   var d=c.dailyTower,e=d.event.eventId,uid=p.state.gameUser.userId,read=stamp(time);
-  if((serialFront==null?(e<1134||e>1137)&&!datedStoryPair(e):!serialDaily(e))||!uid||!read||!p.contentClock||p.contentClock.mode!=='historical'||
+  var header=!!serialFront&&serialFront===firstChallengeTab(e);
+  if((serialFront==null?(e<1134||e>1137)&&!datedStoryPair(e):!header&&!serialDaily(e))||!uid||!read||!p.contentClock||p.contentClock.mode!=='historical'||
      c.activityOverrideScope&&c.activityOverrideScope.dailyTowerEventId===e)return null;
-  var chain=serialFront!=null,first=(4000+e)*100+1,last=first+(e===1091?1:e===1108?4:e===1011?6:7),f=chain?serialFront:(4000+e)*100+10,b=chain?f+1:f+10;
-  if(chain&&(!Number.isSafeInteger(f)||f<first||f>=last))return null;
-  var def=c.tables.section[f],back=c.tables.section[b],t='DAILYTOWERTYPE=NORMAL';
+  var chain=serialFront!=null,first=serialFirst(e),last=serialLast(e),step=serialStep(e),f=chain?serialFront:(4000+e)*100+10,b=chain?f+step:f+10;
+  // The challenge header changes on completing the first ten.
+  // Its second section opens by date alone; never use this for admission.
+  if(header){first=f;step=1;last=b=f+1;}
+  if(chain&&(!Number.isSafeInteger(f)||f<first||f>=last||(f-first)%step!==0))return null;
+  var def=c.tables.section[f],back=c.tables.section[b],t=header?'DAILYTOWERTYPE=CHALLENGE':'DAILYTOWERTYPE=NORMAL';
   if(!def||!back||def.eventId!==e||back.eventId!==e||def.sectionId!==f||back.sectionId!==b||
-     def.parameter!==t||back.parameter!==t||(chain&&f!==first?def.openConditionSectionId!==f-1:!!def.openConditionSectionId)||back.openConditionSectionId!==f)return null;
+     def.parameter!==t||back.parameter!==t||(chain&&f!==first?def.openConditionSectionId!==f-step:!!def.openConditionSectionId)||(header?!!back.openConditionSectionId:back.openConditionSectionId!==f))return null;
   var ss=p.state.userSectionList.filter(function(x){return x.sectionId===f;}),s=ss[0],n=s&&s.section;
   if(ss.length!==1||s.userId!==uid||s.cleared!==true||s.eventId!=null&&s.eventId!==e||
      n!=null&&(n.sectionId!==f||n.eventId!==e||n.parameter!==t))return null;
-  var lo=stamp(def.openDate),end=stamp(d.event.endAt),wall=stamp(s.clearedAt),v=chain?s.cnSequentialDailyFirst:s.cnPairStoryFirst,q=v&&c.tables.questBattle[v.quest],at=null,winningQuest=null;
+  // These schedules also omit the year on intermediate (not just last) sections.
+  function floorFor(section){
+    if(!section)return null;
+    return stamp(chain&&(header||e===1014||e===1069||e===1098)?effectiveOpeningStamp(d,section.openDate):section.openDate);
+  }
+  var lo=floorFor(def),end=stamp(d.event.endAt),wall=stamp(s.clearedAt),v=chain?firstMenuReceipt(p,c,e,s):s.cnPairStoryFirst,q=v&&c.tables.questBattle[v.quest],at=null,winningQuest=null;
   if(!lo||!end||!wall)return null;
   if(wall>=lo&&wall<=end)at=wall;
+  var importedHeader=header&&at&&v==null;
+  if(importedHeader){
+    // On an import only, compare the same instant, not the spelling of JST/ISO.
+    // Keep exact receipt identities for local saves and all story paths.
+    var finalTen=Number(''+f+10),lastTen=p.state.userQuestBattleList.filter(function(x){return x.questBattleId===finalTen;});
+    if(lastTen.length!==1||stamp(lastTen[0].firstClearedAt)!==wall||
+       n!=null&&n.userId!==undefined&&n.userId!==uid)return null;
+    q=c.tables.questBattle[finalTen];
+    v={event:e,section:f,quest:finalTen,user:uid,at:s.clearedAt,wall:s.clearedAt};
+  }
   if(v!=null){
     if(!q||q.eventId!==e||q.sectionId!==f||q.questBattleType!=='NORMAL'||q.questBattleId!==v.quest||
-       q.sectionIndex<1||q.sectionIndex>(chain?(e===1091?10:e===1108?[3,8,8,7][f-first]:f===first?6:2):e===1097?9:10)||v.quest!==Number(''+f+q.sectionIndex)||v.event!==e||
+       q.sectionIndex<1||q.sectionIndex>(header?10:chain?(pairedSequence[e]?pairCount(pairedSequence[e],f):e===1124?[10,5,7][(f-first)/10]:e===1091?10:e===1108?[3,8,8,7][f-first]:f===first?6:2):e===1097?9:10)||v.quest!==Number(''+f+q.sectionIndex)||v.event!==e||
        v.section!==f||v.wall!==s.clearedAt||v.user!==uid||!stamp(v.at)||stamp(v.at)<lo)return null;
     // A replay cannot supply a missing first win. The stored finishing battle
     // must independently match this receipt; an old import without one stays old.
     var rr=p.state.userQuestBattleList.filter(function(x){return x.questBattleId===v.quest;}),r=rr[0],inner=r&&r.questBattle;
     if(rr.length!==1||r.userId!==uid||r.cleared!==true||!Number.isSafeInteger(r.clearCount)||r.clearCount<1||
-       r.firstClearedAt!==v.wall||!stamp(r.lastClearedAt)||stamp(r.lastClearedAt)<wall||
+       (!importedHeader&&r.firstClearedAt!==v.wall)||!stamp(r.lastClearedAt)||stamp(r.lastClearedAt)<wall||
        r.clearCount===1&&stamp(r.lastClearedAt)!==wall||r.eventId!=null&&r.eventId!==e||r.sectionId!=null&&r.sectionId!==f||
+       importedHeader&&(r.sectionIndex!==undefined&&r.sectionIndex!==q.sectionIndex||inner!=null&&inner.userId!==undefined&&inner.userId!==uid)||
        inner!=null&&(inner.questBattleId!==v.quest||inner.sectionIndex!==q.sectionIndex||inner.sectionId!==f||inner.eventId!==e))return null;
     if((chain||datedStoryPair(e))&&at&&at!==stamp(v.at))return null;
     at=stamp(v.at);winningQuest=v.quest;
+    // Keep the original first win; a separately earned in-period replay can
+    // open the next section only from that replay's second. Chain sections use their own finale.
+    var replayLength=e===1097?9:10;
+    if(chain&&v.inPeriodReplay){
+      var segment=(d.schedule||[]).filter(function(x){return x.sectionId===f&&x.parameter===t&&x.openDate===def.openDate;});
+      replayLength=segment.length===1&&Number.isSafeInteger(segment[0].questNum)&&segment[0].questNum>0?segment[0].questNum:0;
+    }
+    var re=v.quest===Number(''+f+replayLength)&&at>end&&v.inPeriodReplay;
+    if(re&&re.user===uid&&re.quest===v.quest&&re.firstWall===v.wall&&typeof re.receipt==='string'&&re.receipt&&
+       Number.isSafeInteger(re.count)&&re.count>=2&&re.count<=r.clearCount&&stamp(re.wall)>=wall&&
+       stamp(re.wall)<=stamp(r.lastClearedAt)&&(re.count!==r.clearCount||re.wall===r.lastClearedAt)&&
+       stamp(re.at)>=lo&&stamp(re.at)<=end)at=stamp(re.at);
   }
   if(!at||at<=read)return null;
+  if(header)return {front:f,win:winningQuest};
   // An imported, earlier clear of the actual rear contradicts this inferred
   // frontier. Keep the existing menu rather than making that earned entry vanish.
-  var backLo=stamp(back.openDate);
+  var backLo=floorFor(back);
+  if(!backLo&&chain&&e===1092&&b===509220)backLo=stamp(effectiveOpeningStamp(d,back.openDate));
   // The rerun pack stores BATTLE11's opening without the year.
   if(!backLo&&e===1091&&back.sectionId===509102&&typeof back.openDate==='string'&&/^\d{2}\/\d{2} /.test(back.openDate))backLo=stamp(def.openDate.slice(0,5)+back.openDate);
   // This rear was serialized as MM/DD, and opened with the first section.
   if(!backLo&&e===1097&&f===509710&&b===509720&&back.openDate==='05/01 17:00:00'&&def.openDate==='2020/05/01 17:00:00')backLo=lo;
-  function descendant(id){return id===b||chain&&Number.isSafeInteger(id)&&id>b&&id<=last;}
-  function earlier(v,id){var z=stamp(v),floor=chain&&id!==b?stamp(c.tables.section[id]&&c.tables.section[id].openDate):backLo;return z&&floor&&z>=floor&&z<=end&&z<at;}
+  function descendant(id){return id===b||chain&&Number.isSafeInteger(id)&&id>b&&id<=last&&(id-b)%step===0;}
+  function earlier(v,id){var z=stamp(v),floor=chain&&id!==b?floorFor(c.tables.section[id]):backLo;return z&&floor&&z>=floor&&z<=end&&z<at;}
   function localEarlier(r){
     if(!chain)return false;
-    var w=r.cnSequentialDailyFirst,qr=w&&c.tables.questBattle[w.quest],target=r.sectionId,rr=qr&&p.state.userQuestBattleList.filter(function(x){return x.questBattleId===w.quest;});
+    var w=firstMenuReceipt(p,c,e,r),qr=w&&c.tables.questBattle[w.quest],target=r.sectionId,rr=qr&&p.state.userQuestBattleList.filter(function(x){return x.questBattleId===w.quest;});
     return w&&w.user===uid&&w.event===e&&w.section===target&&r.clearedAt===w.wall&&qr&&qr.sectionId===target&&qr.eventId===e&&qr.questBattleType==='NORMAL'&&rr.length===1&&rr[0].userId===uid&&rr[0].cleared===true&&rr[0].firstClearedAt===w.wall&&earlier(w.at,target);
   }
   if(p.state.userSectionList.some(function(r){var i=r.section;return descendant(r.sectionId)&&r.userId===uid&&r.cleared===true&&
@@ -434,37 +557,69 @@
        if(!m||!descendant(m.sectionId)||m.eventId!==e||m.questBattleType!=='NORMAL'||r.userId!==uid||r.cleared!==true||
           r.eventId!=null&&r.eventId!==e||r.sectionId!=null&&r.sectionId!==m.sectionId||
           i!=null&&(i.questBattleId!==m.questBattleId||i.sectionId!==m.sectionId||i.eventId!==e||i.sectionIndex!==m.sectionIndex)||
-          r.clearCount!=null&&(!Number.isSafeInteger(r.clearCount)||r.clearCount<1)||!earlier(r.firstClearedAt,m.sectionId))return false;
+          r.clearCount!=null&&(!Number.isSafeInteger(r.clearCount)||r.clearCount<1)||
+          !(earlier(r.firstClearedAt,m.sectionId)||e===1014&&r.cn1014FirstWin&&r.cn1014FirstWin.edition===e&&
+            r.cn1014FirstWin.user===uid&&r.cn1014FirstWin.quest===r.questBattleId&&earlier(r.cn1014FirstWin.at,m.sectionId)))return false;
        var l=stamp(r.lastClearedAt),f=stamp(r.firstClearedAt);
        return r.lastClearedAt==null||l&&l>=f&&(r.clearCount!==1||l===f);
-     }))return null;
+     })){
+    if(independent)independent[f]=true;
+    return null;
+  }
 
-  return {front:f,rear:b,last:chain?last:b,win:winningQuest,uid:uid};
+  return {front:f,rear:b,last:chain?last:b,step:step,win:winningQuest,uid:uid};
  }
- function storyClockGate(p,c,time){
+ function storyClockGate(p,c,time,independent){
   var e=c.dailyTower.event.eventId;
   if(!serialDaily(e))return laterFrontClear(p,c,time);
-  var first=(4000+e)*100+1,last=first+(e===1091?1:e===1108?4:e===1011?6:7);
-  for(var id=first;id<last;id++){var v=laterFrontClear(p,c,time,id);if(v)return v;}
+  var first=serialFirst(e),last=serialLast(e),step=serialStep(e);
+  for(var id=first;id<last;id+=step){var v=laterFrontClear(p,c,time,id,independent);if(v)return v;}
   return null;
  }
  function pairedStoryPage(p,c,time,model){
-  var v=storyClockGate(p,c,time);
+  var independent={},v=storyClockGate(p,c,time,independent),e=c.dailyTower.event.eventId,
+      challenge=firstChallengeTab(e),header=challenge&&laterFrontClear(p,c,time,challenge);
+  // A dated earlier win in a later section is independent evidence. Do not let
+  // the old Christmas page filter contradict the admission check on mixed saves.
+  if(e===1010)christmas1010ArchiveHeader(model,c,p.state,time,independent);
   model.userSectionList=model.userSectionList.filter(function(r){
-    if(serialDaily(c.dailyTower.event.eventId))delete r.cnSequentialDailyFirst;else delete r.cnPairStoryFirst;if(!v)return true;
+    // Challenge 11 is independently dated. The original list stops after the
+    // first uncleared battle, so never project a loss to change a caption.
+    if(challenge){
+      delete r.cnEarlierChallengeCaption;
+      if(header&&r.sectionId===header.front)r.cnEarlierChallengeCaption=true;
+    }
+    if(serialDaily(e)||challenge===r.sectionId)delete r.cnSequentialDailyFirst;else delete r.cnPairStoryFirst;if(!v)return true;
     if(r.sectionId===v.front){r.cleared=false;delete r.clearedAt;}
-    return !(r.sectionId>=v.rear&&r.sectionId<=v.last);
+    return !(inStoryTail(v,r.sectionId));
   });
   if(!v)return;
   model.userQuestBattleList=model.userQuestBattleList.filter(function(r){
-    var q=c.tables.questBattle[r.questBattleId];if(!q||q.eventId!==c.dailyTower.event.eventId)return true;
-    if(q.sectionId>=v.rear&&q.sectionId<=v.last)return false;
+    var q=c.tables.questBattle[r.questBattleId];if(!q||q.eventId!==e)return true;
+    if(inStoryTail(v,q.sectionId))return false;
     if(v.win!==null&&r.questBattleId===v.win){
+      if(e===1014)delete r.cn1014FirstWin;
       r.cleared=false;r.rewardDone=false;r.clearCount=0;r.maxDamage=0;
       delete r.firstClearedAt;delete r.lastClearedAt;delete r.clearedAt;
       for(var i=1;i<=3;i++)r['missionStatus'+i]=q['mission'+i]==='NONE'?'NONE':'NON_CLEAR';
     }return true;
   });
+ }
+ // The original shop link needs a non-empty route parameter. These two
+ // recovered primary shelves already exist under local IDs. Do not select
+ // the ticket shelf, infer an ID from the calendar, or open a closed store.
+ function bindDailyShop(e,c,time){
+  if(e.shopId!=null||e.viewParameterMap&&e.viewParameterMap.BUTTON_LINK)return;
+  var id=e.eventId===1033?180180821:e.eventId===1120?181120001:0;
+  if(!id||!c.shops||!Array.isArray(c.shops.shopList))return;
+  var coin='EVENT_DAILYTOWER_'+e.eventId+'_EXCHANGE_1';
+  var hits=c.shops.shopList.filter(function(s){return s.shopId===id||s.itemId===coin;});
+  if(hits.length!==1)return;
+  var s=hits[0];
+  if(s.shopId!==id||s.itemId!==coin||!Array.isArray(s.shopItemList)||!s.shopItemList.length)return;
+  if(!s.shopItemList.every(function(o){return o.shopId===id&&o.needItemId===coin;}))return;
+  if(s.shopItemList.some(function(o){return o.startAt<=time&&(time<o.endAt||
+    e.eventId===1120&&time===o.endAt&&o._offlineOriginalCampaign==='jp-attribute-coin-shops-2020-21');}))e.shopId=id;
  }
  function top(p,c,time){
   check(enabled(c)&&active(p,c,time),'daily_tower_not_open');var d=c.dailyTower,s=p.state;
@@ -475,9 +630,8 @@
       model.cnOfflineQuestItemAcquisition={policy:'offline-event-key-acquisition-v1',eventId:d.event.eventId,itemId:gate,
         message:'本关使用「'+item.name+'」。活动期间通关实际消耗AP的主线等常驻关卡可获得此道具；首通免AP的场次不掉票。基础掉落采用离线参考分布。'};
   }
-  if(d.event.eventId===1010)christmas1010ArchiveHeader(model,c,s,time);
   if(d.event.eventId===1093)festival1093Page(p,c,time,model);
-  if(serialDaily(d.event.eventId)||datedStoryPair(d.event.eventId)||d.event.eventId>=1134&&d.event.eventId<=1137)pairedStoryPage(p,c,time,model);
+  if(firstChallengeTab(d.event.eventId)||serialDaily(d.event.eventId)||datedStoryPair(d.event.eventId)||d.event.eventId>=1134&&d.event.eventId<=1137)pairedStoryPage(p,c,time,model);
   // Compare complete original identity, but only decorate this detached, already-open page row.
   var ownedTail=c.dailySelectionEarlyTailDisplay&&c.dailySelectionEarlyTailDisplay[d.event.eventId],uid=s.gameUser.userId;
   model.userQuestBattleList.forEach(function(u){delete u.cnOriginalQuestClearId;if(d.event.eventId===1030)delete u.cnRibbon1030PastWin;if(d.event.eventId===1057 && u.questBattleId===50571010)delete u.cnUi1057OriginalFinish;});
@@ -498,6 +652,7 @@
     if(d.event.eventId===1057&&a[0]===5057110&&a[1]===50571010&&a[2]===505710&&a[4]===10&&ui1057OriginalFinish(model,r,u,uid))u.cnUi1057OriginalFinish=true;
    });
   }
+  bindDailyShop(model.eventList[0],c,time);
   applyHistoricalChallengeHeader(model,s,c);return model;
  }
  function admit(p,c,params,time){
@@ -505,10 +660,14 @@
   if(p.battleSession)return;
   check(sectionOpen(p,c,time,c.tables.questBattle[params.questBattleId].sectionId),'daily_tower_battle_not_open');
   var q=c.tables.questBattle[params.questBattleId];
-  if(q.eventId===1093&&festival1093Normal(q.sectionId))check(q.sectionId<=festival1093View(p,c,time).cut,'daily_tower_battle_not_open');
+  if(q.eventId===1093&&festival1093Normal(q.sectionId)){
+    var fv1093=festival1093View(p,c,time);
+    check(q.sectionId<=fv1093.cut,'daily_tower_battle_not_open');
+    check(q.sectionIndex!==2||!fv1093.lateFirst[q.sectionId*10+1],'quest_locked');
+  }
   if(serialDaily(q.eventId)&&q.questBattleType==='NORMAL'){
     var boundary=storyClockGate(p,c,time);
-    if(boundary)check(!(q.sectionId>=boundary.rear&&q.sectionId<=boundary.last),'daily_tower_battle_not_open');
+    if(boundary)check(!(inStoryTail(boundary,q.sectionId)),'daily_tower_battle_not_open');
   }
   if((datedStoryPair(q.eventId)||q.eventId>=1134&&q.eventId<=1137)&&q.sectionId===(4000+q.eventId)*100+20)check(!laterFrontClear(p,c,time),'daily_tower_battle_not_open');
   if(q.cnSeasideKeyCost||q.cnDailyTowerKeyCost){var balance=keyBalance(p,c.dailyTower);check(balance&&balance.quantity>=q.needItemNum,'daily_tower_insufficient_key');}

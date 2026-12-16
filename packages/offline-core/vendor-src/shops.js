@@ -192,6 +192,13 @@
     var out={};Object.keys(source).forEach(function(k){
       if(k!=='_offlineTrainingEventId'&&k!=='_offlineRewards'&&k!=='_offlinePeriod'&&k!=='_offlineContentEra'&&k!=='_offlineOriginalCampaign')out[k]=source[k];
     });if(localFragment(source))out.name=source.name+'（本地补全）';
+    // Reuse published Chinese names: shopItemList 51/52 and pieceList 1779.
+    // Only the response copy is changed. Preserve the original offer and ledger.
+    if(source.shopId===3&&source.needItemId==='YELL'){
+      if(source.id===34025&&source.shopItemType==='ITEM'&&source.genericId==='CURE_BP'&&out.name==='BP回復薬1個')out.name='BP回复药1个';
+      else if(source.id===34026&&source.shopItemType==='ITEM'&&source.genericId==='CURE_AP'&&out.name==='AP回復薬1個')out.name='AP回复药1个';
+      else if(source.id===1931779001&&source.shopItemType==='PIECE'&&source.genericId==='1779'&&out.name==='誰も知らない、私たちの記録')out.name='无人知晓的，我们的记录';
+    }
     sourceBoundOfferIcon(source,out);return pageCopy(out);
   }
   function page(p,c,ms){

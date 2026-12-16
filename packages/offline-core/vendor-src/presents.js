@@ -113,7 +113,7 @@
           insert('userCharaList',{userId:owner,charaId:cid,bondsTotalPt:0,userCardId:uid,lbItemNum:0,visualizable:true,commandVisualType:'CHARA',commandVisualId:card.miniCharaNo,live2dId:'00',createdAt:time,addendAttack:0,addendDefense:0,addendHp:0,addendAccelBonus:0,addendBlastBonus:0,addendChargeBonus:0,emotionSkillList:[]},'charaId');unlock(cid,rule);
         }return a;
   }
-  function receive(saved,c,params,ms,hydrate,contentTime){
+  function receive(saved,c,params,ms,hydrate,contentTime,copyForWrite){
     check(!saved.profile.battleSession,'battle_in_progress');var time=stamp(ms),all=params.receiveType==='ALL';
     check(Object.keys(params).every(function(k){return ['receiveType','presentId','_offlinePresentToken','timeStamp'].indexOf(k)>=0;}),'unexpected_present_parameter');
     var ids,key;
@@ -126,7 +126,7 @@
     if(all){check(params._offlinePresentToken===token(saved.profile,rows),'stale_present_snapshot');ids=rows.map(function(r){return r.id;});}
     check(ids.length>0,'no_receivable_presents');var selected=ids.map(function(id){var found=rows.filter(function(r){return r.id===id;});check(found.length===1,'present_missing_expired_or_received');return found[0];});
     selected.forEach(function(r){validateReward(c,rewardOf(r));});
-    var p=clone(saved.profile),s=p.state,b=box(p),owner=s.gameUser.userId,delta={},animations=[];
+    var p=(typeof copyForWrite==='function'?copyForWrite:clone)(saved.profile),s=p.state,b=box(p),owner=s.gameUser.userId,delta={},animations=[];
     function remember(k,row,id){var list=delta[k]||(delta[k]=[]);if(!list.some(function(x){return x[id]===row[id];}))list.push(row);}
     selected.forEach(function(r){var kind=r.presentType,n=r.quantity,row,k,idKey,id;
       if(kind==='RICHE'){s.gameUser.riche=add(s.gameUser.riche,n);delta.gameUser=s.gameUser;}

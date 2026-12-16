@@ -39,7 +39,7 @@
  function replayConditions(p,r){if(!r.replay)return [];var rule=r.replay,item=owned(p,'userItemList','itemId',rule.itemId),state=progress(p,r.point.eventId,false),alts=state?state.alternatives:{},rows=[{description:'收集'+rule.quantity+'个角色碎片',cleared:!!item&&item.quantity>=rule.quantity,operand:false}];if(rule.onceAlternatives)rows.push({description:'已经完成过一次分支选择',cleared:rule.onceAlternatives.some(function(a){return Number(alts[a]||0)>0;}),operand:false});if(rule.anyClearedQuestIds)rows.push({description:'通关已选择分支的后续关卡（任意一条）',cleared:rule.anyClearedQuestIds.some(function(q){return cleared(p,q);}),operand:false});return rows;}
  function replay(p,r){return replayConditions(p,r).every(function(x){return x.cleared;});}
  function status(p,d,r){var q=r.point.questBattleId,s=progress(p,d.event.eventId,false);if(!available(p,d,r))return 'HIDE';if(!cleared(p,q))return 'NEW';if(r.point.branch)return s&&s.pending&&s.pending.questBattleId===q?'CLEAR':replay(p,r)?'AGAIN':'DISABLE';return 'CLEAR';}
- function project(p,c,t,stamp,ownedProjection){if(!enabled(c))return p;if(!ownedProjection)p=copy(p);
+ function project(p,c,t,stamp,ownedProjection,findQuest){if(!enabled(c))return p;if(!ownedProjection)p=copy(p);
   var s=p.state;
   // Per-project only: retain strict typed IDs and defer owner/duplicate checks
   // until the original lookup. Non-string/number IDs keep exact filter semantics.
@@ -50,6 +50,9 @@
    var token=projectKey(id),rows=s[list]||[];
    if((list!=='userSectionList'&&list!=='userQuestBattleList')||token===null||!Array.isArray(rows)){
     var found=(s[list]||[]).filter(function(x){return x[key]===id;});return {first:found[0],count:found.length};
+   }
+   if(findQuest&&list==='userQuestBattleList'){
+    var matches=findQuest(rows,id);return {first:matches[0],count:matches.length};
    }
    var index=projectIndexes[list];
    if(!index){index=projectIndexes[list]=Object.create(null);rows.forEach(function(row){rememberProjectRow(list,key,row);});}

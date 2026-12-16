@@ -36,6 +36,30 @@
             return JSON.parse(buf.join(''));
           }finally{host.releasePatrol(t);}
         }
+        // On these read-only selection pages the CN JSON parser replaces master
+        // names/titles/messages by ID, before the page can check its source.
+        // Capture just the original fields in the reviver, before localization.
+        // No profile writes, no changes to the localized response fields.
+        if(method==='GET' && /^\/magica\/api\/page\/EventAccomplishTop(?:\?|$)/.test(url)){
+          return JSON.parse(host.dispatch(method,url,raw),function(key,value){
+            if(key!==''||!value||value.status!==200||!value.body)return value;
+            var p=value.body,c=p.offlineHistoricalAccomplish||p.offlineAccomplishSelection;
+            if(!c||!Array.isArray(p.userSectionList)||
+               !(c.schema==='historical-accomplish-native-display/v1'&&c.selectionOnly===true&&[1042,1085,1106].indexOf(c.eventId)>=0||
+                 c.schema==='accomplish-selection-page/v1'&&c.eventId===1027&&c.readOnly===true))return value;
+            var originals={};
+            p.userSectionList.forEach(function(row){
+              var s=row&&row.section;
+              if(!s||s.eventId!==c.eventId||s.sectionId!==row.sectionId||typeof s.sectionId!=='number')return;
+              var fields=originals[s.sectionId]={};
+              if(s.charaName!==undefined)fields.n=s.charaName;
+              if(s.title!==undefined)fields.t=s.title;
+              if(s.message!==undefined)fields.m=s.message;
+            });
+            c.cnSelectionOriginals=originals;
+            return value;
+          });
+        }
         return JSON.parse(host.dispatch(method,url,raw));
       }};
       var connected={profileId:meta.body.profileId,kind:meta.body.kind,revision:meta.body.revision,

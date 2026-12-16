@@ -128,8 +128,17 @@
       if(a.length)a[0].canPlay=available;
       else if(available)sections.push({userId:uid,sectionId:id,canPlay:true,cleared:false,createdAt:accountTime});
     });
-    w.questIds.forEach(function(id){var a=quests.filter(function(x){return x.questBattleId===id;}),q=c.tables.questBattle[String(id)];check(a.length<=1,'duplicate_witch_quest');
-      if(!a.length&&sectionOpen(s,c,w,time,q.sectionId))quests.push({userId:uid,questBattleId:id,cleared:false,missionStatus1:'NON_CLEAR',missionStatus2:'NON_CLEAR',missionStatus3:'NON_CLEAR',rewardDone:false,clearCount:0,maxDamage:0,createdAt:accountTime});
+    // mapRules already proved that the catalog IDs are distinct positive
+    // integers. Count just those IDs, not the entire save, once per instance.
+    // Ownership still covers every row. Report duplicates in catalog order.
+    var counts=Object.create(null);
+    w.questIds.forEach(function(id){counts[id]=0;});
+    quests.forEach(function(row){
+      var id=row.questBattleId;
+      if(typeof id==='number'&&counts[id]!==undefined)counts[id]++;
+    });
+    w.questIds.forEach(function(id){var q=c.tables.questBattle[String(id)];check(counts[id]<=1,'duplicate_witch_quest');
+      if(counts[id]===0&&sectionOpen(s,c,w,time,q.sectionId))quests.push({userId:uid,questBattleId:id,cleared:false,missionStatus1:'NON_CLEAR',missionStatus2:'NON_CLEAR',missionStatus3:'NON_CLEAR',rewardDone:false,clearCount:0,maxDamage:0,createdAt:accountTime});
     });s.userSectionList=sections;s.userQuestBattleList=quests;return p;
   }
     // Admit only a normal main/awakening quest or a matching saved session/receipt.

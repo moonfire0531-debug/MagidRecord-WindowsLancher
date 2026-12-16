@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* SPDX-License-Identifier: GPL-3.0-only */
 /**
- * One-way importer from the frozen upstream Android baseline (MAGIA_android_1.7.7)
+ * One-way importer from the frozen upstream Android baseline (MAGIA_android_1.8.2)
  * into MAGIA-Windows:
  *   - Open-source business code -> packages/* (Git-tracked, zero-intrusion mirror)
  *   - Closed-source game/APK runtime assets -> runtime-assets/ (strictly .gitignored)
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const DEFAULT_SOURCE = process.env.MAGIA_ANDROID_SOURCE || 'E:\\Users\\moonfire\\OtherProjects\\MAGIA_android_1.7.7';
+const DEFAULT_SOURCE = process.env.MAGIA_ANDROID_SOURCE || 'E:\\Users\\moonfire\\OtherProjects\\MAGIA_android_1.8.2';
 const MANIFEST_PATH = path.join(REPO_ROOT, 'runtime-assets', 'import-manifest.json');
 
 function parseArgs(argv) {
@@ -141,7 +141,7 @@ function importOpenSourceCode(sourceDir, opts) {
     copyIfExistsFile(path.join(sourceDir, name), path.join(REPO_ROOT, name), opts, stats);
   }
 
-  // 2. offline/src (83 modules) + read-compact-catalog.js + modules.json + LICENSE.scope.md
+  // 2. offline/src (84 modules) + read-compact-catalog.js + modules.json + LICENSE.scope.md
   const vendorSrcDst = path.join(REPO_ROOT, 'packages', 'offline-core', 'vendor-src');
   copyDirRecursive(path.join(offlineDir, 'src'), vendorSrcDst, opts, stats);
   copyFileIncremental(
@@ -259,8 +259,22 @@ function importRuntimeAssets(sourceDir, apkDir, opts) {
     stats
   );
 
-  // 2. APK assets/magia/shared-localization/, diary-banners/, offline-overlay/
-  for (const sub of ['shared-localization', 'diary-banners', 'offline-overlay']) {
+  // 1b. Clean up legacy APK files removed upstream in 1.8.2 so higher-priority
+  // layers do not shadow newer frontend-supplement/ overrides.
+  const removedUpstreamApkRelPaths = [
+    path.join('assets', 'magia', 'offline', 'frontend', 'js', 'event', 'branch', 'LostRecordMap.js'),
+  ];
+  for (const relPath of removedUpstreamApkRelPaths) {
+    const srcCandidate = path.join(apkDir, relPath);
+    const dstCandidate = path.join(apkExtractedDst, relPath);
+    if (!fs.existsSync(srcCandidate) && fs.existsSync(dstCandidate)) {
+      fs.unlinkSync(dstCandidate);
+      console.log(`[import-android-assets] Removed stale APK file: ${relPath}`);
+    }
+  }
+
+  // 2. APK assets/magia/shared-localization/, diary-banners/, offline-overlay/, story-studio/
+  for (const sub of ['shared-localization', 'diary-banners', 'offline-overlay', 'story-studio']) {
     const srcSub = path.join(apkDir, 'assets', 'magia', sub);
     if (fs.existsSync(srcSub)) {
       copyDirRecursive(srcSub, path.join(apkExtractedDst, 'assets', 'magia', sub), opts, stats);
@@ -310,6 +324,7 @@ function importRuntimeAssets(sourceDir, apkDir, opts) {
     ['frontend-supplement', path.join(offlineDir, 'frontend-supplement')],
     ['patrol-frontend', path.join(offlineDir, 'patrol-frontend')],
     ['frontend-patches', path.join(offlineDir, 'frontend-patches')],
+    ['memoria-archive-original', path.join(offlineDir, 'memoria-archive-original')],
     ['data', path.join(offlineDir, 'data')],
     ['localization', path.join(offlineDir, 'localization')],
     ['recovered-resources', path.join(offlineDir, 'recovered-resources')],
@@ -392,8 +407,16 @@ function buildKeyHashes(sourceDir, apkDir) {
       src: path.join(sourceDir, 'offline', 'src', 'offline-service.js'),
     },
     {
+      rel: 'packages/offline-core/vendor-src/group-battle-missions.js',
+      src: path.join(sourceDir, 'offline', 'src', 'group-battle-missions.js'),
+    },
+    {
       rel: 'packages/offline-core/vendor-src/read-compact-catalog.js',
       src: path.join(sourceDir, 'offline', 'tools', 'read-compact-catalog.js'),
+    },
+    {
+      rel: 'runtime-assets/apk-extracted/assets/magia/story-studio/story-editor/studio.js',
+      src: path.join(apkDir, 'assets', 'magia', 'story-studio', 'story-editor', 'studio.js'),
     },
   ];
 

@@ -219,11 +219,40 @@
   // 1123: a cleared 6-1 difficulty can expose the second half, but a later
   // first clear, or a different area in this same owner's import, is not that win.
   // A later replay does not erase an already witnessed first clear.
+  // 1123 has three independent witnesses (point, section, difficulty).
+  // An undated legacy flag is not a licence to ignore a date on that same row.
+  function existedAtMap(r){return !r||r.createdAt==null||completedBy(r.createdAt,null);}
+  function flowerRowWin(r,lo){
+   if(!r||!existedAtMap(r))return false;
+   if(r.clearedAt==null)return true;
+   if(!completedBy(r.clearedAt,lo))return false;
+   var b=recordedMapInstant(r.createdAt),w=recordedMapInstant(r.clearedAt);
+   return !b||b[0]<w[0]||b[0]===w[0]&&b[1]<=w[1];
+  }
+  // Existing detail pages only: current rank, not the last state of all three.
+  // Never turn a later replay into an early victory or cancel an earlier dated win.
+  function mapRankAt(m,q,index){
+   if(!q||!existedAtMap(q)||q.sectionId!=null&&q.sectionId!==m.s||
+      q.sectionIndex!=null&&q.sectionIndex!==index+1||
+      q.questBattle&&(q.questBattle.userId!=null&&q.questBattle.userId!==owner||
+        q.questBattle.sectionIndex!=null&&q.questBattle.sectionIndex!==index+1))return {};
+   if(q.cleared!==true)return q;
+   var first=q.firstClearedAt!=null?q.firstClearedAt:q.clearedAt,last=q.lastClearedAt;
+   if(first==null&&last==null)return q;
+   var lo=m.l&&cut?cut:start,win=first!=null?first:last,unknown={canPlay:q.canPlay};
+   if(q.canPlay!=null&&q.canPlay!==true||q.clearCount!=null&&(!Number.isSafeInteger(q.clearCount)||q.clearCount<1)||
+      !completedBy(win,lo))return unknown;
+   var b=recordedMapInstant(q.createdAt),w=recordedMapInstant(win),l=recordedMapInstant(last);
+   function cmp(a,z){return a[0]-z[0]||a[1]-z[1];}
+   if(b&&cmp(b,w)>0||last!=null&&(!l||cmp(l,w)<0||q.clearCount===1&&cmp(l,w)!==0))return unknown;
+   return q;
+  }
   function flowerSixIdentity(q,i){return !!q&&q.questBattleId===5123201+i&&(q.sectionId==null||q.sectionId===512320)&&(q.sectionIndex==null||q.sectionIndex===i+1)&&(!q.questBattle||q.questBattle.sectionIndex==null||q.questBattle.sectionIndex===i+1);}
   function flowerSixWin(q,index){
    if(!flowerSixIdentity(q,index)||q.cleared!==true||q.canPlay!=null&&q.canPlay!==true||
       q.clearCount!=null&&(!Number.isSafeInteger(q.clearCount)||q.clearCount<1))return false;
-   var f=q.firstClearedAt,l=q.lastClearedAt;
+   if(mapRankAt(db1129[61],q,index).cleared!==true)return false;
+   var f=q.firstClearedAt!=null?q.firstClearedAt:q.clearedAt,l=q.lastClearedAt;
    if(f!=null&&!completedBy(f,start)||l!=null&&!recordedMapTime(l,f!=null?end:stamp,start))return false;
    if(f!=null&&l!=null){
     // Both values already passed the strict civil/ISO/offset range checks.
@@ -236,12 +265,13 @@
    return true;
   }
   var afterSix=false,sixQuestWon=false;
-  if(edition===1123&&sections[512320]&&sections[512320].canPlay===true&&ids[61]&&(ids[61].sectionId==null||ids[61].sectionId===512320)&&allIds[61]===1&&['NEW','CLEAR'].indexOf(ids[61].status)>=0){
+  if(edition===1123&&sections[512320]&&existedAtMap(sections[512320])&&sections[512320].canPlay===true&&ids[61]&&(ids[61].sectionId==null||ids[61].sectionId===512320)&&allIds[61]===1&&['NEW','CLEAR'].indexOf(ids[61].status)>=0){
    var edge=db1129[61],q6=edge.q.map(function(k){return quests[k];});
    // The contemporary 1123 recording shows 7-1 NEW with only the first 6-1 diamond lit.
    // Later difficulties may have no row in a partial save. Null denotes a rejected/conflicting row, not an absent one.
    sixQuestWon=q6.every(function(q){return q!==null;})&&q6.some(function(q,i){return (i===0||q&&q.canPlay===true)&&flowerSixWin(q,i);});
-   afterSix=sixQuestWon||q6.every(Boolean)&&(ids[61].status==='CLEAR'||sections[512320].cleared===true||q6.some(flowerSixWin));}
+   afterSix=sixQuestWon||q6.every(Boolean)&&(ids[61].status==='CLEAR'&&flowerRowWin(ids[61],start)||
+     sections[512320].cleared===true&&flowerRowWin(sections[512320],start)||q6.some(flowerSixWin));}
   // 1123's publisher opens the later chapter after ANY 6-1 difficulty.
   // A dated, owned win can survive an import without the map point. This
   // attests access to 6-1, not that its area mission or any other rank cleared.
@@ -249,7 +279,7 @@
   function recoveredFlowerSix(){
     if(edition!==1123||partial||allIds[61])return false;
     var m=db1129[61],sec=sections[512320];
-    if(!m||m.s!==512320||m.q.length!==3||!sec||sec.userId!==owner||sec.canPlay!==true||
+    if(!m||m.s!==512320||m.q.length!==3||!sec||!existedAtMap(sec)||sec.userId!==owner||sec.canPlay!==true||
        sec.section&&sec.section.userId!=null&&sec.section.userId!==owner)return false;
     // A disagreeing own point or nested identity is not an absent point.
     if(rows('userEventSingleRaidPointList').some(function(x){if(!x||otherPlayer(x))return false;
@@ -317,7 +347,96 @@
    }
    return sparse&&owned;
   }
+  // Only new, owned 1096 chapter-one receipts carry paired civil/receipt times.
+  // Genuine event-era native dates are preferred. Unpaired legacy saves are not migrated.
+  function nano1096Time(x,kind,noReplay){
+    if(edition!==1096||!x||x.eventId!==1096||x.userId!==owner||!x.point)return null;
+    var pid=x.pointId,born=kind==='openedNext',source=born?(pid===12?11:pid===21?12:pid===22?21:0):pid;
+    if(source!==11&&source!==12&&source!==21||source===21&&kind==='objective'||x.point.sectionId!==({11:509601,12:509602,21:509604,22:509605})[pid])return null;
+    var base=profile.offlineNanoha1096First,ledger=source===11?base:base&&(source===12?base.area12:base.area21),from=ids[source];
+    if(!base||base.owner!==owner||base.policy!=='nanoha-first-v1'||!ledger||ledger.owner!==owner||
+       source===12&&ledger.policy!=='area12-damage-v1'||source===21&&ledger.policy!=='area21-kills-v1'||!from||from.userId!==owner||from.eventId!==1096||!from.point||
+       from.point.sectionId!==({11:509601,12:509602,21:509604})[source])return null;
+    var nativeTime=kind==='firstClear'?x.clearedAt:born?x.createdAt:x.completedAt;
+    if(recordedMapTime(nativeTime,end,start))return nativeTime;
+    var w=ledger.cn1096MapTimes&&ledger.cn1096MapTimes[kind];
+    function stampOK(v,requireStart){
+     if(!v||v.event!==1096||v.owner!==owner||v.point!==pid||typeof v.receipt!=='string'||!recordedMapInstant(v.receipt))return false;
+     if(!requireStart&&recordedMapTime(v.at,end,start))return true;
+     if(!(source===11?v.paidQuest===5096011:source===12?v.paidQuest===5096021:v.paidQuest>=5096041&&v.paidQuest<=5096043)||
+        typeof v.paidId!=='string'||!v.paidId||!Number.isSafeInteger(v.selected)||!Number.isSafeInteger(v.anchor)||
+        !Number.isSafeInteger(v.wallMs)||v.wallMs<v.selected)return false;
+     var ms=v.anchor+(v.wallMs-v.selected);return Number.isSafeInteger(ms)&&ms>=Date.UTC(2020,3,22,17)&&ms<Date.UTC(2100,0,1)&&
+       v.wallMs>=0&&v.wallMs<Date.UTC(2100,0,1)&&Clock.format(v.wallMs)===v.receipt&&Clock.format(ms)===v.at;
+    }
+    if(!stampOK(w,false))return null;
+    if(born){if(ledger.next!==true||from.point.connectPointId!==pid||w.receipt!==from.clearedAt&&w.receipt!==from.completedAt)return null;}
+    else if(w.receipt!==nativeTime)return null;
+    if(kind==='objective'&&(from.missionCount!==(source===11?8:32000)||ledger.count!==from.missionCount))return null;
+    var rp=w.replay;
+    return !noReplay&&stampOK(rp,true)&&recordedMapTime(rp.at,end,start)&&rp.at<w.at&&rp.receipt>=w.receipt?rp.at:w.at;
+  }
+  function nano1096Due(x){var at=nano1096Time(x,'objective'),a=profile.offlineNanoha1096First,ledger=x.pointId===11?a:a&&a.area12;return at?completedBy(at,start):!(ledger&&ledger.cn1096MapTimes&&Object.prototype.hasOwnProperty.call(ledger.cn1096MapTimes,'objective'));}
+  // 8-1 and 8-2 retain their own records. An adjacent point is not a clock.
+  // For a conflicting NEW, preserve the original projection (including rank).
+  function jeanneEntryConsistent(m,x,q){
+   if(!x||x.status!=='NEW'||(m!==db1129[81]&&m!==db1129[82]))return true;
+   var sec=sections[m.s];
+   function same(row){
+    return row&&(row.userId==null||row.userId===owner)&&
+     (row.eventId==null||row.eventId===edition)&&(row.sectionId==null||row.sectionId===m.s);
+   }
+   function aligned(row){
+    return same(row)&&(row.clearCount==null||row.clearCount===0)&&row.completed!==true&&
+     row.rewardDone!==true&&row.cleared!==true&&
+     row.missionStatus1!=='CLEARED'&&row.missionStatus2!=='CLEARED'&&row.missionStatus3!=='CLEARED';
+   }
+   // The edition includes its final civil second. Playback still compares
+   // the exact instant, including any nonzero fractional tail.
+   function localDate(v){return v==null||recordedMapTime(v,stamp,cut)||archivePendingMoment(v,stamp,cut,end);}
+   return aligned(x)&&same(sec)&&same(q)&&(!x.point||same(x.point))&&
+    (!sec.section||same(sec.section))&&(!q.questBattle||same(q.questBattle)&&
+      (q.questBattle.sectionIndex==null||q.questBattle.sectionIndex===1))&&
+    (q.sectionIndex==null||q.sectionIndex===1)&&
+    (sec.cleared!==false||aligned(sec))&&(q.cleared!==false||aligned(q))&&
+    localDate(sec.createdAt)&&localDate(q.createdAt);
+  }
+  // A corrupt timestamp is not a future timestamp. Preserve this rank's
+  // existing projection rather than suppressing a known win or playability.
+  function jeanneRankDates(q){
+   var a=recordedMapInstant(q.createdAt),f=recordedMapInstant(q.firstClearedAt),
+       c=recordedMapInstant(q.clearedAt),l=recordedMapInstant(q.lastClearedAt);
+   function after(x,y){return x&&y&&(x[0]>y[0]||x[0]===y[0]&&x[1]>y[1]);}
+   if(q.createdAt!=null&&!a||q.firstClearedAt!=null&&!f||q.clearedAt!=null&&!c||q.lastClearedAt!=null&&!l)return false;
+   // An uncleared rank still uses its own creation time, not a stray win field.
+   if(q.cleared!==true)return !!a;
+   if(after(a,f)||after(a,c)||after(a,l)||after(f,l)||after(c,l)||after(f,c))return false;
+   if(q.clearCount===1&&(after(l,f)||after(l,c)||after(c,f)))return false;
+   return !!(a||f||c||l);
+  }
+  function laterJeanneEntry(m,x){
+   if(!legendEdition||!x||x.status!=='NEW'||(m!==db1129[81]&&m!==db1129[82])||
+      m.q.length!==1||x.createdAt!=null||x.completedAt!=null||x.clearedAt!=null)return false;
+   var sec=sections[m.s],q=quests[m.q[0]];
+   return jeanneEntryConsistent(m,x,q)&&sec.canPlay===true&&q.canPlay===true&&
+    sec.cleared===false&&q.cleared===false&&sec.clearedAt==null&&q.clearedAt==null&&
+    q.firstClearedAt==null&&q.lastClearedAt==null&&!existedAtMap(sec)&&!existedAtMap(q);
+  }
   function savedStatus(x,m){
+   if(laterJeanneEntry(m,x))return null;
+   if(edition===1123&&x){
+    if(!existedAtMap(x)||!existedAtMap(sections[m.s]))return null;
+    if(x.status==='CLEAR'&&!flowerRowWin(x,m.l&&cut?cut:start))return null;
+   }
+   if(legendEdition&&ch1129[m.s]===m&&!existedAtMap(sections[m.s]))return null;
+   if(edition===1096&&x){
+    var opened=nano1096Time(x,'openedNext'),cleared=nano1096Time(x,'firstClear');
+    if(opened&&!completedBy(opened,start))return null;
+    if(x.status==='CLEAR'&&cleared&&!completedBy(cleared,start)){
+      // NEW only when that was the saved state immediately before this first win.
+      return cleared!==x.clearedAt?'NEW':null;
+    }
+   }
    // These archives store the latest point status, not necessarily the status at the selected time.
    // On Jeanne, a single remaining quest in 7-3 / 8-1 can also disprove an early CLEAR. Never fabricate NEW.
    if((legendEdition||edition===1129)&&x){
@@ -391,11 +510,11 @@
   // manufacture a boss progress record or override an independently saved one.
   if(edition===1096&&!allIds[13]&&!sections[509603]&&db1129[13]&&!db1129[13].q.some(function(id){return !!quests[id];})){
    var aa1096=profile.offlineNanoha1096First,p11=ids[11],p12=ids[12];
-   if(aa1096&&aa1096.owner===owner&&aa1096.count===8&&aa1096.area12&&aa1096.area12.owner===owner&&aa1096.area12.count===32000&&p11&&p12&&p11.completedAt&&p12.completedAt&&p11.missionCount===8&&p12.missionCount===32000&&out.some(function(q){return q.pointId===11;})&&out.some(function(q){return q.pointId===12;}))put(13,'NEW');
+   if(aa1096&&aa1096.owner===owner&&aa1096.count===8&&aa1096.area12&&aa1096.area12.owner===owner&&aa1096.area12.count===32000&&p11&&p12&&p11.completedAt&&p12.completedAt&&nano1096Due(p11)&&nano1096Due(p12)&&p11.missionCount===8&&p12.missionCount===32000&&out.some(function(q){return q.pointId===11;})&&out.some(function(q){return q.pointId===12;}))put(13,'NEW');
   }
   // The publisher allows ANY difficulty. The recording shows the first 7-1 marker; a partial save need not retain beginner. Do not
   // generate a mission result, other difficulty, encounter, reward, or profile write.
-  if(edition===1123&&admitLate&&sixQuestWon&&!partial&&!allIds[71]){
+  if(edition===1123&&admitLate&&sixQuestWon&&!partial&&!allIds[71]&&savedStatus(ids[61],db1129[61])){
    var seventh=db1129[71], nextSection=sections[seventh.s];
    var contrary=!!nextSection&&(nextSection.canPlay===false||nextSection.cleared===true);
    var later=function(record){return record&&(record.cleared===true||record.canPlay===true);};
@@ -429,14 +548,59 @@
     var ranks=legendNewRanks(c,x);if(ranks)legendRanks[k]=ranks;
     if(!sections[k]||sections[k].canPlay!==true||(!ranks&&!nanohaSavedLevels(c,x))){partial=true;return;}
     out.push({kind:'challenge',sectionId:c.s,pointId:x.pointId,area:c.a,x:x.point.pointX,y:x.point.pointY,status:savedStatus(x,c)});});
-  if(edition===1096&&any&&!sourcePartial){Object.keys(db1129).forEach(function(k){var v=db1129[k],z=sections[v.s];if(allIds[k]||!z||z.canPlay!==true||!['LARGE','SMALL'].includes(v.kind)||!nanohaSavedLevels(v,null)||!v.q.some(function(id){var q=quests[id];return !!q&&q.cleared===true&&q.canPlay!==false;}))return;put(k,'RECORDED');out[out.length-1].source='owned-cleared-quest';});
-   Object.keys(ch1129).forEach(function(id){var v=ch1129[id],z=sections[id];if(ownedC[id]!==undefined||!z||z.canPlay!==true||!nanohaSavedLevels(v,null)||!v.q.some(function(k){return !!quests[k]&&quests[k].cleared===true&&quests[k].canPlay!==false;}))return;
+  // 1096 only. Without a saved point, RECORDED must be justified by this
+  // owner's actual difficulty at the chosen clock, not a future lone last win.
+  // 0: no usable win; 1: retain the old rank; 2: won, later replay results unknown.
+  function recorded1096Win(m,id){
+   var q=quests[id],rank=m.q.indexOf(id)+1,b=q&&q.questBattle;
+   if(!q||q.cleared!==true||q.canPlay===false||q.userId!==owner||!rank||
+      q.sectionId!=null&&q.sectionId!==m.s||q.sectionIndex!=null&&q.sectionIndex!==rank||
+      q.canPlay!=null&&q.canPlay!==true||q.clearCount!=null&&(!Number.isSafeInteger(q.clearCount)||q.clearCount<1)||
+      b&&(b.userId!=null&&b.userId!==owner||b.sectionIndex!=null&&b.sectionIndex!==rank))return 0;
+   var first=q.firstClearedAt!=null?q.firstClearedAt:q.clearedAt,last=q.lastClearedAt;
+   if(first==null&&last==null)return 1; // keep the existing undated import path
+   var witness=first==null?last:first;
+   if(!completedBy(witness,start))return 0;
+   var win=recordedMapInstant(witness),born=recordedMapInstant(q.createdAt),replay=recordedMapInstant(last);
+   function cmp(a,b){return a[0]-b[0]||a[1]-b[1];}
+   if(q.createdAt!=null&&(!born||cmp(born,win)>0))return 0;
+   if(first!=null&&last!=null){
+    if(!replay||cmp(replay,win)<0||q.clearCount===1&&cmp(replay,win)!==0)return 0;
+    if(!completedBy(last,start))return 2;
+   }
+   return 1;
+  }
+  if(edition===1096&&any&&!sourcePartial){Object.keys(db1129).forEach(function(k){var v=db1129[k],z=sections[v.s];if(allIds[k]||!z||z.canPlay!==true||!['LARGE','SMALL'].includes(v.kind)||!nanohaSavedLevels(v,null)||!v.q.some(function(id){return recorded1096Win(v,id);}))return;put(k,'RECORDED');out[out.length-1].source='owned-cleared-quest';});
+   Object.keys(ch1129).forEach(function(id){var v=ch1129[id],z=sections[id];if(ownedC[id]!==undefined||!z||z.canPlay!==true||!nanohaSavedLevels(v,null)||!v.q.some(function(id){return recorded1096Win(v,id);}))return;
    out.push({kind:'challenge',sectionId:v.s,pointId:null,area:v.a,x:null,y:null,status:'RECORDED',source:'owned-cleared-quest'});});}
   var result={resultCode:'success',currentTime:stamp};result[capKey]={schema:'selection-map-'+edition+'/1',readOnly:true,eventId:edition,phase:late?2:1,mode:!any&&!partial?'opening':out.length?'saved':'incomplete',incomplete:partial,points:out};if(edition===1096||edition===1123||legendEdition){if(edition===1123)result[capKey].chapterSixClear=afterSix;else if(legendEdition)result[capKey].chapterSevenClear=afterSeven;out.forEach(function(point){
      var def=point.kind==='challenge'?ch1129[point.sectionId]:db1129[point.pointId];if(!any||!def)return;
-     if(edition===1096){var master=point.kind==='challenge'?ownedC[point.sectionId]:ids[point.pointId];if(master&&Number.isSafeInteger(master.missionCount)&&master.missionCount>=0)point.observedMissionCount=master.missionCount;if(master&&master.point&&point.kind==='challenge'&&['TOTAL_DAMAGE','ENEMY_COUNT','MAGIA_COUNT'].indexOf(master.point.missionType)>=0&&Number.isSafeInteger(master.point.missionRequiredCount)&&master.point.missionRequiredCount>0)point.observedObjective=[master.point.missionType,master.point.missionRequiredCount];}
+     if(edition===1096){
+       var master=point.kind==='challenge'?ownedC[point.sectionId]:ids[point.pointId];
+       if(master&&completedBy(nano1096Time(master,'objective')||master.completedAt,start))point.observedMissionComplete=true;
+       var first21=master&&point.pointId===21&&master.status==='CLEAR'&&nano1096Time(master,'firstClear',true);
+       if(master&&!(first21&&!completedBy(first21,start)&&master.missionCount>0&&!point.observedMissionComplete)&&(master.completedAt==null||point.observedMissionComplete)&&Number.isSafeInteger(master.missionCount)&&master.missionCount>=0)point.observedMissionCount=master.missionCount;
+       if(master&&master.point&&point.kind==='challenge'&&['TOTAL_DAMAGE','ENEMY_COUNT','MAGIA_COUNT'].indexOf(master.point.missionType)>=0&&Number.isSafeInteger(master.point.missionRequiredCount)&&master.point.missionRequiredCount>0)point.observedObjective=[master.point.missionType,master.point.missionRequiredCount];
+     }
      var seenRanks=legendRanks[def.s];if(seenRanks&&seenRanks.length<def.q.length)point.recordedChallengeRanks=seenRanks;
-     point.difficultyProgress=def.q.map(function(id,index){var q=quests[id]||{};if(legendEdition&&(def.s===gateId||def.s===db1129[81].s)&&q.cleared===true&&!legendResultPossible(def))q=(q.createdAt!=null&&!completedBy(q.createdAt,null)?{}:{canPlay:q.canPlay});if(sixFromSave&&point.sectionId===512320&&!sixLevels[index])q={};if(edition===1123&&point.sectionId===512320&&!flowerSixIdentity(q,index))q={};return {id:id,playable:typeof q.canPlay==='boolean'?q.canPlay:seenRanks&&seenRanks.indexOf(id)>=0?true:null,cleared:edition===1123&&point.sectionId===512320&&q.cleared===true&&!flowerSixWin(q,index)?null:typeof q.cleared==='boolean'?q.cleared:null};});});}return {status:200,body:result};
+     point.difficultyProgress=def.q.map(function(id,index){var q=quests[id]||{};if(legendEdition&&(def.s===gateId||def.s===db1129[81].s)&&q.cleared===true&&!legendResultPossible(def))q=(q.createdAt!=null&&!completedBy(q.createdAt,null)?{}:{canPlay:q.canPlay});if(sixFromSave&&point.sectionId===512320&&!sixLevels[index])q={};if(edition===1123&&point.sectionId===512320&&!flowerSixIdentity(q,index))q={};
+       // Project only dated ordinary ranks. Preserve the legacy undated rows.
+       if(edition===1123&&point.sectionId!==512320||legendEdition&&
+          (point.kind==='challenge'||jeanneRankDates(q)&&
+            jeanneEntryConsistent(def,ids[point.pointId],q)))q=mapRankAt(def,q,index);
+       var rank={id:id,playable:typeof q.canPlay==='boolean'?q.canPlay:seenRanks&&seenRanks.indexOf(id)>=0?true:null,cleared:edition===1123&&point.sectionId===512320&&q.cleared===true&&!flowerSixWin(q,index)?null:typeof q.cleared==='boolean'?q.cleared:null};
+       if(edition===1096&&q.cleared===true){
+         if(point.source==='owned-cleared-quest'){
+           var grade=recorded1096Win(def,id);
+           if(!grade){rank.cleared=null;rank.playable=null;return rank;}
+           if(grade===2)return rank;
+         }
+         var win=q.firstClearedAt||q.clearedAt;
+         if(win!=null&&!completedBy(win,start)){rank.cleared=null;return rank;}
+         rank.missions=[q.missionStatus1,q.missionStatus2,q.missionStatus3].map(function(v){return v==='CLEARED'?true:v==='NON_CLEAR'?false:null;});
+       }
+       return rank;
+     });});}return {status:200,body:result};
  }
  function display1129(p,m,u,i,t){return displayHistoricalRaid(p,m,u,i,t,1129,db1129,ch1129,'2021/03/22 16:00:00','2021/04/02 14:59:59','2021/03/26 17:00:00','offlineDependenceBlue');}
  var db1158={"11":{"jn":"万年桜のウワサ","jt":"｜ういの攻撃…＠弾かれた…？｜","cn":"｜忧的攻击……<br>被弹开了……？｜","name":"万年樱之谣","s":515801,"q":[5158011],"l":false,"c":1,"a":1,"i":"NEW","x":1690,"y":3712},"12":{"jn":"少女","jt":"不思議なところ…＠誰か、いませんか…？","cn":"好奇怪的地方……<br>有人在吗……？","name":"少女","s":515802,"q":[5158021],"l":false,"c":1,"a":2,"i":"HIDE","x":1566,"y":3636},"13":{"jn":"リズ・ホークウッド","jt":"この子…カトリーヌに＠似ている気がするけど…","cn":"这孩子……<br>感觉有点像凯瑟琳……","name":"莉兹·霍克伍德","s":515803,"q":[5158031],"l":false,"c":1,"a":3,"i":"HIDE","x":1412,"y":3752},"14":{"jn":"万年桜のウワサ","jt":"｜この敵は…＠なぜ、ここに…？｜","cn":"｜这个敌人……<br>为什么会在这里……？｜","name":"万年樱之谣","s":515804,"q":[5158041],"l":false,"c":1,"a":4,"i":"HIDE","x":1407,"y":3624},"21":{"jn":"環 うい","jt":"いきなり…＠襲いかかってくるなんて…","cn":"竟然……<br>突然就扑了过来……","name":"环忧","s":515805,"q":[5158051,5158052,5158053],"l":false,"c":2,"a":1,"i":"HIDE","x":1114,"y":3635},"22":{"jn":"少女","jt":"いま見えたのって…＠誰の記憶？","cn":"刚才看到的……<br>是谁的记忆？","name":"少女","s":515806,"q":[5158061],"l":false,"c":2,"a":2,"i":"HIDE","x":929,"y":3635},"23":{"jn":"環 うい","jt":"ここって…＠魔女の結界…だよね？","cn":"这里……<br>是魔女的结界……对吧？","name":"环忧","s":515807,"q":[5158071],"l":false,"c":2,"a":3,"i":"HIDE","x":874,"y":3469},"31":{"jn":"エリザ・ツェリスカ","jt":"仮面の姉妹などに＠後れは取りませんわ…！","cn":"我绝不会输给<br>那些戴面具的姐妹……！","name":"爱丽莎·瑟尔斯加","s":515808,"q":[5158081,5158082,5158083],"l":false,"c":3,"a":1,"i":"HIDE","x":760,"y":3790},"32":{"jn":"環 うい","jt":"あれって、神浜の魔女だよね…？＠どうしてここにいるんだろう","cn":"那是神滨的魔女吧……？<br>为什么会在这里呢？","name":"环忧","s":515809,"q":[5158091,5158092,5158093],"l":false,"c":3,"a":2,"i":"HIDE","x":393,"y":3790},"33":{"jn":"メリッサ・ド・ヴィニョル","jt":"花びらの記憶…？＠いったい何が見えたのでしょう？","cn":"花瓣的记忆……？<br>到底看到了什么呢？","name":"梅丽莎·德·维尼奥勒","s":515810,"q":[5158101],"l":false,"c":3,"a":3,"i":"HIDE","x":609,"y":3637},"34":{"jn":"万年桜のウワサ","jt":"｜ういに危害を加えるなら＠倒すのが私の役目｜","cn":"｜要是敢伤害忧，<br>打倒对方就是我的职责｜","name":"万年樱之谣","s":515811,"q":[5158111],"l":false,"c":3,"a":4,"i":"HIDE","x":415,"y":3469},"41":{"jn":"環 うい","jt":"あれがペレネルさん…？＠早く助けなきゃ…！","cn":"那就是佩尔内勒小姐……？<br>得快点救她……！","name":"环忧","s":515812,"q":[5158121,5158122,5158123],"l":false,"c":4,"a":1,"i":"HIDE","x":742,"y":3107},"42":{"jn":"少女","jt":"…………？＠いま見えたのって…？","cn":"…………？<br>刚才看到的是……？","name":"少女","s":515813,"q":[5158131],"l":false,"c":4,"a":2,"i":"HIDE","x":1026,"y":3107},"43":{"jn":"少女","jt":"私が…＠“乙女”だっていうの？","cn":"你是说……<br>我就是“圣女”？","name":"少女","s":515814,"q":[5158141],"l":false,"c":4,"a":3,"i":"HIDE","x":1322,"y":3107},"44":{"jn":"メリッサ・ド・ヴィニョル","jt":"天使様のお声がまた聞けて＠本当によかったです！","cn":"又能听见天使大人的声音，<br>真是太好了！","name":"梅丽莎·德·维尼奥勒","s":515815,"q":[5158151],"l":false,"c":4,"a":4,"i":"HIDE","x":1193,"y":2917},"45":{"jn":"環 うい","jt":"どうして桜子ちゃんまで＠召喚されちゃったのかな…？","cn":"为什么连小樱子<br>也被召唤来了呢……？","name":"环忧","s":515816,"q":[5158161],"l":false,"c":4,"a":5,"i":"HIDE","x":862,"y":2917},"46":{"jn":"万年桜のウワサ","jt":"｜生者の記憶から＠作られた魔女たち…＠…あれもそのひとつ？｜","cn":"｜由生者的记忆<br>制造出来的魔女们……<br>……那也是其中之一？｜","name":"万年樱之谣","s":515817,"q":[5158171],"l":false,"c":4,"a":6,"i":"HIDE","x":558,"y":3034},"51":{"jn":"コルボー","jt":"血みどろのなぶり合い…＠フフッ…期待してるぜ！","cn":"鲜血淋漓地互相折磨……<br>呵呵……我可是很期待啊！","name":"可鲁波","s":515818,"q":[5158181],"l":false,"c":5,"a":1,"i":"HIDE","x":319,"y":2486},"61":{"jn":"ラピヌ","jt":"お前も、お前も…＠みんなぶっ潰してやる!!","cn":"你也好，你也好……<br>我全都要打个稀巴烂！！","name":"拉皮努","s":515819,"q":[5158191],"l":false,"c":6,"a":1,"i":"HIDE","x":1586,"y":2392},"71":{"jn":"ミヌゥ","jt":"自ら舞台に上がるのは＠あまり好みではないのですが…","cn":"亲自登上舞台，<br>并不是我的喜好呢……","name":"米诺","s":515820,"q":[5158201],"l":false,"c":7,"a":1,"i":"HIDE","x":1586,"y":1856},"72":{"jn":"ラピヌ","jt":"殺す…＠必ず殺してやるっ!!","cn":"杀了你……<br>我一定要杀了你！！","name":"拉皮努","s":515821,"q":[5158211,5158212,5158213],"l":false,"c":7,"a":2,"i":"HIDE","x":1535,"y":1652},"73":{"jn":"ミヌゥ","jt":"ああ…＠偉大なるお母さま…","cn":"啊啊……<br>伟大的母亲大人……","name":"米诺","s":515822,"q":[5158221],"l":false,"c":7,"a":3,"i":"HIDE","x":1384,"y":1856},"74":{"jn":"万年桜のウワサ","jt":"｜未来の…私たちの記憶から＠この魔女たちは＠作り出されているというの？｜","cn":"｜难道这些魔女，<br>是由未来的……我们的记忆<br>创造出来的？｜","name":"万年樱之谣","s":515823,"q":[5158231],"l":false,"c":7,"a":4,"i":"HIDE","x":1302,"y":1491},"81":{"jn":"万年桜のウワサ","jt":"｜テレパシーは使えない…＠私だけ仲間外れ｜","cn":"｜用不了心灵感应……<br>只有我被排除在外｜","name":"万年樱之谣","s":515851,"q":[5158511],"l":true,"c":8,"a":1,"i":"HIDE","x":1352,"y":2780},"82":{"jn":"環 うい","jt":"未来が覆されたって＠…どういう意味？","cn":"未来被改写了，<br>……是什么意思？","name":"环忧","s":515852,"q":[5158521],"l":true,"c":8,"a":2,"i":"HIDE","x":1233,"y":2565},"83":{"jn":"メリッサ・ド・ヴィニョル","jt":"そう…私は確かに＠おふたりと一緒に旅をしたんです","cn":"是的……我确实<br>曾和两位一起旅行。","name":"梅丽莎·德·维尼奥勒","s":515853,"q":[5158531],"l":true,"c":8,"a":3,"i":"HIDE","x":1132,"y":2760},"84":{"jn":"万年桜のウワサ","jt":"｜私がここに来たのは＠偶然じゃなかったというの…？｜","cn":"｜难道说，我来到这里<br>并非偶然……？｜","name":"万年樱之谣","s":515854,"q":[5158541,5158542,5158543],"l":true,"c":8,"a":4,"i":"HIDE","x":1006,"y":2554},"85":{"jn":"環 うい","jt":"未来が魔女の世界に＠なってしまわないように＠頑張らなきゃ…！","cn":"为了不让未来<br>变成魔女的世界，<br>必须加油才行……！","name":"环忧","s":515855,"q":[5158551],"l":true,"c":8,"a":5,"i":"HIDE","x":1148,"y":2195},"91":{"jn":"エリザ・ツェリスカ","jt":"何人かかってこようが＠すべて撃ち抜いてみせますわ！","cn":"不管有多少人攻过来，<br>我都会把来犯者一一击穿！","name":"爱丽莎·瑟尔斯加","s":515856,"q":[5158561,5158562,5158563],"l":true,"c":9,"a":1,"i":"HIDE","x":887,"y":2740},"92":{"jn":"メリッサ・ド・ヴィニョル","jt":"いろはさんたちと会ったとき＠私はまだ、魔法少女では＠ありませんでした…","cn":"遇见彩羽小姐她们的时候，<br>我还不是<br>魔法少女……","name":"梅丽莎·德·维尼奥勒","s":515857,"q":[5158571],"l":true,"c":9,"a":2,"i":"HIDE","x":764,"y":2531},"93":{"jn":"タルト","jt":"未来からきたあなたたちが＠希望を届けてくれたんです","cn":"是来自未来的你们，<br>为我们带来了希望。","name":"塔鲁特","s":515858,"q":[5158581],"l":true,"c":9,"a":3,"i":"HIDE","x":794,"y":2350},"94":{"jn":"万年桜のウワサ","jt":"｜いろはとういを未来に帰すまで＠負けるわけにはいかない｜","cn":"｜在把彩羽和忧送回未来之前，<br>我绝不能输｜","name":"万年樱之谣","s":515859,"q":[5158591],"l":true,"c":9,"a":4,"i":"HIDE","x":520,"y":2078},"101":{"jn":"タルト","jt":"あの魔女は…いろはさんたちの＠時代から来たというのですか？","cn":"你是说……那只魔女，<br>来自彩羽小姐她们的时代吗？","name":"塔鲁特","s":515860,"q":[5158601,5158602,5158603],"l":true,"c":10,"a":1,"i":"HIDE","x":1028,"y":1828},"102":{"jn":"環 うい","jt":"タルトさんたちが＠元の世界に帰るまで…＠わたしたちが食い止めなきゃ！","cn":"在塔鲁特小姐她们<br>回到原来的世界之前……<br>我们必须挡住敌人！","name":"环忧","s":515861,"q":[5158611],"l":true,"c":10,"a":2,"i":"HIDE","x":793,"y":1690},"103":{"jn":"タルト","jt":"あれが天国の扉…＠このまま駆け抜けます！","cn":"那就是天堂之门……<br>就这样一口气冲过去！","name":"塔鲁特","s":515862,"q":[5158621],"l":true,"c":10,"a":3,"i":"HIDE","x":1000,"y":1486},"111":{"jn":"エリザ・ツェリスカ","jt":"イザボーのもとに仕える侍女…＠意思を失ったお人形さんですわね","cn":"侍奉伊莎贝拉的侍女……<br>真是失去了意志的人偶呢。","name":"爱丽莎·瑟尔斯加","s":515863,"q":[5158631],"l":true,"c":11,"a":1,"i":"HIDE","x":997,"y":965},"112":{"jn":"ミヌゥ","jt":"“乙女”とお仲間…＠あの方に、一歩たりとも＠近づけさせはしませんわ","cn":"“圣女”和她的同伴们……<br>我绝不会让你们靠近那位大人一步。","name":"米诺","s":515864,"q":[5158641,5158642,5158643],"l":true,"c":11,"a":2,"i":"HIDE","x":595,"y":750},"113":{"jn":"タルト","jt":"たとえ…＠どんなに強大な相手だって","cn":"就算……<br>对手再怎么强大，","name":"塔鲁特","s":515865,"q":[5158651],"l":true,"c":11,"a":3,"i":"HIDE","x":405,"y":480},"121":{"jn":"環 いろは","jt":"あの扉の向こうに＠私たちの未来があるんだね！","cn":"我们的未来，<br>就在那扇门的另一边吧！","name":"环彩羽","s":515866,"q":[5158661],"l":true,"c":12,"a":1,"i":"HIDE","x":892,"y":491},"131":{"jn":"万年桜のウワサ","jt":"｜…………｜","cn":"｜…………｜","name":"万年樱之谣","s":515867,"q":[5158671],"l":true,"c":13,"a":1,"i":"HIDE","x":1546,"y":305},"132":{"jn":"万年桜のウワサ","jt":"｜これが…＠“乙女”の伝説の終わり…｜","cn":"｜这就是……<br>“圣女”传说的终结……｜","name":"万年樱之谣","s":515868,"q":[5158681],"l":true,"c":13,"a":2,"i":"HIDE","x":1546,"y":550},"133":{"jn":"万年桜のウワサ","jt":"｜私を呼んだのは…誰？｜","cn":"｜呼唤我的……是谁？｜","name":"万年樱之谣","s":515869,"q":[5158691],"l":true,"c":13,"a":3,"i":"HIDE","x":1546,"y":794}},ch1158={"515824":{"s":515824,"q":[5158241,5158242,5158243],"l":false,"a":1,"x":1682,"y":3253,"err":14,"bg":"31062","cn":"继续前进吧。\n我会与你同在……","name":"莉兹·霍克伍德","ja":"進んでいきなさい\n私はあなたとともにあるから…","jaName":"リズ・ホークウッド","actor":{"cheek":0,"eyeClose":0,"face":"mtn_ex_010.exp.json","id":402200,"motion":100,"pos":1,"posY":-50,"soulGem":1,"tear":0}},"515825":{"s":515825,"q":[5158251,5158252,5158253],"l":false,"a":2,"x":1682,"y":3119,"err":14,"bg":"31062","cn":"我已经决定了，\n要跟随塔鲁特直到最后。","name":"梅丽莎·德·维尼奥勒","ja":"決めたんです\nタルトに最後までついていくって","jaName":"メリッサ・ド・ウィニョル","actor":{"cheek":0,"eyeClose":0,"face":"mtn_ex_010.exp.json","id":402300,"motion":1,"pos":1,"posY":-50,"soulGem":1,"tear":0}},"515826":{"s":515826,"q":[5158261,5158262,5158263],"l":false,"a":3,"x":1682,"y":2986,"err":14,"bg":"31062","cn":"我可不打算\n就这样结束！","name":"爱丽莎·瑟尔斯加","ja":"このままで\n終わるつもりはありませんわよ！","jaName":"エリサ・ツェリスカ","actor":{"cheek":0,"eyeClose":0,"face":"mtn_ex_020.exp.json","id":402600,"motion":200,"pos":1,"posY":-50,"soulGem":1,"tear":0}},"515870":{"s":515870,"q":[5158701,5158702,5158703],"l":true,"a":4,"x":282,"y":1577,"err":15,"bg":"31062","cn":"为了让大家还能再相见，\n我们一起加油吧！","name":"环忧","ja":"みんなでまた会えるように\n一緒にがんばろうね！","jaName":"環　うい","actor":{"cheek":0,"eyeClose":0,"face":"mtn_ex_041.exp.json","id":101500,"motion":100,"pos":1,"posY":-50,"soulGem":1,"tear":0}},"515871":{"s":515871,"q":[5158711,5158712,5158713],"l":true,"a":5,"x":282,"y":1392,"err":15,"bg":"31062","cn":"｜这就是，传说的终结……｜","name":"万年樱之谣","ja":"｜これが、伝説の終わり…｜","jaName":"万年桜のウワサ","actor":{"cheek":0,"eyeClose":0,"face":"mtn_ex_030.exp.json","id":304300,"motion":1,"pos":1,"posY":-50,"soulGem":1,"tear":0}},"515872":{"s":515872,"q":[5158721,5158722,5158723],"l":true,"a":6,"x":282,"y":1237,"err":15,"bg":"31062","cn":"我相信……\n心愿一定会传达出去。","name":"塔鲁特（最终ver.）","ja":"信じています…\n願いは、届くって","jaName":"タルトver.Final","actor":{"cheek":0,"eyeClose":0,"face":"mtn_ex_010.exp.json","id":402800,"motion":1,"pos":1,"posY":-50,"soulGem":1,"tear":0}}};
@@ -469,32 +633,38 @@
   if(st.userEventSingleRaid&&st.userEventSingleRaid.eventId===ev)any=true;
   ['userEventSingleRaidList','userEventSingleRaidChallengeList'].forEach(function(k){if(rows(k).some(function(x){return x&&x.eventId===ev;}))any=true;});
   function good(sid){var d=firstCupDB[sid],p=pts[sid];return d&&ss[sid]&&ss[sid].canPlay===true&&!bad.has(sid)&&(!p||!dups.has(p.pointId))&&d.q.some(function(id){return !!qs[id];});}
-  function recorded1063(t,sid){return recordedMapTime(t,stamp,firstCupDB[sid].l?'2019/06/24 16:00:00':'2019/06/17 16:00:00');}
+  function cupStart(sid){return firstCupDB[sid].l?'2019/06/24 16:00:00':'2019/06/17 16:00:00';}
+  function recorded1063(t,sid){return recordedMapTime(t,stamp,cupStart(sid));}
   function beaten(sid){return good(sid)&&(ss[sid].cleared===true||firstCupDB[sid].q.some(function(id){return qs[id]&&qs[id].cleared===true;})||!!(pts[sid]&&(pts[sid].status==='CLEAR'||recorded1063(pts[sid].clearedAt,sid))));}
   function areaDone(sid){var p=pts[sid];return !!(good(sid)&&p&&recorded1063(p.completedAt,sid));}
-  // Section 4-3 is the 2019 gate for challenge 1 and (after the date gate) chapter 5.
-  // Read the owner's dated first win, never the wall clock or an area objective.
-  function win43Time(v){
+  // A point just before part two opened cannot prove a part-two win.
+  // Keep the 4-3 gate on part one and compare both bound checks in game time.
+  function cupWinTime(sid,v){
    var end='2019/07/01 15:00:00';
-   if(!recordedMapTime(v,end,'2019/06/17 16:00:00')||recordedMapTime(v,end,end))return 0;
-   return recorded1063(v,506313)?1:-1;
+   if(!recordedMapTime(v,end,cupStart(sid))||recordedMapTime(v,end,end))return 0;
+   return recorded1063(v,sid)?1:-1;
   }
-  function quest43Time(q){
+  function cupQuestTime(sid,q){
    if(!q||q.cleared!==true)return 0;
-   var first=win43Time(q.firstClearedAt),last=win43Time(q.lastClearedAt);
+   var first=cupWinTime(sid,q.firstClearedAt),last=cupWinTime(sid,q.lastClearedAt);
    if(first)return first;
    // A later repeat alone cannot date the first clear. A past last clear is a win.
    return last>0||last<0&&q.clearCount===1&&!q.firstClearedAt?last:0;
   }
-  function clear43AtClock(){
-   if(!good(506313))return false;
-   var z=ss[506313],p=pts[506313],ts=[z.cleared===true?win43Time(z.clearedAt):0,p?win43Time(p.clearedAt):0];
-   firstCupDB[506313].q.forEach(function(id){ts.push(quest43Time(qs[id]));});
+  // Only for the original 1063 challenge prerequisites. A completed area
+  // is independently sufficient; never infer a first win from a later repeat.
+  function cupWinAtClock(sid){
+   if(!good(sid))return false;
+   var z=ss[sid],p=pts[sid],ts=[z.cleared===true?cupWinTime(sid,z.clearedAt):0,p?cupWinTime(sid,p.clearedAt):0];
+   firstCupDB[sid].q.forEach(function(id){ts.push(cupQuestTime(sid,qs[id]));});
    if(ts.indexOf(1)>=0)return true;
-   return ts.indexOf(-1)<0&&!!beaten(506313);
+   return ts.indexOf(-1)<0&&!!beaten(sid);
   }
-  var clear43=clear43AtClock(),eight=areaDone(506361)&&areaDone(506362);
-  function clearedAreaOrQuest(sid){return beaten(sid)||areaDone(sid);}
+  var clear43=cupWinAtClock(506313),eight=areaDone(506361)&&areaDone(506362);
+  function clearedAreaOrQuest(sid){return cupWinAtClock(sid)||areaDone(sid);}
+  function challengeGate1063(sid){
+   return sid>=506315&&sid<=506318||sid>=506366&&sid<=506369;
+  }
   function meetsGates(sid,d){if(d.l&&(!late||!clear43))return false;
    if(d.k==='BOSS'&&d.c>=1&&d.c<=8){return Object.keys(firstCupDB).every(function(k){var v=firstCupDB[k];return v.c!==d.c||v.k!=='AREA'||areaDone(+k);});}
    if(d.k==='CHALLENGE'){
@@ -508,11 +678,18 @@
    if(!meetsGates(sid,d))return;
    var isRealXY=m&&Number.isSafeInteger(m.pointX)&&m.pointX>=0&&m.pointX<2048&&Number.isSafeInteger(m.pointY)&&m.pointY>=0&&m.pointY<4096;
    var it={sectionId:sid,pointId:v?v.pointId:null,kind:d.k==='CHALLENGE'?'challenge':'area',chapter:d.c,area:d.a,x:isRealXY?m.pointX:d.x,y:isRealXY?m.pointY:d.y,geometrySource:isRealXY?'saved':'2019-recording',status:opening?'NEW':v?v.status:'RECORDED',source:opening?'opening':v?'owned-point':'owned-section',difficultyProgress:[]};
-   if(sid===506313&&it.status==='CLEAR'&&!clear43)it.status='RECORDED';
-   if(v&&Number.isSafeInteger(v.missionCount)&&v.missionCount>=0)it.observedMissionCount=v.missionCount;
+   var gate=challengeGate1063(sid);
+   if(it.status==='CLEAR'&&(sid===506313&&!clear43||gate&&(cupWinTime(sid,v.clearedAt)<0||!cupWinAtClock(sid))))it.status='RECORDED';
+   if(v&&recorded1063(v.completedAt,sid))it.observedMissionComplete=true;
+   if(v&&(v.completedAt==null||it.observedMissionComplete)&&Number.isSafeInteger(v.missionCount)&&v.missionCount>=0)it.observedMissionCount=v.missionCount;
    if(m&&['ENEMY_COUNT','TOTAL_DAMAGE','MAGIA_COUNT'].includes(m.missionType)&&Number.isSafeInteger(m.missionRequiredCount)&&m.missionRequiredCount>0&&(!d.objective||m.missionType===d.objective[0]&&m.missionRequiredCount===d.objective[1]))it.observedObjective=[m.missionType,m.missionRequiredCount];
    if(z&&z.section&&String(z.section.imagePath)===d.bg)it.observedBg=String(z.section.imagePath);
-   d.q.forEach(function(id){var q=qs[id];if(q){var n={id:id};if(typeof q.canPlay==='boolean')n.playable=q.canPlay;if(sid===506313&&quest43Time(q)<0){it.difficultyProgress.push(n);return;}if(typeof q.cleared==='boolean')n.cleared=q.cleared;var ms=[q.missionStatus1,q.missionStatus2,q.missionStatus3].map(function(v){return v==='CLEARED'?true:v==='NON_CLEAR'?false:null;});if(ms.some(function(v){return v!==null;}))n.missions=ms;it.difficultyProgress.push(n);}});
+   d.q.forEach(function(id){var q=qs[id];if(q){var n={id:id};if(typeof q.canPlay==='boolean')n.playable=q.canPlay;if((sid===506313||gate)&&cupQuestTime(sid,q)<0){it.difficultyProgress.push(n);return;}
+    if(gate&&q.cleared===true&&cupWinTime(sid,q.lastClearedAt)<0){
+     if(cupQuestTime(sid,q)>0)n.cleared=true;
+     it.difficultyProgress.push(n);return;
+    }
+    if(typeof q.cleared==='boolean')n.cleared=q.cleared;var ms=[q.missionStatus1,q.missionStatus2,q.missionStatus3].map(function(v){return v==='CLEARED'?true:v==='NON_CLEAR'?false:null;});if(ms.some(function(v){return v!==null;}))n.missions=ms;it.difficultyProgress.push(n);}});
    out.push(it);
   });
   return {status:200,body:{resultCode:'success',currentTime:stamp,offlineNanohaFirst:{schema:'selection-map-1063/1',readOnly:true,eventId:1063,phase:late?2:1,chapterFourClear:clear43,chapterEightAreasDone:eight,mode:!any&&!partial?'opening':out.length?'saved':'incomplete',incomplete:partial,points:out}}};
@@ -625,32 +802,114 @@
  }
 
 
- // Without a section or point, do not derive the next area's gate from a
- // contradicted battle row. A valid first clear before this clock still counts
- // if the same battle was cleared again later; undated legacy flags retain
- // their old meaning for gates and do not create a new archived menu.
- // Map and section witnesses may coexist with a newer single-battle snapshot.
- // Project only unambiguous personal battle results, never the point/section,
- // the player's save, a mission objective or an undocumented neighbouring gate.
- function rumorsBattleAsOf(qs,db,bad,eid,from,now,end){
-  Object.keys(qs).forEach(function(k){
-   var r=qs[k],b=r.questBattle,s=b&&b.sectionId,def=db[s],rank=def&&def.q.indexOf(r.questBattleId);
-   if(!def||bad.has(s)||rank<0||r.cleared!==true||b.eventId!==eid||b.questBattleId!==r.questBattleId||
-      b.sectionIndex!==rank+1||b.questBattleType!=='NORMAL'||r.sectionId!=null&&r.sectionId!==s||
-      r.eventId!=null&&r.eventId!==eid||r.sectionIndex!=null&&r.sectionIndex!==rank+1||b.userId!=null&&b.userId!==r.userId||
-      r.canPlay!=null&&typeof r.canPlay!=='boolean'||r.clearCount!=null&&(!Number.isSafeInteger(r.clearCount)||r.clearCount<1))return;
-   var f=r.firstClearedAt,l=r.lastClearedAt,dt=/^\d{4}\/\d\d\/\d\d (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
-   var lo=eid===1075&&def.l?'2019/11/06 16:00:00':from;
-   if(typeof f!=='string'||!dt.test(f)||!recordedMapTime(f,end,lo))return;
-   if(l!=null&&(typeof l!=='string'||!dt.test(l)||f>l||!recordedMapTime(l,end,lo)||(r.clearCount===1&&l!==f)))return;
-   // A dated first win is a lower bound even when the repeat fields were not exported.
-   // At/after that win leave incomplete snapshots as they were unless a later run is dated.
-   if(f<=now&&(l==null||l<=now))return;
-   var v={};Object.keys(r).forEach(function(field){v[field]=r[field];});qs[k]=v;
-   // No historical source for the stars or availability at this earlier clock.
+ // These are request-local indexes, already checked for owner, edition and
+ // duplicate ids. Project each witness separately; one later clear must not
+ // overwrite a different rank's earlier win, or erase an earlier objective.
+ // A mission total belongs to its completion, not necessarily to the
+ // first cleared difficulty. Unknown prior progress is not a zero.
+ function raidPointAsOf(w,s,now,lo,end){
+  if(!w||w.status!=='NEW'&&w.status!=='CLEAR'||w.sectionId!=null&&w.sectionId!==s||
+     w.point.userId!=null&&w.point.userId!==w.userId||
+     w.createdAt!=null&&!recordedMapTime(w.createdAt,now,lo))return w;
+  var n=w.point.missionRequiredCount;
+  if(Number.isSafeInteger(w.missionCount)&&w.missionCount>0&&
+     (n==null||Number.isSafeInteger(n)&&n>0&&w.missionCount>=n)&&
+     archivePendingMoment(w.completedAt,now,lo,end,w.createdAt))
+   w=Object.assign({},w,{missionCount:null});
+  return w;
+ }
+// Entries for 1-1 are also used for the local first battle. Keep those
+ // receipts out of this projection. Only dated owner rows in this edition
+ // can contradict the corresponding saved flag. Never collapse the three
+ // independent sources of a win into one date.
+ function raidStartAsOf(ps,ss,qs,db,s,eid,uid,now,lo,end){
+  var w=ps[s],u=ss[s];
+  function later(t,c){return archivePendingMoment(t,now,lo,end,c);}
+  function member(v){return v.userId===uid&&v.eventId===eid&&(v.sectionId==null||v.sectionId===s);}
+  function nested(v){return v&&v.eventId===eid&&v.sectionId===s&&(v.userId==null||v.userId===uid);}
+  function reached(t){return recordedMapTime(t,now,lo);}
+  if(w){
+   if(!member(w)||!nested(w.point)||w.status!=='CLEAR'&&w.status!=='NEW')return;
+   if(later(w.createdAt)){
+    if((w.clearedAt==null||later(w.clearedAt,w.createdAt))&&
+       (w.completedAt==null||later(w.completedAt,w.createdAt))&&
+       (w.status==='NEW'||w.clearedAt!=null))delete ps[s];
+   }else if(w.createdAt==null||reached(w.createdAt)){
+    w=ps[s]=raidPointAsOf(w,s,now,lo,end);
+    if(w.status==='CLEAR'&&later(w.clearedAt,w.createdAt))
+     ps[s]=Object.assign({},w,{status:'NEW'});
+   }
+  }
+  if(u&&u.cleared===true&&member(u)&&nested(u.section)&&u.section.questType==='SINGLERAID'&&
+     (u.createdAt==null||menuWindowInstant(u.createdAt,lo,end))&&later(u.clearedAt,u.createdAt))
+   ss[s]=Object.assign({},u,{cleared:false});
+  db[s].q.forEach(function(id,index){
+   var b=qs[id],q=b&&b.questBattle;
+   if(!b||!member(b)||!nested(q)||q.questBattleId!==id||q.sectionIndex!=null&&q.sectionIndex!==index+1||
+      b.cleared!==true||b.createdAt!=null&&!menuWindowInstant(b.createdAt,lo,end)||
+      b.clearCount!=null&&(!Number.isSafeInteger(b.clearCount)||b.clearCount<1))return;
+   var f=b.firstClearedAt,l=b.lastClearedAt;
+   if(l!=null&&!menuWindowInstant(l,lo,end,b.createdAt)||f!=null&&!menuWindowInstant(f,lo,end,b.createdAt))return;
+   var ahead=later(f,b.createdAt)&&(l==null||later(l,b.createdAt))||
+      f==null&&b.clearCount===1&&later(l,b.createdAt);
+   if(!ahead&&!(reached(f)&&later(l,b.createdAt)&&b.clearCount>1))return;
+   var v=qs[id]=Object.assign({},b);
+   if(ahead)v.cleared=false;
    delete v.missionStatus1;delete v.missionStatus2;delete v.missionStatus3;
-   if(v.canPlay!==false)delete v.canPlay;
-   if(f>now){v.cleared=false;v.clearCount=0;delete v.firstClearedAt;delete v.lastClearedAt;}
+  });
+ }
+
+ function raidMenuAsOf(ps,ss,qs,db,bad,eid,from,now,end){
+  Object.keys(db).forEach(function(k){
+   var s=Number(k),def=db[k],w=ps[k],u=ss[k];
+   // 1061's first two areas have their own settlement and damage clocks.
+   if(bad.has(s)||eid===1061&&(s===506101||s===506102))return;
+   var lo=eid===1075&&def.l?'2019/11/06 16:00:00':from;
+   function reached(t){return recordedMapTime(t,now,lo);}
+   // A parseable witness cannot fall back to an undated flag just because
+   // it belongs to another edition or is past the final playable second.
+   // Test against this chapter's lower bound and the playback instant;
+   // recordedMapTime retains zone offsets and subsecond precision.
+   function outside(t){return !!recordedMapInstant(t)&&!reached(t);}
+   // A preloaded row is not a win. Still honor a dated in-window result
+   // on it. A future creation is contradictory and is never projected.
+   function hiddenBirth(t,earned){return outside(t)&&(!earned||!recordedMapTime(t,now));}
+   if(w&&w.status!=='LOCK'&&w.status!=='HIDE'){
+    var ahead=w.status==='CLEAR'&&outside(w.clearedAt);
+    if(hiddenBirth(w.createdAt,reached(w.clearedAt)||reached(w.completedAt))||ahead&&!reached(w.createdAt)&&!reached(w.completedAt)){
+     delete ps[k];
+    }else if(ahead){
+     ps[k]=Object.assign({},w,{status:'NEW'});
+    }
+    if(ps[k])ps[k]=raidPointAsOf(ps[k],s,now,lo,end);
+   }
+   if(u&&u.canPlay!==false){
+    if(hiddenBirth(u.createdAt,u.cleared===true&&reached(u.clearedAt)))delete ss[k];
+    else if(u.cleared===true&&outside(u.clearedAt))ss[k]=Object.assign({},u,{cleared:false});
+   }else if(u&&u.cleared===true&&outside(u.clearedAt)){
+    // A disabled section still gates successors. Keep it disabled but ignore
+    // its out-of-window clear, without vetoing independent earlier wins.
+    ss[k]=Object.assign({},u);
+    delete ss[k].cleared;
+   }
+   def.q.forEach(function(id){
+    var r=qs[id];if(!r)return;
+    var f=r.firstClearedAt,l=r.lastClearedAt;
+    var earned=r.cleared===true&&(reached(f)||f==null&&r.clearCount===1&&reached(l));
+    if(hiddenBirth(r.createdAt,earned)){delete qs[id];return;}
+    if(r.cleared!==true)return;
+    // A bad repeat/count cannot make a dated first win happen sooner.
+    // Last alone only dates a first win when explicitly the sole win.
+    var firstAhead=outside(f)||f==null&&r.clearCount===1&&outside(l);
+    // A repeat can be dated beyond the close. It cannot date an earlier win
+    // or prove the later mission stars at the historical clock.
+    var replayAhead=reached(f)&&recordedMapInstant(l)&&!recordedMapTime(l,now);
+    if(!firstAhead&&!replayAhead)return;
+    var v=qs[id]=Object.assign({},r);
+    delete v.missionStatus1;delete v.missionStatus2;delete v.missionStatus3;
+    if(v.canPlay!==false&&!reached(r.createdAt))delete v.canPlay;
+    if(firstAhead){v.cleared=false;v.clearCount=0;delete v.firstClearedAt;delete v.lastClearedAt;}
+   });
   });
  }
  function rumorsGateBattle(x,rank,from,now,end){
@@ -682,7 +941,7 @@
  if(w.userId!==owner||!own(w.eventId)||!own(p.eventId)||!Number.isSafeInteger(id)||id<=0||p.pointId!==undefined&&p.pointId!==id||ps[sid]||!['NEW','CLEAR'].includes(w.status)||p.pointType!=null&&(r.k==='BOSS'?!['BOSS','EXTRA_BOSS'].includes(p.pointType):r.k==='CHALLENGE'?p.pointType!=='CHALLENGE':!['SMALL','LARGE'].includes(p.pointType))||r.c&&p.areaNo!=null&&String(p.areaNo)!==String(r.c)||r.k!=='BOSS'&&p.areaSubNo!=null&&String(p.areaSubNo)!==String(r.a)){notice(sid);return;}
  if(pids.has(id)){notice(pids.get(id));notice(sid);return;}pids.set(id,sid);has=true;ps[sid]=w;
  });
- rumorsBattleAsOf(qs,db,bad,ev,'2019/10/31 16:00:00',stamp,'2019/11/11 14:59:59');
+ raidMenuAsOf(ps,sections,qs,db,bad,ev,'2019/10/31 16:00:00',stamp,'2019/11/11 14:59:59');
   function eligibleRecord(id){return !bad.has(id)&&(!sections[id]||sections[id].canPlay!==false);}
  function completed(id){var w=ps[id];return !bad.has(id)&&!!w&&validTime(id,w.completedAt);}
  function cleared(id){var w=ps[id],s=sections[id];return !bad.has(id)&&!!(w&&(w.status==='CLEAR'||validTime(id,w.clearedAt))||s&&s.cleared===true||db[id].q.some(function(x,i){return w||s?qs[x]&&qs[x].cleared===true:rumorsGateBattle(qs[x],i+1,db[id].l?'2019/11/06 16:00:00':'2019/10/31 16:00:00',stamp,'2019/11/11 14:59:59');}));}
@@ -775,7 +1034,7 @@ function display1122(profile, method, path, params, stamp) {
         pointIds.set(id, s);
         ps[s] = w;
     });
-    rumorsBattleAsOf(qs,db,bad,event,'2021/01/12 16:00:00',stamp,'2021/01/25 14:59:59');
+    raidMenuAsOf(ps,ss,qs,db,bad,event,'2021/01/12 16:00:00',stamp,'2021/01/25 14:59:59');
     function dated(t) { return recordedMapTime(t,stamp,'2021/01/12 16:00:00'); }
     function objective(s) { var _a; return !bad.has(s) && dated((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.completedAt); }
     function cleared(s) { var _a, _b, _c; return !bad.has(s) && !!(((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.status) === 'CLEAR' || dated((_b = ps[s]) === null || _b === void 0 ? void 0 : _b.clearedAt) || ((_c = ss[s]) === null || _c === void 0 ? void 0 : _c.cleared) === true || db[s].q.some(function (id, ix) { return ps[s]||ss[s]?qs[id]&&qs[id].cleared===true:rumorsGateBattle(qs[id],ix+1,'2021/01/12 16:00:00',stamp,'2021/01/25 14:59:59'); })); }
@@ -837,29 +1096,60 @@ function display1122(profile, method, path, params, stamp) {
 // Historical selection reads the player's records as of the map clock.
  // ps/ss/qs below are per-request indices, populated AFTER duplicate and ownership checks.
  // Do not discard an independent predecessor, or convert a future saved line into today's text.
+ // Ownership includes the entire closing second. Display still compares at
+ // exact precision. A later settlement needs a birth inside this edition.
+ function menuWindowInstant(t,lo,end,created) {
+     var x=recordedMapInstant(t);
+     if(!x||x[0]<Clock.parse(lo)-540*60000)return null;
+     if(x[0]<=Clock.parse(end)-540*60000)return x;
+     return created&&menuWindowInstant(created,lo,end)?x:null;
+ }
  function rebelMenuAsOf(points,sections,battles,definitions,byQuest,stamp,start,end,lateStart) {
-     function later(t,s){
+     var noTierFallback={},edgeDrop={};
+     function later(t,s,created){
          var lo=lateStart&&definitions[s].late?lateStart:start;
-         return t!=null&&recordedMapTime(t,end,lo)&&!recordedMapTime(t,stamp,lo);
+         return t!=null&&menuWindowInstant(t,lo,end,created)&&!recordedMapTime(t,stamp,lo);
      }
      function shallow(row) { var copy={};Object.keys(row).forEach(function(k){copy[k]=row[k];});return copy; }
-     Object.keys(points).forEach(function(s){ if(later(points[s].createdAt,s))delete points[s]; });
+     // The old mid-event rewind drops future rows. Do not newly discard
+     // negative evidence on the closing fraction: that could unlock a node.
+     Object.keys(points).forEach(function(s){
+         var row=points[s];
+         if(!later(row.createdAt,s))return;
+         if(!recordedMapTime(row.createdAt,end)){
+             if(row.status==='LOCK'||row.status==='HIDE')return;
+             if(row.status==='NEW')noTierFallback[s]=true;
+             edgeDrop[s]=true;
+         }
+         delete points[s];
+     });
      Object.keys(sections).forEach(function(s){
          var row=sections[s];
-         if(later(row.createdAt,s)) {delete sections[s];return;}
-         if(row.cleared===true&&later(row.clearedAt,s)) {var copy=shallow(row);copy.cleared=false;sections[s]=copy;}
+         if(later(row.createdAt,s)){
+             if(!recordedMapTime(row.createdAt,end)){
+                 if(row.canPlay===false){sections[s]={canPlay:false,cleared:false};return;}
+                 if(row.cleared===false)noTierFallback[s]=true;
+                 edgeDrop[s]=true;
+             }
+             delete sections[s];return;
+         }
+         if(row.cleared===true&&later(row.clearedAt,s,row.createdAt)){var copy=shallow(row);copy.cleared=false;sections[s]=copy;}
      });
      Object.keys(battles).forEach(function(q){
          var row=battles[q],s=byQuest[q];
-         if(later(row.createdAt,s)){delete battles[q];return;}
+         if(later(row.createdAt,s)){
+             if(!recordedMapTime(row.createdAt,end))edgeDrop[s]=true;
+             delete battles[q];return;
+         }
          if(row.cleared!==true)return;
-         var firstFuture=later(row.firstClearedAt,s),lastFuture=later(row.lastClearedAt,s);
+         var firstFuture=later(row.firstClearedAt,s,row.createdAt),lastFuture=later(row.lastClearedAt,s,row.createdAt);
          if(!firstFuture&&!lastFuture)return;
          var lo=lateStart&&definitions[s].late?lateStart:start;
          var copy=shallow(row);if(firstFuture||!recordedMapTime(row.firstClearedAt,stamp,lo))copy.cleared=false;
          for(var i=1;i<=3;i++)delete copy['missionStatus'+i];
          battles[q]=copy;
      });
+     return {noTierFallback:noTierFallback,edgeDrop:edgeDrop};
  }
 function display1101(profile, method, path, params, stamp, formationRead) {
     var _a, _b, _c;
@@ -908,15 +1198,16 @@ function display1101(profile, method, path, params, stamp, formationRead) {
         pointIds.set(id, s);
         ps[s] = w;
     });
-    if(!formationRead)rebelMenuAsOf(ps,ss,qs,db,byq,stamp,'2020/06/12 17:00:00','2020/06/19 14:59:59',null);
+    var savedFirst=observed(510101),limits;
+    if(!formationRead)limits=rebelMenuAsOf(ps,ss,qs,db,byq,stamp,'2020/06/12 17:00:00','2020/06/19 14:59:59',null);
     function hidden(s){return ps[s]&&(ps[s].status==='HIDE'||ps[s].status==='LOCK');}
-    function dated(t,s,at) { return recordedMapTime(t,at||stamp,'2020/06/12 17:00:00'); }
+    function dated(t,s,at,created) { var lo='2020/06/12 17:00:00';return at&&!formationRead?!!menuWindowInstant(t,lo,at,created):recordedMapTime(t,at||stamp,lo); }
     function pointClear(s) { var w=ps[s]; return !!w&&(w.clearedAt==null?w.status==='CLEAR':dated(w.clearedAt,s)); }
     function objective(s) { var _a; return !hidden(s) && !bad.has(s) && dated((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.completedAt,s); }
     function cleared(s) { var _a, _b, _c; return !hidden(s) && !bad.has(s) && !!(pointClear(s) || ((_c = ss[s]) === null || _c === void 0 ? void 0 : _c.cleared) === true || db[s].q.some(function (i) { var _a; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.cleared) === true; })); }
     function passed(s) { return cleared(s) || objective(s); }
     function observed(s) { var _a; return !!(ps[s] || ((_a = ss[s]) === null || _a === void 0 ? void 0 : _a.canPlay) === true && db[s].q.some(function (i) { var _a, _b; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.canPlay) === true || ((_b = qs[i]) === null || _b === void 0 ? void 0 : _b.cleared) === true; })); }
-    function areaClear(s){if(hidden(s)||bad.has(s))return false;var w=ps[s],v=ss[s];if(pointClear(s)||v&&v.cleared===true)return true;if(v&&v.cleared===false||w&&w.status==='NEW')return false;return db[s].q.length>0&&db[s].q.every(function(id){return qs[id]&&qs[id].cleared===true;});}
+    function areaClear(s){if(hidden(s)||bad.has(s))return false;var w=ps[s],v=ss[s];if(pointClear(s)||v&&v.cleared===true)return true;if(v&&v.cleared===false||w&&w.status==='NEW'||limits&&limits.noTierFallback[s])return false;return db[s].q.length>0&&db[s].q.every(function(id){return qs[id]&&qs[id].cleared===true;});}
     var gate1=areaClear(510131),gate5=areaClear(510172);
     function canInfer(s){
         var r=db[s];
@@ -934,11 +1225,11 @@ function display1101(profile, method, path, params, stamp, formationRead) {
             var r = db[s], w = ps[s];
             if (hidden(s) || bad.has(s) || ((_a = ss[s]) === null || _a === void 0 ? void 0 : _a.canPlay) === false || !(observed(s) || !part && canInfer(s)))
                 return;
-            var out = { s: s, from: observed(s) ? 'saved' : s === 510101 ? 'opening' : 'documented-gate', state: objective(s) ? '任务已达成' : cleared(s) ? '已通关' : '开放', q: [] };
+            var out = { s: s, from: observed(s) ? 'saved' : s === 510101 && !(limits&&limits.edgeDrop[s]&&savedFirst) ? 'opening' : 'documented-gate', state: objective(s) ? '任务已达成' : cleared(s) ? '已通关' : '开放', q: [] };
             if (w) {
                 out.pointId = w.pointId;if(!r.xy&&Number.isSafeInteger(w.point.pointX)&&Number.isSafeInteger(w.point.pointY))out.xy=[w.point.pointX,w.point.pointY];
                 if (Number.isSafeInteger(w.missionCount) && w.missionCount >= 0 &&
-                    !(w.missionCount>0 && dated(w.completedAt,s,'2020/06/19 14:59:59') && !dated(w.completedAt,s)))
+                    !(w.missionCount>0 && dated(w.completedAt,s,'2020/06/19 14:59:59',w.createdAt) && !dated(w.completedAt,s)))
                     out.count = w.missionCount;
                 var nm = w.point.displayCharaName, txt = w.point.displayCharaMessage;
                 if (typeof nm === 'string' && nm.trim() || typeof txt === 'string' && txt.trim())
@@ -1073,15 +1364,16 @@ function display1065(profile, method, path, params, stamp, personalMenu) {
         pointIds.set(id, s);
         ps[s] = w;
     });
-    if(personalMenu===true)rebelMenuAsOf(ps,ss,qs,db,byq,stamp,'2019/07/12 16:00:00','2019/07/26 14:59:59','2019/07/19 16:00:00');
+    var limits;
+    if(personalMenu===true)limits=rebelMenuAsOf(ps,ss,qs,db,byq,stamp,'2019/07/12 16:00:00','2019/07/26 14:59:59','2019/07/19 16:00:00');
     function hidden(s){return ps[s]&&(ps[s].status==='HIDE'||ps[s].status==='LOCK');}
-    function dated(t,s,at) { return recordedMapTime(t,at||stamp,(db[s].late?'2019/07/19 16:00:00':'2019/07/12 16:00:00')); }
+    function dated(t,s,at,created) { var lo=(db[s].late?'2019/07/19 16:00:00':'2019/07/12 16:00:00');return at&&personalMenu===true?!!menuWindowInstant(t,lo,at,created):recordedMapTime(t,at||stamp,lo); }
     function pointClear(s) { var w=ps[s]; return !!w&&(w.clearedAt==null?w.status==='CLEAR':dated(w.clearedAt,s)); }
     function objective(s) { var _a; return !hidden(s) && !bad.has(s) && dated((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.completedAt,s); }
     function cleared(s) { var _a, _b, _c; return !hidden(s) && !bad.has(s) && !!(pointClear(s) || ((_c = ss[s]) === null || _c === void 0 ? void 0 : _c.cleared) === true || db[s].q.some(function (i) { var _a; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.cleared) === true; })); }
     function passed(s) { return cleared(s) || objective(s); }
     function observed(s) { var _a; return !!(ps[s] || ((_a = ss[s]) === null || _a === void 0 ? void 0 : _a.canPlay) === true && db[s].q.some(function (i) { var _a, _b; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.canPlay) === true || ((_b = qs[i]) === null || _b === void 0 ? void 0 : _b.cleared) === true; })); }
-    function areaClear(s){if(hidden(s)||bad.has(s))return false;var w=ps[s],v=ss[s];if(pointClear(s)||v&&v.cleared===true)return true;if(v&&v.cleared===false||w&&w.status==='NEW')return false;return db[s].q.length>0&&db[s].q.every(function(id){return qs[id]&&qs[id].cleared===true;});}
+    function areaClear(s){if(hidden(s)||bad.has(s))return false;var w=ps[s],v=ss[s];if(pointClear(s)||v&&v.cleared===true)return true;if(v&&v.cleared===false||w&&w.status==='NEW'||limits&&limits.noTierFallback[s])return false;return db[s].q.length>0&&db[s].q.every(function(id){return qs[id]&&qs[id].cleared===true;});}
     var witnessedStep={"506502":506501,"506563":506562,"506565":506563,"506566":506565,"506572":506571,"506557":506556,"506558":506557,"506559":506558,"506561":506559,"506516":506515,"506517":506516,"506518":506517,"506521":506520,"506523":506521,"506531":506530,"506505":506504,"506507":506505,"506568":506567};
     function canInfer(s){
         var r=db[s];
@@ -1102,7 +1394,7 @@ function display1065(profile, method, path, params, stamp, personalMenu) {
             if (w) {
                 out.pointId = w.pointId;if(!r.xy&&Number.isSafeInteger(w.point.pointX)&&Number.isSafeInteger(w.point.pointY))out.xy=[w.point.pointX,w.point.pointY];
                 if (Number.isSafeInteger(w.missionCount) && w.missionCount >= 0 &&
-                    !(w.missionCount>0 && dated(w.completedAt,s,'2019/07/26 14:59:59') && !dated(w.completedAt,s)))
+                    !(w.missionCount>0 && dated(w.completedAt,s,'2019/07/26 14:59:59',w.createdAt) && !dated(w.completedAt,s)))
                     out.count = w.missionCount;
                 var nm = w.point.displayCharaName, txt = w.point.displayCharaMessage;
                 if (typeof nm === 'string' && nm.trim() || typeof txt === 'string' && txt.trim())
@@ -1184,14 +1476,62 @@ function display1061(profile, method, path, params, stamp) {
 
     var pp2=ps[506102];if(pp2&&(pp2.point.missionType!=null&&pp2.point.missionType!=='TOTAL_DAMAGE'||pp2.point.missionRequiredCount!=null&&pp2.point.missionRequiredCount!==25000||pp2.missionCount!=null&&(!Number.isSafeInteger(pp2.missionCount)||pp2.missionCount<0)||pp2.completedAt!=null&&!dated(pp2.completedAt)))mismatch(506102);
     if(firstProgress&&(firstProgress.owner!==owner||!Number.isSafeInteger(firstProgress.count)||firstProgress.count<0||firstProgress.count>2))firstProgress=null;
-    function objective(s) { var _a; return s===506102&&!hidden(s)&&!bad.has(s)&&(secondProgress&&secondProgress.count===25000||ps[s]&&Number.isSafeInteger(ps[s].missionCount)&&ps[s].missionCount>=25000)||s===506101&&firstProgress&&!hidden(s)&&!bad.has(s)&&firstProgress.count===2||!hidden(s) && !bad.has(s) && reached((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.completedAt); }
-    function cleared(s) { var _a, _b, _c; if(s===506101&&localFirst)return localFirst.cleared; return !hidden(s) && !bad.has(s) && !!(((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.status) === 'CLEAR' || reached((_b = ps[s]) === null || _b === void 0 ? void 0 : _b.clearedAt) || ((_c = ss[s]) === null || _c === void 0 ? void 0 : _c.cleared) === true || db[s].q.some(function (i) { var _a; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.cleared) === true; })); }
+    // Only the second area of this edition: the original point completion and the first
+    // victory are independent. Do not date either from the last replay or from its total.
+    function bell12Time(t){
+        var i=recordedMapInstant(t);if(!i)return 0;
+        // The native header closes June 17 14:59:59 JST. A result after the playable window cannot precede its last second.
+        var open=Date.UTC(2019,5,3,7),end=Date.UTC(2019,5,17,6);
+        if(i[0]<open||i[0]>=end)return 0;
+        return reached(t)?1:-1;
+    }
+    raidMenuAsOf(ps,ss,qs,db,bad,event,'2019/06/03 16:00:00',stamp,'2019/06/10 14:59:59');
+    // Only read-only replay points. Preserve the two live battle clocks, prior
+    // validation and negative gates. A positive record must agree with its owner.
+    // Removing NEW/uncleared from 6-4 must never infer a new 7-1.
+    var priorGate128=areaClear(506128), keepOwnedWin={};
+    function ownerConflict1061(n){return n&&n.userId!=null&&n.userId!==owner;}
+    keys.forEach(function(s){
+        if(s===506101||s===506102||bad.has(s))return;
+        var w=ps[s],u=ss[s], hadRow=observed(s);
+        if(w&&!hidden(s)&&(ownerConflict1061(w.point)||w.sectionId!=null&&w.sectionId!==s))delete ps[s];
+        if(u&&ownerConflict1061(u.section)){
+            if(u.canPlay===false)ss[s]={canPlay:false};
+            else delete ss[s];
+        }
+        db[s].q.forEach(function(id){
+            var v=qs[id];
+            if(v&&(ownerConflict1061(v.questBattle)||v.sectionId!=null&&v.sectionId!==s))delete qs[id];
+        });
+        // Retain a previously visible area with an independent, in-time
+        // win, but not its discarded name, line, point ID or mission count.
+        if(hadRow&&cleared(s))keepOwnedWin[s]=true;
+    });
+    if(!part&&!localFirst&&!hidden(506101))
+        raidStartAsOf(ps,ss,qs,db,506101,event,owner,stamp,'2019/06/03 16:00:00','2019/06/10 14:59:59');
+    // A later NEW 1-2 marker by itself is not an older unlocked area.
+    // Keep the independent damage and 1-1 qualification paths intact.
+    if(!part&&pp2&&pp2.status==='NEW'&&pp2.eventId===event&&pp2.point.eventId===event&&
+       (pp2.sectionId==null||pp2.sectionId===506102)&&(pp2.point.userId==null||pp2.point.userId===owner)&&
+       pp2.clearedAt==null&&pp2.completedAt==null&&!secondProgress&&
+       archivePendingMoment(pp2.createdAt,stamp,'2019/06/03 16:00:00','2019/06/10 14:59:59'))delete ps[506102];
+    var secondFlagFuture=!!pp2&&bell12Time(pp2.completedAt)===-1;
+    var b12=qs[5061021],s12=ss[506102];
+    var battleFirst=b12&&b12.cleared===true?bell12Time(b12.firstClearedAt):0;
+    var areaTimes=[pp2?bell12Time(pp2.clearedAt):0,battleFirst];
+    // A dated section clear is positive evidence by that time; for an older record without
+    // an explicit first win its later date alone does not date the first win.
+    if(s12&&s12.cleared===true&&bell12Time(s12.clearedAt)===1)areaTimes.push(1);
+    if(b12&&b12.cleared===true&&b12.firstClearedAt==null&&bell12Time(b12.lastClearedAt)===1)areaTimes.push(1);
+    var secondWinAhead=areaTimes.indexOf(-1)>=0&&areaTimes.indexOf(1)<0;
+    function objective(s) { var _a; return s===506102&&!secondFlagFuture&&!hidden(s)&&!bad.has(s)&&(secondProgress&&secondProgress.count===25000||ps[s]&&Number.isSafeInteger(ps[s].missionCount)&&ps[s].missionCount>=25000)||s===506101&&firstProgress&&!hidden(s)&&!bad.has(s)&&firstProgress.count===2||!hidden(s) && !bad.has(s) && reached((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.completedAt); }
+    function cleared(s) { var _a, _b, _c; if(s===506101&&localFirst)return localFirst.cleared; if(s===506102&&secondWinAhead)return false; return !hidden(s) && !bad.has(s) && !!(((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.status) === 'CLEAR' || reached((_b = ps[s]) === null || _b === void 0 ? void 0 : _b.clearedAt) || ((_c = ss[s]) === null || _c === void 0 ? void 0 : _c.cleared) === true || db[s].q.some(function (i) { var _a; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.cleared) === true; })); }
     function passed(s) { return cleared(s) || objective(s); }
-    function observed(s) { var _a; if(s===506101&&localFirst)return localFirst.seen; return !!(ps[s] || ((_a = ss[s]) === null || _a === void 0 ? void 0 : _a.canPlay) === true && db[s].q.some(function (i) { var _a, _b; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.canPlay) === true || ((_b = qs[i]) === null || _b === void 0 ? void 0 : _b.cleared) === true; })); }
+    function observed(s) { var _a; if(s===506101&&localFirst)return localFirst.seen; return !!(keepOwnedWin[s] || ps[s] || ((_a = ss[s]) === null || _a === void 0 ? void 0 : _a.canPlay) === true && db[s].q.some(function (i) { var _a, _b; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.canPlay) === true || ((_b = qs[i]) === null || _b === void 0 ? void 0 : _b.cleared) === true; })); }
     function areaClear(s){if(hidden(s)||bad.has(s))return false;if(s===506101&&localFirst)return localFirst.cleared;var w=ps[s],v=ss[s];if(w&&(w.status==='CLEAR'||reached(w.clearedAt))||v&&v.cleared===true)return true;if(v&&v.cleared===false||w&&w.status==='NEW')return false;return db[s].q.length>0&&db[s].q.every(function(id){return qs[id]&&qs[id].cleared===true;});}
     function canInfer(s){
         var r=db[s]; if(s===506101)return true;
-        if(s===506151)return cleared(506127)&&areaClear(506128);
+        if(s===506151)return cleared(506127)&&priorGate128&&areaClear(506128);
         if(s===506175)return cleared(506173);
         var normals=keys.filter(function(k){return db[k].k==='AREA'&&db[k].c===r.c;});
         if(r.k==='BOSS')return normals.length>0&&normals.every(objective);
@@ -1216,8 +1556,10 @@ function display1061(profile, method, path, params, stamp) {
             else if (out.from === 'opening' && !Object.keys(ps).length && !part)
                 out.count = 0;
             if(s===506102&&secondProgress)out.count=Math.min(25000,Math.max(out.count||0,secondProgress.count));
+            if(s===506102&&secondFlagFuture&&out.count>=25000)delete out.count;
             if(s===506101&&firstProgress)out.count=Math.max(out.count||0,firstProgress.count);
             r.q.forEach(function (id) { var b = qs[id]; if (!b)return;
+                if(s===506102&&(battleFirst===-1||secondWinAhead&&b.cleared===true)){out.q.push({id:id,cleared:false,missions:[null,null,null]});return;}
                 if(s===506101&&localFirst){if(localFirst.seen)out.q.push({id:id,cleared:localFirst.cleared,missions:localFirst.stars.slice()});return;}
                 out.q.push({ id: id, cleared: b.cleared === true, missions: [1, 2, 3].map(function (i) { return b['missionStatus' + i] === 'CLEARED' ? true : b['missionStatus' + i] === 'NON_CLEAR' ? false : null; }) }); });
             points.push(out);
@@ -1262,6 +1604,15 @@ function display1061(profile, method, path, params, stamp) {
   b.quests[id]=shallow(d);b.quests[id].repeat=d;out.bell1061First=x;if(Object.isFrozen(c)&&Object.isFrozen(c.tables)&&Object.isFrozen(c.battle)){bell1061CachedBase=c;bell1061CachedSlice=out;}return out;
  }
  var bell1015Catalog={"1-1":{"c":1,"k":"AREA","ids":[501501]},"1-2":{"c":1,"k":"AREA","ids":[501502]},"1-3":{"c":1,"k":"AREA","ids":[501503]},"1-4":{"c":1,"k":"AREA","ids":[501504,501568]},"1-BOSS":{"c":1,"k":"BOSS","ids":[501505]},"2-1":{"c":2,"k":"AREA","ids":[501506,501557]},"2-2":{"c":2,"k":"AREA","ids":[501507]},"2-3":{"c":2,"k":"AREA","ids":[501508]},"2-BOSS":{"c":2,"k":"BOSS","ids":[501509]},"3-1":{"c":3,"k":"AREA","ids":[501510]},"3-2":{"c":3,"k":"AREA","ids":[501511,501526,501567]},"3-3":{"c":3,"k":"AREA","ids":[501512]},"3-4":{"c":3,"k":"AREA","ids":[501513]},"3-BOSS":{"c":3,"k":"BOSS","ids":[501514,501569]},"4-1":{"c":4,"k":"AREA","ids":[501515]},"4-2":{"c":4,"k":"AREA","ids":[501516]},"4-3":{"c":4,"k":"AREA","ids":[501517]},"4-4":{"c":4,"k":"AREA","ids":[501518,501522]},"4-BOSS":{"c":4,"k":"BOSS","ids":[501519]},"5-1":{"c":5,"k":"AREA","ids":[501520]},"5-2":{"c":5,"k":"AREA","ids":[501521]},"5-3":{"c":5,"k":"AREA","ids":[501518,501522]},"5-4":{"c":5,"k":"AREA","ids":[501523]},"5-BOSS":{"c":5,"k":"BOSS","ids":[501524,501572]},"6-1":{"c":6,"k":"AREA","ids":[501525]},"6-2":{"c":6,"k":"AREA","ids":[501511,501526,501567]},"6-3":{"c":6,"k":"AREA","ids":[501527]},"6-BOSS":{"c":6,"k":"BOSS","ids":[501528]},"7-1":{"c":7,"k":"AREA","ids":[501551]},"7-2":{"c":7,"k":"AREA","ids":[501552]},"7-3":{"c":7,"k":"AREA","ids":[501553]},"7-BOSS":{"c":7,"k":"BOSS","ids":[501554]},"8-1":{"c":8,"k":"AREA","ids":[501555]},"8-2":{"c":8,"k":"AREA","ids":[501556]},"8-3":{"c":8,"k":"AREA","ids":[501506,501557]},"8-4":{"c":8,"k":"AREA","ids":[501558]},"8-BOSS":{"c":8,"k":"BOSS","ids":[501559]},"9-1":{"c":9,"k":"AREA","ids":[501560]},"9-2":{"c":9,"k":"AREA","ids":[501561]},"9-3":{"c":9,"k":"AREA","ids":[501562]},"9-BOSS":{"c":9,"k":"BOSS","ids":[501563]},"10-1":{"c":10,"k":"AREA","ids":[501564]},"10-2":{"c":10,"k":"AREA","ids":[501565]},"10-BOSS":{"c":10,"k":"BOSS","ids":[501566]},"11-1":{"c":11,"k":"AREA","ids":[501511,501526,501567]},"11-2":{"c":11,"k":"AREA","ids":[501504,501568]},"11-3":{"c":11,"k":"AREA","ids":[501514,501569]},"11-BOSS":{"c":11,"k":"BOSS","ids":[501570]},"12-1":{"c":12,"k":"AREA","ids":[501571]},"12-2":{"c":12,"k":"AREA","ids":[501524,501572]},"12-3":{"c":12,"k":"AREA","ids":[501573]},"12-BOSS":{"c":12,"k":"BOSS","ids":[501574]},"13-BOSS":{"c":13,"k":"BOSS","ids":[501575]}};
+// On archive reads, compare the exact instant to the playback clock but
+// the whole final second to the edition boundary. A post-close result is
+// only fenced when this very row was already dated inside the edition.
+// Never redate a bare legacy flag from a date in some other edition.
+function archivePendingMoment(t,stamp,opened,end,created){
+ var at=recordedMapInstant(t);
+ if(!at||at[0]<Clock.parse(opened)-540*60000||recordedMapTime(t,stamp,opened))return false;
+ return at[0]<=Clock.parse(end)-540*60000||recordedMapTime(created,stamp,opened);
+}
 function display1015(profile,method,path,params,stamp){
  var defs=bell1015Catalog, own=function(o,k){return Object.prototype.hasOwnProperty.call(o,k);};
  if(path!=='/magica/api/page/EventSingleRaidTop'||!profile||!profile.contentClock||profile.contentClock.mode!=='historical'||profile.activityOverride&&profile.activityOverride.ordinarySelectionId==='none'||typeof stamp!=='string'||!/^2018\/02\/(?:1[5-9]|2[0-8]) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(stamp)||stamp>'2018/02/28 14:59:59'||params.regularEventId!=null||params.eventId!=null&&String(params.eventId)!=='1015')return null;
@@ -1272,7 +1623,10 @@ function display1015(profile,method,path,params,stamp){
  function saveLine(p){var n=p.displayCharaName,t=p.displayCharaMessage;if(n==null&&t==null||n===''&&t==='')return null;return [typeof n==='string'?n.slice(0,160):'',typeof t==='string'?t.slice(0,4096):''];}
  // A statusless imported point is not itself a clear. Require the original point time
  // plus the same player's playable, dated 2018 section and an actually cleared battle.
- var clearEvidence=null;
+ // A legacy master need not carry an owner. An explicit conflict, however,
+ // cannot corroborate the wrapper's clear or supply the saved dialogue.
+ function foreign1015(m){return m.userId!=null&&m.userId!==owner;}
+ var clearEvidence=null,ownedSection={},ownedClear={};
  function statuslessClear1015(w,k){
   if(own(w,'status')||w.userId!==owner||!w.point||!Number.isSafeInteger(w.point.sectionId)||w.eventId!==1015||w.point.eventId!==1015)return false;
   var lower=defs[k].c<=6?'2018/02/15 17:00:00':'2018/02/21 16:00:00';
@@ -1287,6 +1641,7 @@ function display1015(profile,method,path,params,stamp){
     if(!possible[n]&&!possible[inner])return;
     if(!Number.isSafeInteger(n)||!sm||n!==inner||v.userId!==owner||v.eventId!=null&&v.eventId!==1015||sm.eventId!==1015||sm.questType!=='SINGLERAID'||v.canPlay!==true||secs[n]||typeof sm.openDate!=='string'||!/^2018\/02\/(?:1[5-9]|2[0-8]) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(sm.openDate)||!recordedMapTime(sm.openDate,stamp,'2018/02/15 00:00:00')){if(possible[n])badSec[n]=true;if(possible[inner])badSec[inner]=true;return;}
     secs[n]=sm.openDate;
+    if(!foreign1015(sm))ownedSection[n]=true;
    });
    function note(id,s){if(!Number.isSafeInteger(id)||!possible[s])return;var a=claims[id]||(claims[id]=[]);if(a.indexOf(s)<0)a.push(s);}
    state.userQuestBattleList.forEach(function(v){
@@ -1301,7 +1656,10 @@ function display1015(profile,method,path,params,stamp){
      groups.forEach(function(n){badSec[n]=true;});return;
     }
     qs[id]=true;var slot=s+':'+q.sectionIndex;if(indices[slot])badSec[s]=true;indices[slot]=true;
-    if(v.cleared===true&&v.canPlay===true&&secs[s])positive[s]=secs[s];
+    if(v.cleared===true&&v.canPlay===true&&secs[s]){
+     positive[s]=secs[s];
+     if(ownedSection[s]&&!foreign1015(q))ownedClear[s]=true;
+    }
    });
    Object.keys(badSec).forEach(function(n){delete positive[n];});
   }
@@ -1323,11 +1681,19 @@ function display1015(profile,method,path,params,stamp){
   // Only use native timestamps inside this edition; leave legacy undated rows alone.
   if(own(w,'status')){
    var bornNow=recordedMapTime(w.createdAt,stamp,floor);
-   var bornLater=!bornNow&&recordedMapTime(w.createdAt,end,floor);
-   var clearLater=status==='CLEAR'&&!recordedMapTime(w.clearedAt,stamp,floor)&&recordedMapTime(w.clearedAt,end,floor);
+   // Keep the original exclusion window for lock/hide flags. Extending it
+   // to fractional ticks can drop a blocker and infer an opening instead.
+   var bornLater=!bornNow&&((status==='LOCK'||status==='HIDE')
+     ?recordedMapTime(w.createdAt,end,floor):archivePendingMoment(w.createdAt,stamp,floor,end));
+   var clearLater=status==='CLEAR'&&archivePendingMoment(w.clearedAt,stamp,floor,end,w.createdAt);
    if(bornLater||clearLater&&!bornNow&&!node.completed)node.notYetWitnessed=true;
    else if(clearLater)node.status='NEW';
   }
+  // Do not drop LOCK/HIDE or bypass duplicate checks. As with a future
+  // witness, a separately proven predecessor may open the area on its own.
+  if(status!=='LOCK'&&status!=='HIDE'&&(foreign1015(p)||
+     w.sectionId!=null&&w.sectionId!==p.sectionId||
+     !own(w,'status')&&!ownedClear[p.sectionId]))node.notYetWitnessed=true;
  });
  // Validate all point/section claims before discarding a future witness. A separately
  // proven predecessor can still make this area available, but not supply its saved line.
@@ -1340,7 +1706,7 @@ function display1015(profile,method,path,params,stamp){
  var originalAreaAP={"1-4":8,"11-2":14,"2-1":9,"8-3":11,"3-2":10,"6-2":12,"11-1":14,"3-BOSS":10,"11-3":14,"4-4":11,"5-3":12,"5-BOSS":10,"12-2":15}, originalTiers={"1-4":3,"11-2":3,"2-1":1,"8-3":3,"3-2":3,"6-2":1,"11-1":1,"3-BOSS":1,"11-3":3,"4-4":3,"5-3":3,"5-BOSS":1,"12-2":3}, resolvedScripts=null;
  function resolveSavedScript(k){
   if(resolvedScripts===null){
-   resolvedScripts={};var elig={},secs={},sectionClaim={},secAP={},amb={},byArea={},qIndex={},qClaims={};
+   resolvedScripts={};var elig={},secs={},sectionClaim={},secAP={},amb={},byArea={},qIndex={},qClaims={},conflict={};
    var sr=state.userSectionList,br=state.userQuestBattleList;
    if(!Array.isArray(sr)||!Array.isArray(br))return 0;
    Object.keys(originalAreaAP).forEach(function(a){defs[a].ids.forEach(function(n){elig[n]=1;});});
@@ -1353,6 +1719,7 @@ function display1015(profile,method,path,params,stamp){
     // necessary for AP matching; user progress dates are not a substitute.
     var t=p.openDate;if(typeof t!=='string'||!/^2018\/02\/(?:1[5-9]|2[0-8]) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(t)||t>stamp||t>'2018/02/28 14:59:59'){amb[n]=1;return;}
     secs[n]=true;
+    if(foreign1015(p))conflict[n]=true;
    });
    br.forEach(function(w){if(!w||w.userId!==owner||!w.questBattle)return;var q=w.questBattle,n=q.sectionId,id=q.questBattleId;
     // A contradictory section wrapper taints both claims, even if the nested section is not a candidate.
@@ -1364,6 +1731,7 @@ function display1015(profile,method,path,params,stamp){
     if(!secs[n]||!Number.isSafeInteger(n))return;
     if(q.eventId!==1015||w.eventId!=null&&w.eventId!==1015||w.sectionId!=null&&w.sectionId!==n||!Number.isSafeInteger(id)||id<=0||w.questBattleId!==id||!Number.isSafeInteger(q.ap)||q.ap<=0||!Number.isSafeInteger(q.sectionIndex)||q.sectionIndex<1||q.sectionIndex>3){amb[n]=1;return;}
     if(qIndex[id]||qClaims[n+':'+q.sectionIndex]){amb[n]=1;if(qIndex[id])amb[qIndex[id]]=1;return;}qIndex[id]=n;qClaims[n+':'+q.sectionIndex]=1;
+    if(foreign1015(q))conflict[n]=true;
     if(own(secAP,n)&&secAP[n]!==q.ap){amb[n]=1;return;}secAP[n]=q.ap;
    });
    // A second same-owner wrapper naming the same battle, even under a
@@ -1381,6 +1749,8 @@ function display1015(profile,method,path,params,stamp){
      if(byArea[a]!=null){byArea[a]=0;return;}byArea[a]=n;
     });
    });
+   // Discard only the untrusted hint after checking for ambiguous claims.
+   Object.keys(byArea).forEach(function(a){if(conflict[byArea[a]])byArea[a]=0;});
    resolvedScripts=byArea;
   }
   return resolvedScripts[k]||0;
@@ -1452,37 +1822,70 @@ function display1072(profile, method, path, params, stamp) {
     function cleared(s) { var _a, _b, _c; return !hidden(s) && !bad.has(s) && !!(((_a = ps[s]) === null || _a === void 0 ? void 0 : _a.status) === 'CLEAR' || pointDate((_b = ps[s]) === null || _b === void 0 ? void 0 : _b.clearedAt,s) || ((_c = ss[s]) === null || _c === void 0 ? void 0 : _c.cleared) === true || db[s].q.some(function (i) { var _a; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.cleared) === true; })); }
     function passed(s) { return cleared(s) || objective(s); }
     function observed(s) { var _a; return !!(ps[s] || ((_a = ss[s]) === null || _a === void 0 ? void 0 : _a.canPlay) === true && db[s].q.some(function (i) { var _a, _b; return ((_a = qs[i]) === null || _a === void 0 ? void 0 : _a.canPlay) === true || ((_b = qs[i]) === null || _b === void 0 ? void 0 : _b.cleared) === true; })); }
-    // When the point itself is missing, date only native, internally ordered same-edition
-    // section + quest records. Undated imports, local first-area counters and saved map points
-    // retain their former interpretation. Never write the projected flags back into the archive.
-    var hiddenOwnedMenu=false;
+    // An isolated tier may support a successor without making its own point
+    // observed. Remember a real pre-projection choice, not just any quest row.
+    var second=stamp>='2019/10/04 16:00:00',hiddenOwnedMenu=false,hadMapPoints=Object.keys(ps).length>0;
+    var hadOther=!part&&opening&&Object.keys(qs).length>0&&keys.some(function(s){
+        return s!==507201&&(!db[s].late||second)&&!hidden(s)&&!(ss[s]&&ss[s].canPlay===false)&&(observed(s)||canInfer(s));
+    });
     if(!part)keys.forEach(function(s){
-        var section=ss[s],m=section&&section.section,r=db[s];
-        if(s===507201||ps[s]||!section||section.canPlay!==true||!m||m.sectionId!==s||m.eventId!==1072||m.questType!=='SINGLERAID')return;
+        var section=ss[s],m=section&&section.section,r=db[s],w=ps[s],alone=!w&&!section;
+        if(hidden(s)||s===507201&&!alone||alone&&!r.q.some(function(id){return !!qs[id];}))return;
+        if(section&&(section.canPlay!==true||!m||m.sectionId!==s||m.eventId!==1072||m.questType!=='SINGLERAID'))return;
         var start=r.late?'2019/10/04 16:00:00':'2019/09/27 16:00:00',end='2019/10/09 14:59:59';
-        function at(t){return recordedMapTime(t,end,start)&&recordedMapInstant(t);}
+        function at(t,created){return menuWindowInstant(t,start,end,created);}
         function ordered(a,b){return a&&b&&(a[0]<b[0]||a[0]===b[0]&&a[1]<=b[1]);}
-        var born=at(section.createdAt),done=at(section.clearedAt);
-        if(!born||section.cleared===true&&!ordered(born,done)||section.cleared!==true&&section.clearedAt!=null)return;
-        var groups={},valid=r.q.every(function(id,index){
-            var b=qs[id];if(!b)return true;
-            var q=b.questBattle,when=at(b.createdAt),first=at(b.firstClearedAt),last=at(b.lastClearedAt);
+        if(w){
+            var made=at(w.createdAt),won=at(w.clearedAt,w.createdAt),met=at(w.completedAt,w.createdAt);
+            if(w.eventId!==event||w.point.eventId!==event||w.point.pointId!==w.pointId||!made||
+               (w.status==='CLEAR'||w.clearedAt!=null)&&!ordered(made,won)||
+               w.completedAt!=null&&!ordered(made,met))return;
+        }
+        var born=section&&at(section.createdAt),done=section&&at(section.clearedAt,section.createdAt);
+        if(section&&(!born||section.cleared===true&&!ordered(born,done)||section.cleared!==true&&section.clearedAt!=null))return;
+        function orderedTier(b,id,index){
+            var q=b.questBattle,when=at(b.createdAt),first=at(b.firstClearedAt,b.createdAt),last=at(b.lastClearedAt,b.createdAt);
             if(!q||q.eventId!==1072||q.sectionId!==s||q.questBattleId!==id||q.sectionIndex!==index+1||
-               b.sectionId!=null&&b.sectionId!==s||!ordered(born,when)||typeof b.canPlay!=='boolean')return false;
+               b.sectionId!=null&&b.sectionId!==s||!when||section&&!ordered(born,when)||typeof b.canPlay!=='boolean')return false;
             if(b.cleared===true){
                 if(!ordered(when,first)||b.lastClearedAt!=null&&!ordered(first,last)||
                     b.clearCount!=null&&(!Number.isSafeInteger(b.clearCount)||b.clearCount<1||
                     b.clearCount===1&&last&&!ordered(last,first)))return false;
             }else if(b.cleared!==false||b.firstClearedAt!=null||b.lastClearedAt!=null||b.clearCount!=null&&b.clearCount!==0)return false;
+            return true;
+        }
+        var groups={},valid=r.q.every(function(id,index){
+            var b=qs[id];if(!b)return true;
+            // With no parent, leave undated siblings alone. They cannot date
+            // someone else's tier, and must not lose their own progress.
+            if(!orderedTier(b,id,index))return alone;
             groups[id]=b;return true;
         });
-        if(!valid||!Object.keys(groups).length)return;
-        var ownedBefore=observed(s),copy={};copy[s]=section;
+        var candidates=Object.keys(groups);
+        if(!valid||!w&&!candidates.length)return;
+        var ownedBefore=observed(s),copy={};if(section)copy[s]=section;
+        if(w){
+            if(!pointDate(w.createdAt,s))delete ps[s];
+            else{
+                var futureWin=won&&!pointDate(w.clearedAt,s),futureGoal=met&&!pointDate(w.completedAt,s);
+                if(futureWin||futureGoal){
+                    var view={};Object.keys(w).forEach(function(k){view[k]=w[k];});
+                    if(futureWin)view.status='NEW';
+                    if(futureGoal||futureWin&&!met)delete view.missionCount;
+                    ps[s]=view;
+                }
+            }
+        }
         rebelMenuAsOf({},copy,groups,db,byq,stamp,start,end,null);
         if(copy[s])ss[s]=copy[s];else delete ss[s];
-        r.q.forEach(function(id){if(groups[id])qs[id]=groups[id];else delete qs[id];});
-        if(ownedBefore&&!observed(s)&&opening&&(!r.late||stamp>='2019/10/04 16:00:00'))hiddenOwnedMenu=true;
+        candidates.forEach(function(id){if(groups[id])qs[id]=groups[id];else delete qs[id];});
+        if(ownedBefore&&!observed(s)&&opening&&(!r.late||second))hiddenOwnedMenu=true;
     });
+    if(!part&&!hidden(507201)){
+        var heldFirst=observed(507201);
+        raidStartAsOf(ps,ss,qs,db,507201,event,owner,stamp,'2019/09/27 16:00:00','2019/10/09 14:59:59');
+        if(heldFirst&&!observed(507201))hiddenOwnedMenu=true;
+    }
     function canInfer(s){
         var r=db[s];if(s===507201)return true;
         if(s===507210)return cleared(507209)&&objective(507206);
@@ -1491,7 +1894,7 @@ function display1072(profile, method, path, params, stamp) {
         if(r.k==='BOSS'){var ordinary=keys.filter(function(i){return db[i].k==='AREA'&&db[i].c===r.c;});return ordinary.length>0&&ordinary.every(objective);}
         var prev=keys.filter(function(i){var p=db[i];return p.k==='AREA'&&(r.a>1?p.c===r.c&&p.a===r.a-1:p.c===r.c-1);});return prev.length>0&&passed(prev[prev.length-1]);
     }
-    var second=stamp>='2019/10/04 16:00:00';var points = [];
+    var points = [];
     if (opening)
         keys.forEach(function (s) {
             var _a;
@@ -1507,7 +1910,7 @@ function display1072(profile, method, path, params, stamp) {
                 if (typeof nm === 'string' && nm.trim() || typeof txt === 'string' && txt.trim())
                     out.savedLine = [typeof nm === 'string' ? nm.slice(0, 256) : '', typeof txt === 'string' ? txt.slice(0, 8192) : ''];
             }
-            else if (out.from === 'opening' && !Object.keys(ps).length && !part)
+            else if (out.from === 'opening' && !hadMapPoints && !part)
                 out.count = 0;
             r.q.forEach(function (id) { var b = qs[id]; if (!b)
                 return; out.q.push({ id: id, cleared: b.cleared === true, missions: [1, 2, 3].map(function (i) { return b['missionStatus' + i] === 'CLEARED' ? true : b['missionStatus' + i] === 'NON_CLEAR' ? false : null; }) }); });
@@ -1515,7 +1918,7 @@ function display1072(profile, method, path, params, stamp) {
             points.push(out);
         });
     var reply={ status: 200, body: { resultCode: 'success', currentTime: stamp, offlineCross1072: { schema: 'cross-1072/1', eventId: event, phase: second ? 2 : opening ? 1 : 0, readOnly: true, partial: part, points: points } } };
-    if(hiddenOwnedMenu)reply.body.offlineCross1072.hasRetainedArchive=true;
+    if(hiddenOwnedMenu||hadOther&&points.length===1&&points[0].from==='opening')reply.body.offlineCross1072.hasRetainedArchive=true;
     return reply;
 }
 
@@ -1708,6 +2111,7 @@ function displayCross1023(profile, method, path, params, stamp) {
             _loop_3(v);
         }
         o.quests.sort(function (a, b) { return a.rank - b.rank; });
+        tierStars(o,q,stamp);
         out[l] = o;
     };
     for (var _o = 0, keys_1 = keys; _o < keys_1.length; _o++) {
@@ -1767,12 +2171,80 @@ var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
  // latest replay in a retained record is not the player's first visit.
  // Used to project difficulty flags and to recover difficulty-only visits; never invent a point,
  // area mission, boss result, or visit to the next challenge.
- function kazumiEarlierRanks(q,r,owner,eid,stamp,opened){
+ // Use only this point's dated, owner-filtered ranks. A later replay
+ // may have earned more stars; the current snapshot cannot date them.
+ function tierStars(point,ranks,stamp,archiveTime){
+   ranks.forEach(function(x){
+     if(x.cleared!==true)return;
+     if(archiveTime&&recordedMapInstant(x.lastClearedAt)
+        ?!recordedMapTime(x.lastClearedAt,stamp,null):x.lastClearedAt>stamp)return;
+     var stars=[1,2,3].map(function(i){return x['missionStatus'+i]==='CLEARED';});
+     if(stars.some(Boolean))(point.stars||(point.stars={}))[x.questBattleId]=stars;
+   });
+ }
+ // Archive reads only. A dated win in a later snapshot cannot promote a
+ // mirrored CLEAR or open its neighbour before that win. Never use a replay
+ // as the first victory; independently recorded earlier visits remain intact.
+ function kazumiOwnedAt(p,s,ranks,original,stamp,opened,end){
+   function later(t,created){return archivePendingMoment(t,stamp,opened,end,created);}
+   function pending(x){
+     var first=x.firstClearedAt!=null?x.firstClearedAt:x.clearedAt;
+     return later(first!=null?first:x.clearCount===1?x.lastClearedAt:null,x.createdAt);
+   }
+   function futureRank(x){return later(x.createdAt)||x.cleared===true&&pending(x);}
+   var future=original.some(function(x){return x.cleared===true&&pending(x);})||
+     p&&later(p.clearedAt,p.createdAt)||s&&s.cleared===true&&pending(s);
+   if(p&&later(p.createdAt))p=null;
+   if(s&&later(s.createdAt))s=null;
+   // Only the completion snapshot is dated. Do not show its final
+   // total (or zero boss HP) before that objective was met. No value
+   // means unknown, not a reset; keep the original point and speech.
+   if(p&&Number.isSafeInteger(p.missionCount)&&p.missionCount>0&&
+      (p.createdAt==null||recordedMapTime(p.createdAt,stamp,opened))&&
+      (p.point.missionRequiredCount==null||Number.isSafeInteger(p.point.missionRequiredCount)&&
+       p.point.missionRequiredCount>0&&p.missionCount>=p.point.missionRequiredCount)&&
+      later(p.completedAt,p.createdAt))
+     p=Object.assign({},p,{missionCount:null});
+   var shown=ranks.filter(function(x){return !futureRank(x);});
+   // If the point and section did not exist yet, only independent rank
+   // evidence remains. Apply the same conflict check as a rank-only save.
+   if(!p&&!s)shown=kazumiUncontestedRanks(shown,opened,end);
+   if(!p&&!shown.some(function(x){return x.cleared===true;})&&
+      (!s||!original.some(function(x){return !later(x.createdAt)&&(x.canPlay===true||x.cleared===true);})))return null;
+   if(p&&p.status==='CLEAR'&&(later(p.clearedAt,p.createdAt)||future&&p.clearedAt==null))
+     p=Object.assign({},p,{status:'NEW'});
+   if(s&&s.cleared===true&&(pending(s)||future&&s.firstClearedAt==null&&s.clearedAt==null))
+     s=Object.assign({},s,{cleared:false});
+   return {point:p,section:s,ranks:shown};
+ }
+ function kazumiEarlierRanks(q,r,owner,eid,stamp,opened,owned){
    var challenge=eid===1109&&r.c===0&&r.a>=1&&r.a<=6,ordinary=r.c>=1&&r.c<=8&&r.a>=1&&r.a<=4;
    if(!(ordinary||challenge)||!opened||!q.length||q.length>r.tiers.length)return null;
-   if(!q.some(function(x){return x.cleared===true&&typeof x.lastClearedAt==='string'&&x.lastClearedAt>stamp;}))return null;
+   // A rank-only archive can use the same zoned or fractional clock as its map.
+   // Do not extend the legacy branch for a point, a section, or an ordinary slash-date save.
+   var plain=/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d$/;
+   var precise=!owned&&q.some(function(x){return x.cleared===true&&
+       typeof x.firstClearedAt==='string'&&typeof x.lastClearedAt==='string'&&
+       (!plain.test(x.firstClearedAt)||!plain.test(x.lastClearedAt));});
+   if(!precise&&!q.some(function(x){return x.cleared===true&&typeof x.lastClearedAt==='string'&&x.lastClearedAt>stamp;}))return null;
    var end=eid===1008?'2017/11/30 14:59:59':'2020/09/18 14:59:59',past=[];
    function period(t){return typeof t==='string'&&/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d$/.test(t)&&recordedMapTime(t,end,opened);}
+   function cmp(u,v){return u[0]-v[0]||u[1]-v[1];}
+   function instant(t){
+     var v=recordedMapInstant(t);
+     return v&&v[0]>=Clock.parse(opened)-540*60000&&v[0]<=Clock.parse(end)-540*60000?v:null;
+   }
+   // In a rank-only save a bad timestamp on one difficulty must not
+   // defer a different difficulty's proven first win until its replay.
+   // Still validate every identity, status and clock before omitting a row.
+   var independent=null;
+   if(!owned&&q.length>1&&q.every(function(x){
+     return x.canPlay===true&&(x.status==null||x.cleared===true&&x.status==='CLEAR')&&
+       (x.clearedAt==null||instant(x.clearedAt))&&(x.completedAt==null||instant(x.completedAt));
+   })){
+     var kept=kazumiUncontestedRanks(q,opened,end);
+     if(kept.length&&kept.length<q.length){independent=kept;precise=true;}
+   }
    for(var i=0;i<q.length;i++){
      var x=q[i],b=x.questBattle,a=x.firstClearedAt,z=x.lastClearedAt;
      if(x.userId!==owner||!b||b.userId!=null&&b.userId!==owner||b.eventId!==eid||
@@ -1781,18 +2253,81 @@ var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
         !r.tiers.some(function(t){return t.id===x.questBattleId&&t.rank===b.sectionIndex;})||
         b.questBattleType!=='NORMAL'&&!(eid===1008&&!Object.prototype.hasOwnProperty.call(b,'questBattleType'))||
         Object.prototype.hasOwnProperty.call(x,'canPlay')&&typeof x.canPlay!=='boolean')return null;
+     if(precise&&(x.status==='LOCK'||x.status==='HIDE'||x.createdAt!=null&&!instant(x.createdAt)||
+        x.cleared===false&&x.completedAt!=null))return null;
      if(x.cleared===false){
        if(x.clearCount!==0||a!=null||z!=null||x.clearedAt!=null||x.completed===true||x.rewardDone===true||
           [1,2,3].some(function(n){return x['missionStatus'+n]==='CLEARED';}))return null;
        continue;
      }
-     if(x.cleared!==true||x.canPlay===false||!Number.isSafeInteger(x.clearCount)||x.clearCount<1||
-        !period(a)||!period(z)||a>z||x.clearCount===1&&a!==z||
+     if(x.cleared!==true||x.canPlay===false||!Number.isSafeInteger(x.clearCount)||x.clearCount<1)return null;
+     if(precise){
+       var first=instant(a),last=instant(z),win=instant(x.clearedAt),done=instant(x.completedAt);
+       if(!first||!last||cmp(first,last)>0)return null;
+       if(independent&&independent.indexOf(x)<0)continue;
+       if(x.clearCount===1&&cmp(first,last)!==0||
+          x.createdAt!=null&&cmp(instant(x.createdAt),first)>0||
+          x.clearedAt!=null&&(!win||cmp(win,first)!==0)||
+          x.completedAt!=null&&(!done||cmp(done,first)<0||cmp(done,last)>0))return null;
+       if(recordedMapTime(a,stamp,opened))past.push(x);
+       continue;
+     }
+     // Keep the existing undated rank in a separately owned area. It cannot
+     // create a point, date a first win, or cancel another rank's known clock.
+     if(owned&&a==null&&z==null&&x.clearedAt==null&&x.createdAt==null){past.push(x);continue;}
+     if(!period(a)||!period(z)||a>z||x.clearCount===1&&a!==z||
         x.createdAt!=null&&!recordedMapTime(x.createdAt,a,null)||
         x.clearedAt!=null&&x.clearedAt!==a)return null;
      if(a<=stamp)past.push(x);
    }
    return past;
+ }
+ // A rank without a point or section is its own (and only) witness.
+ // The legacy slash-date path must not turn contradictory wins into a
+ // visit just because the same instants were serialized without a zone.
+ // Narrow already accepted rows only; no new path through a rejected set.
+ function kazumiUncontestedRanks(q,opened,end){
+   function within(t){
+     var v=recordedMapInstant(t);
+     return v&&v[0]>=Clock.parse(opened)-540*60000&&v[0]<=Clock.parse(end)-540*60000?v:null;
+   }
+   function cmp(a,b){return a[0]-b[0]||a[1]-b[1];}
+   return q.filter(function(x){
+     if(x.cleared!==true)return true;
+     var first=within(x.firstClearedAt),last=within(x.lastClearedAt);
+     if(!first||!last)return true;
+     // With neither point nor section yet present, a rank cannot certify
+     // a dated win if access, the explicit count, or the chronology contradicts it.
+     if(x.canPlay===false||Number.isSafeInteger(x.clearCount)&&x.clearCount<=0||cmp(first,last)>0)return false;
+     if(x.status==='LOCK'||x.status==='HIDE'||x.clearCount===1&&cmp(first,last)!==0)return false;
+     // Do not date legacy or out-of-period wall-clock fields by inference.
+     var made=within(x.createdAt),win=within(x.clearedAt),done=within(x.completedAt);
+     return !(made&&cmp(made,first)>0||win&&cmp(win,first)!==0||
+              done&&(cmp(done,first)<0||cmp(done,last)>0));
+   });
+ }
+ // A recorded boss battle can end on the turn limit. Show the visited
+ // difficulty only, never infer boss HP, a map clear, or the next area.
+ function kazumiBossVisit(key,r,q,owner,eid,stamp,opened,end){
+   if(!opened||r.a!==0||r.c<1||r.c>9||key!==r.c+'-BOSS'||r.tiers.length!==1||q.length!==1)return null;
+   var x=q[0],b=x.questBattle,t=r.tiers[0];
+   if(!owner||typeof owner!=='string'||x.userId!==owner||x.eventId!=null&&x.eventId!==eid||
+      x.sectionId!=null&&x.sectionId!==r.asset||x.sectionIndex!=null&&x.sectionIndex!==t.rank||
+      !b||b.eventId!==eid||b.userId!=null&&b.userId!==owner||b.sectionId!==r.asset||
+      b.sectionIndex!==t.rank||b.questBattleId!==t.id||x.questBattleId!==t.id||
+      b.questBattleType!=='NORMAL'&&!(eid===1008&&!Object.prototype.hasOwnProperty.call(b,'questBattleType'))||
+      x.cleared!==true||x.canPlay!==true||!Number.isSafeInteger(x.clearCount)||x.clearCount<1||
+      x.status!=null&&x.status!=='CLEAR')return null;
+   // The two dated wins bound the snapshot. Optional dates must be valid
+   // when present. Shared rank checks enforce ordering and repeated clears.
+   var lo=Clock.parse(opened)-540*60000,hi=Clock.parse(end)-540*60000;
+   function within(v){var z=recordedMapInstant(v);return z&&z[0]>=lo&&z[0]<=hi;}
+   if(!recordedMapTime(x.firstClearedAt,stamp,opened)||!within(x.lastClearedAt)||
+      x.createdAt!=null&&!within(x.createdAt)||x.clearedAt!=null&&!within(x.clearedAt)||
+      x.completedAt!=null&&!within(x.completedAt)||!kazumiUncontestedRanks(q,opened,end).length)return null;
+   var visit={label:key,sectionId:r.asset,pointId:null,done:false,cleared:false,clearedQuests:[t.id]};
+   tierStars(visit,q,stamp,true);
+   return visit;
  }
  function kazumiSparseOrdinaryClear(q,r,eid,during){
    if(!(r.c>=1&&r.c<=8&&r.a>=1&&r.a<=4)||!q.length||q.length>r.tiers.length)return false;
@@ -1812,6 +2347,49 @@ var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
        first<=last&&during(first,r)&&during(last,r);
    })&&seenClear;
  }
+// A status-less original clear may belong to a later instant. Only a
+// corroborated win can be deferred rather than marking the whole map
+// incomplete. Keep the point in the ID indexes to detect collisions.
+function kazumiPendingClear(w,s,r,qq,owner,stamp,opened,end){
+    var t=recordedMapInstant(w.clearedAt),e=w.eventId;
+    // Same final-second bucket as archivePendingMoment, without its
+    // 'known earlier creation' allowance for dates outside the event.
+    function inPeriod(x){var a=recordedMapInstant(x);return a&&a[0]>=Clock.parse(opened)-540*60000&&a[0]<=Clock.parse(end)-540*60000;}
+    if(!t||!inPeriod(w.clearedAt)||recordedMapTime(w.clearedAt,stamp))return false;
+    function same(x){var a=recordedMapInstant(x);return a&&a[0]===t[0]&&a[1]===t[1];}
+    function consistent(x){
+        if(!x)return true;
+        var born=recordedMapInstant(x.createdAt);
+        return (x.eventId==null||x.eventId===e)&&(x.userId==null||x.userId===owner)&&(x.sectionId==null||x.sectionId===r.asset)&&
+            (x.createdAt==null||born&&inPeriod(x.createdAt)&&
+             (born[0]<t[0]||born[0]===t[0]&&born[1]<=t[1]))&&
+            (x.completedAt==null||same(x.completedAt))&&(x.firstClearedAt==null||same(x.firstClearedAt))&&
+            (x.lastClearedAt==null||same(x.lastClearedAt))&&(x.clearedAt==null||same(x.clearedAt));
+    }
+    if(w.cleared!=null&&w.cleared!==true||w.canPlay!=null&&w.canPlay!==true||!same(s.clearedAt)||!consistent(w)||!consistent(s)||!consistent(w.point)||!consistent(s.section)||
+       s.clearCount!=null&&s.clearCount!==1||w.clearCount!=null&&w.clearCount!==1)return false;
+    var wins=0;
+    return r.tiers.every(function(tier){
+        var q=qq.get(tier.id);
+        if(!q)return true;
+        var b=q.questBattle;
+        if(!consistent(q)||!b||b.eventId!==e||b.sectionId!==r.asset||b.questBattleId!==q.questBattleId||
+           b.userId!=null&&b.userId!==owner||q.sectionIndex!=null&&q.sectionIndex!==tier.rank||
+           b.questBattleType!=='NORMAL'&&!(e===1008&&!Object.prototype.hasOwnProperty.call(b,'questBattleType')))return false;
+        if(!q.cleared)return q.clearCount===0&&q.firstClearedAt==null&&q.lastClearedAt==null&&q.clearedAt==null&&
+            q.completedAt==null&&q.completed!==true&&q.rewardDone!==true&&
+            ![1,2,3].some(function(i){return q['missionStatus'+i]==='CLEARED';});
+        wins++;
+        return q.clearCount===1&&same(q.firstClearedAt)&&same(q.lastClearedAt);
+    })&&wins===1;
+}
+// A pending point is not an entrance. A playable section and difficulty
+// can still prove an earlier opening, but only when both have dated rows.
+function kazumiPriorAccess(s,ranks,r,duringArea){
+    return s && s.canPlay===true && duringArea(s.createdAt,r) && ranks.some(function(q){
+        return q.canPlay===true && duringArea(q.createdAt,r);
+    });
+}
 function displayDaze1008(profile, method, path, params, stamp) {
     var _a, _b, _c, _d;
     if (path !== '/magica/api/page/EventSingleRaidTop' || ((_a = profile === null || profile === void 0 ? void 0 : profile.contentClock) === null || _a === void 0 ? void 0 : _a.mode) !== 'historical' || ((_b = profile.activityOverride) === null || _b === void 0 ? void 0 : _b.ordinarySelectionId) === 'none' || params.regularEventId != null || params.eventId != null && String(params.eventId) !== '1008' || typeof stamp !== 'string' || stamp < '2017/11/20 16:00:00' || stamp > '2017/11/30 14:59:59')
@@ -1835,7 +2413,14 @@ function displayDaze1008(profile, method, path, params, stamp) {
         if (!w || typeof w.userId === 'string' && w.userId.length > 0 && w.userId !== owner || !labels.has(w.sectionId))
             continue;
         var k = labels.get(w.sectionId), s = w.section;
-        if (!own(w) || ss.has(k) || s && (s.eventId !== 1008 || s.sectionId !== w.sectionId || s.questType !== 'SINGLERAID' || s.genericIndex !== db[k].i)) {
+        if (!own(w) || s && (s.eventId !== 1008 || s.sectionId !== w.sectionId || s.questType !== 'SINGLERAID' || s.genericIndex !== db[k].i)) {
+            mark(k);
+            continue;
+        }
+        // A mixed section cannot grant progress. Keep an explicit area lock.
+        if (s && s.userId != null && s.userId !== owner && w.canPlay !== false)
+            continue;
+        if (ss.has(k)) {
             mark(k);
             continue;
         }
@@ -1848,7 +2433,16 @@ function displayDaze1008(profile, method, path, params, stamp) {
         if (!w || typeof w.userId === 'string' && w.userId.length > 0 && w.userId !== owner || !quests.has(w.questBattleId))
             continue;
         var _h = quests.get(w.questBattleId), k = _h[0], i = _h[1], b = w.questBattle;
-        if (!own(w) || qq.has(w.questBattleId) || b && (b.eventId !== 1008 || b.sectionId !== db[k].asset || b.questBattleId !== w.questBattleId || b.sectionIndex !== i)) {
+        if (!own(w) || b && (b.eventId !== 1008 || b.sectionId !== db[k].asset || b.questBattleId !== w.questBattleId || b.sectionIndex !== i)) {
+            mark(k);
+            continue;
+        }
+        // Do not credit a different owner's rank or a conflicting wrapper.
+        // Filter before deduplication; a separate saved point still owns its line.
+        if (b && b.userId != null && b.userId !== owner ||
+            w.sectionId != null && w.sectionId !== db[k].asset || w.sectionIndex != null && w.sectionIndex !== i)
+            continue;
+        if (qq.has(w.questBattleId)) {
             mark(k);
             continue;
         }
@@ -1856,8 +2450,9 @@ function displayDaze1008(profile, method, path, params, stamp) {
     }
     // A historical point can carry its native clear time without a synthetic map status.
     // Require matching, independently owned section and difficulty progress. Do not manufacture NEW or completion.
+    var sparseExcluded=kazumiReverseConflicts(ls('userQuestBattleList'),owner,quests);
     function originalDazeClear(w,k,r) {
-        if (Object.prototype.hasOwnProperty.call(w,'status') || w.eventId!==1008 || w.userId!==owner || !duringArea(w.clearedAt,r))
+        if (Object.prototype.hasOwnProperty.call(w,'status') || w.eventId!==1008 || w.userId!==owner)
             return false;
         var s=ss.get(k);
         if (!s || s.canPlay!==true || s.cleared!==true || w.sectionId!=null && w.sectionId!==r.asset)
@@ -1870,7 +2465,7 @@ function displayDaze1008(profile, method, path, params, stamp) {
                 return false;
             if (q.cleared && q.canPlay) proven=true;
         }
-        return proven;
+        return proven && (duringArea(w.clearedAt,r) || !sparseExcluded.has(k) && kazumiPendingClear(w,s,r,qq,owner,stamp,chapterStart[r.c],'2017/11/30 14:59:59'));
     }
     var _loop_1 = function (w) {
         var p = w === null || w === void 0 ? void 0 : w.point, k = labels.get(p === null || p === void 0 ? void 0 : p.sectionId);
@@ -1878,6 +2473,12 @@ function displayDaze1008(profile, method, path, params, stamp) {
             return "continue";
         var r = db[k];
         var logical = p.eventId === 1008 && +p.areaNo === r.c && (r.a ? +p.areaSubNo === r.a && ['LARGE', 'SMALL'].includes(p.pointType) : ['BOSS', 'EXTRA_BOSS'].includes(p.pointType));
+        // A mismatched point is not evidence for this player and area. Discard
+        // it before indexing, leaving independent visits and locks untouched.
+        if (own(w) && logical && pos(w.pointId) && p.pointId === w.pointId &&
+            (w.sectionId != null && w.sectionId !== r.asset || p.userId != null && p.userId !== owner) &&
+            (w.status === 'NEW' || w.status === 'CLEAR' || originalDazeClear(w,k,r)))
+            return "continue";
         if (!own(w) || !logical || !pos(w.pointId) || p.pointId !== w.pointId || pts.has(k) || pids.has(w.pointId) || p.title && !__spreadArray(__spreadArray([], r.jpTitles, true), [r.title], false).some(function (s) { return norm(s) === norm(p.title); }) || (!['CLEAR', 'NEW', 'LOCK', 'HIDE'].includes(w.status) && !originalDazeClear(w,k,r))) {
             if (pids.has(w.pointId))
                 mark(pids.get(w.pointId));
@@ -1893,20 +2494,45 @@ function displayDaze1008(profile, method, path, params, stamp) {
         var w = _k[_j];
         _loop_1(w);
     }
-    var sparseExcluded=kazumiReverseConflicts(ls('userQuestBattleList'),owner,quests);
     for (var _l = 0, keys_1 = keys; _l < keys_1.length; _l++) {
         var k = keys_1[_l];
         if (bad.has(k) || locked.has(k) || db[k].c > maxChapter)
             continue;
-        var r = db[k], p = pts.get(k), s = ss.get(k), q = r.tiers.map(function (v) { return qq.get(v.id); }).filter(Boolean), isOwned = !!p || (s === null || s === void 0 ? void 0 : s.canPlay) === true && q.some(function (x) { return x.canPlay === true || x.cleared === true; });
+        var r = db[k], p = pts.get(k), s = ss.get(k), q = r.tiers.map(function (v) { return qq.get(v.id); }).filter(Boolean);
+        if (p && !p.status && !duringArea(p.clearedAt,r)) {
+            if (!kazumiPriorAccess(s,q,r,duringArea)) continue;
+            // Keep the collision checks above, never the future ID or dialogue.
+            p = null;
+        }
+        var savedRanks = q, isOwned = !!p || (s === null || s === void 0 ? void 0 : s.canPlay) === true && q.some(function (x) { return x.canPlay === true || x.cleared === true; });
         if (!partial && !sparseExcluded.has(k) && (isOwned || !p && !s)) {
-            var pastRanks=kazumiEarlierRanks(q,r,owner,1008,stamp,chapterStart[r.c]);
+            var pastRanks=kazumiEarlierRanks(q,r,owner,1008,stamp,chapterStart[r.c],isOwned);
             if(pastRanks && (isOwned || pastRanks.length)){q=pastRanks;isOwned=true;}
+        }
+        if (r.a===0 && !isOwned && !partial && !pts.has(k) && !ss.has(k) && !sparseExcluded.has(k)) {
+            var visit=kazumiBossVisit(k,r,q,owner,1008,stamp,chapterStart[r.c],'2017/11/30 14:59:59');
+            if (visit) { res.set(k,visit); continue; }
         }
         if (!isOwned && (partial || p || s || sparseExcluded.has(k) || !kazumiSparseOrdinaryClear(q,r,1008,duringArea)))
             continue;
+        if (!p && !s) {
+            q=kazumiUncontestedRanks(q,chapterStart[r.c],'2017/11/30 14:59:59');
+            if (!q.some(function(x){return x.cleared===true;})) continue;
+        }
+        if (p || s) {
+            var at = kazumiOwnedAt(p,s,q,savedRanks,stamp,chapterStart[r.c],'2017/11/30 14:59:59');
+            if (!at) continue;
+            p=at.point; s=at.section; q=at.ranks;
+            // Neither map row existed yet. A later row must not turn
+            // an independently dated boss visit into an area clear.
+            if (!p && !s && r.a===0 && !partial && !sparseExcluded.has(k)) {
+                var earlierBoss=kazumiBossVisit(k,r,q,owner,1008,stamp,chapterStart[r.c],'2017/11/30 14:59:59');
+                if (earlierBoss) { res.set(k,earlierBoss); continue; }
+            }
+        }
         var point = p === null || p === void 0 ? void 0 : p.point;
         var o = { label: k, sectionId: r.asset, pointId: (_d = p === null || p === void 0 ? void 0 : p.pointId) !== null && _d !== void 0 ? _d : null, done: duringArea(p === null || p === void 0 ? void 0 : p.completedAt,r), cleared: (p === null || p === void 0 ? void 0 : p.status) === 'CLEAR' || duringArea(p === null || p === void 0 ? void 0 : p.clearedAt,r) || (s === null || s === void 0 ? void 0 : s.cleared) === true || q.some(function (x) { return x.cleared === true; }), clearedQuests: q.filter(function (x) { return x.cleared === true; }).map(function (x) { return x.questBattleId; }) };
+        tierStars(o,q,stamp,true);
         if (point) {
             o.type = point.pointType;
             if (typeof point.displayCharaName === 'string' && point.displayCharaName.trim() || typeof point.displayCharaMessage === 'string' && point.displayCharaMessage.trim())
@@ -1977,7 +2603,14 @@ function displayDaze1109(profile, method, path, params, stamp) {
         if (!w || typeof w.userId === 'string' && w.userId.length > 0 && w.userId !== owner || !labels.has(w.sectionId))
             continue;
         var k = labels.get(w.sectionId), s = w.section;
-        if (!own(w) || ss.has(k) || s && (s.eventId !== 1109 || s.sectionId !== w.sectionId || s.questType !== 'SINGLERAID' || s.genericIndex !== db[k].i)) {
+        if (!own(w) || s && (s.eventId !== 1109 || s.sectionId !== w.sectionId || s.questType !== 'SINGLERAID' || s.genericIndex !== db[k].i)) {
+            mark(k);
+            continue;
+        }
+        // A mixed section cannot grant progress. Keep an explicit area lock.
+        if (s && s.userId != null && s.userId !== owner && w.canPlay !== false)
+            continue;
+        if (ss.has(k)) {
             mark(k);
             continue;
         }
@@ -1990,7 +2623,16 @@ function displayDaze1109(profile, method, path, params, stamp) {
         if (!w || typeof w.userId === 'string' && w.userId.length > 0 && w.userId !== owner || !quests.has(w.questBattleId))
             continue;
         var _h = quests.get(w.questBattleId), k = _h[0], i = _h[1], b = w.questBattle;
-        if (!own(w) || qq.has(w.questBattleId) || b && (b.eventId !== 1109 || b.sectionId !== db[k].asset || b.questBattleId !== w.questBattleId || b.sectionIndex !== i)) {
+        if (!own(w) || b && (b.eventId !== 1109 || b.sectionId !== db[k].asset || b.questBattleId !== w.questBattleId || b.sectionIndex !== i)) {
+            mark(k);
+            continue;
+        }
+        // Do not credit a different owner's rank or a conflicting wrapper.
+        // Filter before deduplication; a separate saved point still owns its line.
+        if (b && b.userId != null && b.userId !== owner ||
+            w.sectionId != null && w.sectionId !== db[k].asset || w.sectionIndex != null && w.sectionIndex !== i)
+            continue;
+        if (qq.has(w.questBattleId)) {
             mark(k);
             continue;
         }
@@ -1998,8 +2640,9 @@ function displayDaze1109(profile, method, path, params, stamp) {
     }
     // A historical point can carry its native clear time without a synthetic map status.
     // Require matching, independently owned section and difficulty progress. Do not manufacture NEW or completion.
+    var sparseExcluded=kazumiReverseConflicts(ls('userQuestBattleList'),owner,quests);
     function originalDazeClear(w,k,r) {
-        if (Object.prototype.hasOwnProperty.call(w,'status') || w.eventId!==1109 || w.userId!==owner || !duringArea(w.clearedAt,r))
+        if (Object.prototype.hasOwnProperty.call(w,'status') || w.eventId!==1109 || w.userId!==owner)
             return false;
         var s=ss.get(k);
         if (!s || s.canPlay!==true || s.cleared!==true || w.sectionId!=null && w.sectionId!==r.asset)
@@ -2012,7 +2655,7 @@ function displayDaze1109(profile, method, path, params, stamp) {
                 return false;
             if (q.cleared && q.canPlay) proven=true;
         }
-        return proven;
+        return proven && (duringArea(w.clearedAt,r) || !sparseExcluded.has(k) && kazumiPendingClear(w,s,r,qq,owner,stamp,'2020/09/07 17:00:00','2020/09/18 14:59:59'));
     }
     var _loop_1 = function (w) {
         var p = w === null || w === void 0 ? void 0 : w.point, k = labels.get(p === null || p === void 0 ? void 0 : p.sectionId);
@@ -2020,6 +2663,12 @@ function displayDaze1109(profile, method, path, params, stamp) {
             return "continue";
         var r = db[k];
         var logical = p.eventId === 1109 && (r.c === 0 ? p.pointType === 'CHALLENGE' && +p.areaSubNo === r.a : +p.areaNo === r.c && (r.a ? +p.areaSubNo === r.a && ['LARGE', 'SMALL'].includes(p.pointType) : ['BOSS', 'EXTRA_BOSS'].includes(p.pointType)));
+        // A mismatched point is not evidence for this player and area. Discard
+        // it before indexing, leaving independent visits and locks untouched.
+        if (own(w) && logical && pos(w.pointId) && p.pointId === w.pointId &&
+            (w.sectionId != null && w.sectionId !== r.asset || p.userId != null && p.userId !== owner) &&
+            (w.status === 'NEW' || w.status === 'CLEAR' || originalDazeClear(w,k,r)))
+            return "continue";
         if (!own(w) || !logical || !pos(w.pointId) || p.pointId !== w.pointId || pts.has(k) || pids.has(w.pointId) || p.title && !__spreadArray(__spreadArray([], r.jpTitles, true), [r.title], false).some(function (s) { return norm(s) === norm(p.title); }) || (!['CLEAR', 'NEW', 'LOCK', 'HIDE'].includes(w.status) && !originalDazeClear(w,k,r))) {
             if (pids.has(w.pointId))
                 mark(pids.get(w.pointId));
@@ -2062,15 +2711,24 @@ function displayDaze1109(profile, method, path, params, stamp) {
         }
         return seenClear;
     }
-    var sparseExcluded=kazumiReverseConflicts(ls('userQuestBattleList'),owner,quests);
     for (var _l = 0, keys_1 = keys; _l < keys_1.length; _l++) {
         var k = keys_1[_l];
         if (bad.has(k) || locked.has(k) || db[k].c > maxChapter)
             continue;
-        var r = db[k], p = pts.get(k), s = ss.get(k), q = r.tiers.map(function (v) { return qq.get(v.id); }).filter(Boolean), isOwned = !!p || (s === null || s === void 0 ? void 0 : s.canPlay) === true && q.some(function (x) { return x.canPlay === true || x.cleared === true; });
+        var r = db[k], p = pts.get(k), s = ss.get(k), q = r.tiers.map(function (v) { return qq.get(v.id); }).filter(Boolean);
+        if (p && !p.status && !duringArea(p.clearedAt,r)) {
+            if (!kazumiPriorAccess(s,q,r,duringArea)) continue;
+            // Keep the collision checks above, never the future ID or dialogue.
+            p = null;
+        }
+        var savedRanks = q, isOwned = !!p || (s === null || s === void 0 ? void 0 : s.canPlay) === true && q.some(function (x) { return x.canPlay === true || x.cleared === true; });
         if (isOwned && !partial && !sparseExcluded.has(k)) {
-            var shownRanks=kazumiEarlierRanks(q,r,owner,1109,stamp,'2020/09/07 17:00:00');
+            var shownRanks=kazumiEarlierRanks(q,r,owner,1109,stamp,'2020/09/07 17:00:00',true);
             if(shownRanks)q=shownRanks;
+        }
+        if (r.a===0 && !isOwned && !partial && !pts.has(k) && !ss.has(k) && !sparseExcluded.has(k)) {
+            var visit=kazumiBossVisit(k,r,q,owner,1109,stamp,'2020/09/07 17:00:00','2020/09/18 14:59:59');
+            if (visit) { res.set(k,visit); continue; }
         }
         if (!isOwned) {
             if (partial || p || s || sparseExcluded.has(k)) continue;
@@ -2079,8 +2737,27 @@ function displayDaze1109(profile, method, path, params, stamp) {
             else if (hasChallengeVisit(k,q,r)) archivedChallengeVisits.add(k);
             else if (!kazumiSparseOrdinaryClear(q,r,1109,duringArea)) continue;
         }
+        if (!p && !s) {
+            q=kazumiUncontestedRanks(q,'2020/09/07 17:00:00','2020/09/18 14:59:59');
+            if (!q.some(function(x){return x.cleared===true;})) continue;
+        }
+        if (p || s) {
+            var at = kazumiOwnedAt(p,s,q,savedRanks,stamp,'2020/09/07 17:00:00','2020/09/18 14:59:59');
+            if (!at) continue;
+            p=at.point; s=at.section; q=at.ranks;
+            // Neither map row existed yet. A later row must not turn
+            // an independently dated boss visit into an area clear.
+            if (!p && !s && r.a===0 && !partial && !sparseExcluded.has(k)) {
+                var earlierBoss=kazumiBossVisit(k,r,q,owner,1109,stamp,'2020/09/07 17:00:00','2020/09/18 14:59:59');
+                if (earlierBoss) { res.set(k,earlierBoss); continue; }
+            }
+            // If only an older rank survives, apply the same challenge
+            // boundary as for a save with no point or section at all.
+            if(r.c===0&&!p&&!s)archivedChallengeVisits.add(k);
+        }
         var point = p === null || p === void 0 ? void 0 : p.point;
         var o = { label: k, sectionId: r.asset, pointId: (_d = p === null || p === void 0 ? void 0 : p.pointId) !== null && _d !== void 0 ? _d : null, done: duringArea(p === null || p === void 0 ? void 0 : p.completedAt,r), cleared: (p === null || p === void 0 ? void 0 : p.status) === 'CLEAR' || duringArea(p === null || p === void 0 ? void 0 : p.clearedAt,r) || (s === null || s === void 0 ? void 0 : s.cleared) === true || q.some(function (x) { return x.cleared === true; }), clearedQuests: q.filter(function (x) { return x.cleared === true; }).map(function (x) { return x.questBattleId; }) };
+        tierStars(o,q,stamp,true);
         if (point) {
             o.type = point.pointType;
             if (typeof point.displayCharaName === 'string' && point.displayCharaName.trim() || typeof point.displayCharaMessage === 'string' && point.displayCharaMessage.trim())

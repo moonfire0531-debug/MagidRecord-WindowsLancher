@@ -246,7 +246,57 @@
       gainedExp:piece.experience,limitExp:piece.level===cap?0:PIECE_EXP[piece.level]-PIECE_EXP[piece.level-1],
       hp:piece.hp,atk:piece.attack,def:piece.defense};
   }
-  return {composeOutcome:composeOutcome,maxLevel:maxLevel,stats:stats,plan:plan,integer:integer,gainExperience:gainExperience,episodeLevel:episodeLevel,episodePlan:episodePlan,magiaPlan:magiaPlan,
+  // Older mobile editors added a UUIDv4 card and used the character number
+  // (not miniCharaNo) for its initial command visual, without adding the
+  // base stats to totalForces. Do not recalculate arbitrary imported totals.
+  function editorForceGap(p,c) {
+    if(!p||p.kind!=='new'||!p.provenance||p.provenance.sourceKind!=='JP_gameUser_create'||
+       p.battleSession||p.scene0Session||!c||!c.tables||!c.tables.card||!c.tables.chara)return 0;
+    var s=p.state,owner=s.gameUser&&s.gameUser.userId,holder=s.userTotalForces;
+    var chars=s.userCharaList,cards=s.userCardList;
+    if(typeof owner!=='string'||!owner||!holder||holder.userId!==owner||
+       !integer(holder.totalForces)||holder.totalForces<=0||!Array.isArray(chars)||!Array.isArray(cards)||
+       chars.length<2||cards.length!==chars.length||
+       !Array.isArray(s.userCharaEnhancementCellList)||s.userCharaEnhancementCellList.length||
+       !Array.isArray(s.userCharaAtbEnhancementCellList)||s.userCharaAtbEnhancementCellList.length)return 0;
+    function editorRow(ch) {
+      return ch&&ch.commandVisualType==='CHARA'&&ch.commandVisualId===ch.charaId&&
+        typeof ch.userCardId==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ch.userCardId);
+    }
+    if(!chars.some(editorRow))return 0;
+    var byId=Object.create(null),seen=Object.create(null),total=0,omitted=0,i,j;
+    for(i=0;i<cards.length;i++){
+      var card=cards[i];
+      if(!card||card.userId!==owner||card.enabled!==true||typeof card.id!=='string'||!card.id||byId[card.id])return 0;
+      byId[card.id]=card;
+    }
+    for(i=0;i<chars.length;i++){
+      var ch=chars[i];
+      if(!ch||ch.userId!==owner||!integer(ch.charaId)||seen[ch.charaId]||typeof ch.userCardId!=='string'||
+         ch.offlineSpiritStats||ch.addendHp||ch.addendAttack||ch.addendDefense||ch.addendAccelBonus||
+         ch.addendBlastBonus||ch.addendChargeBonus||ch.emotionSkillIds||
+         !Array.isArray(ch.emotionSkillList)||ch.emotionSkillList.length)return 0;
+      seen[ch.charaId]=true;
+      var row=byId[ch.userCardId],def=row&&c.tables.card[row.cardId],master=c.tables.chara[ch.charaId];
+      if(!master||!def||def.charaNo!==ch.charaId||master.defaultCardId!==row.cardId||
+         !integer(row.revision)||row.revision<0||row.revision>3||
+         !integer(row.magiaLevel)||row.magiaLevel<1||row.magiaLevel>5)return 0;
+      var base;
+      try{base=stats(def,row.level);customization(row,def);}catch(e){return 0;}
+      if(base.attack!==row.attack||base.hp!==row.hp||base.defense!==row.defense)return 0;
+      var amount=base.attack+base.defense+base.hp;
+      total+=amount+500*row.revision+300*(row.magiaLevel-1);
+      for(j=1;j<=6;j++)if(row['customized'+j]===true)total+=200;
+      if(editorRow(ch)){
+        if(!integer(def.miniCharaNo)||ch.commandVisualId===def.miniCharaNo||
+           typeof row.createdAt!=='string'||!row.createdAt||row.createdAt!==ch.createdAt||
+           row.displayCardId!==row.cardId||row.experience!==0||row.revision!==0||row.magiaLevel!==1)return 0;
+        omitted+=amount;
+      }
+    }
+    return integer(total)&&omitted>0&&total-holder.totalForces===omitted ? omitted : 0;
+  }
+  return {editorForceGap:editorForceGap,composeOutcome:composeOutcome,maxLevel:maxLevel,stats:stats,plan:plan,integer:integer,gainExperience:gainExperience,episodeLevel:episodeLevel,episodePlan:episodePlan,magiaPlan:magiaPlan,
     pieceMaxLevel:pieceMaxLevel,pieceStats:pieceStats,pieceState:pieceState,pieceExperience:pieceExperience,pieceGain:pieceGain,pieceAnimationStatus:pieceAnimationStatus,
     customization:customization,customizePlan:customizePlan,evolvePlan:evolvePlan,limitBreakPlan:limitBreakPlan};
 }));
