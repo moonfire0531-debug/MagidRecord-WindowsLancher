@@ -343,25 +343,54 @@ E:\Users\moonfire\OtherProjects\MAGIA-1.7.4\
 
 ---
 
-### 4.6 ADV 剧情播放器
+### 4.6 ADV 剧情播放器（对照逆向 T4 规格）
 
-`packages/story-engine/` 负责消费 `resource/scenario/json/adv/scenario_{1..6}/*.json` 与 `oneShot/*.json`，提供与原版引擎一致的阅读体验：
+严格依据逆向 T4 源码级规格 [M3_STORY_ADV_ENGINE_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M3_STORY_ADV_ENGINE_SPEC.md) 与机读词典 [story_json_schema.json](file:///e:/Users/moonfire/OtherProjects/reverse/output/story_json_schema.json)（覆盖 14,233 份全量真机剧情 99.9994%），采用**「纯 TS 逻辑内核（`packages/story-engine/`）+ 桌面双层舞台渲染器（`apps/desktop`）」解耦架构**，消费 `adv/scenario_{0..9}/*.json`、`oneShot/*.json`、`charaOneShot/*.json` 与 `general/*.json`：
 
 ```mermaid
 flowchart LR
-    Cmd["game: 261/262/263/331<br/>{storyId, userName, canSkip}"] --> Loader["VFS 加载 scenario JSON<br/>解析 story.group_1..N 帧队列"]
-    Loader --> Runner["帧执行器 (StoryRunner)<br/>背景 / Live2D 站位 / 表情动作 / BGM / SE / 语音 / 滤镜 / 震动"]
-    Runner --> UI["剧情 HUD (对齐 story_ui.json)<br/>姓名框 20px / 正文框 26px / 旁白黑底 / AUTO / 快进 / LOG / 跳过"]
-    UI -->|"点击推进 / 语音播完(AUTO)"| Runner
-    UI -->|"分支选项 (select)"| Branch["提交 branchAlternativeEnd<br/>或跳转目标 group"]
-    Branch --> Runner
-    Runner -->|"全部帧结束或确认跳过"| Finish["写回本地已读状态<br/>触发 #commandDiv nativeCallback"]
+    Cmd["game: 27 / 261-264 / 331 / 481-482<br/>{storyId, userName, canSkip, canSave, ...}"] --> Loader["主进程 /_story/api/* + VFS 路径回退链<br/>(Adv / BranchAdv / OneShot / General / storyData.json)"]
+    Loader --> Core["纯 TS 引擎内核 (@magia/story-engine)<br/>ParseJson + ParseText(12色/内联指令)<br/>降序 CommandPriority(76..2) + 五态 TurnQueue"]
+    Core --> Stage["桌面舞台渲染器 (story-player.js)<br/>21 层 LayoutOrder(0..20) + 18 个 Story*Unit<br/>复用 PixiJS/Cubism 4 与 DesktopMediaRuntime"]
+    Stage -->|"点击 / AUTO(语音结束+1.3s) / Ctrl快进 / StoryLog"| Core
+    Stage -->|"分支 select / 起名 inputText / 书签 save"| Core
+    Core -->|"0参或 {userName?, isSkipped, isSaved}<br/>/ {alternativeIdList} / 'prologue'"| Finish["写回槽位 native/storyData.json<br/>触发 #commandDiv nativeCallback"]
 ```
 
-**关键实现要点**：
-- **脚本指令全覆盖**：支持 `bg`（含黑屏/棕褐色/淡入淡出）、`chara[]`（左/中/右/特写 5 槽位 Live2D 进退场、高亮说话人、暗化听者、`motion`/`face`/`mouthOpen`）、`textLeft`/`textRight`/`textCenter`/`narration`（支持 `@` 换行、`[textColor:...]`、`[textBlack:...]`、`userName` 占位替换）、`voice`/`voiceFull`/`voiceFullAuto`、`bgm`/`se`、`flash`/`shake`/`effect`、`movie` 与 `select` 分支。
-- **桌面交互增强**：支持鼠标左键/空格/回车推进、滚轮向上直接呼出 **StoryLog 对话回看**（带单句重听语音）、`Ctrl` 按住快进、`H` 键隐藏对话框纯享立绘。
-- **高清 ADV 背景原生兼容（同步 `1.7.8` `MagiaLegacy.cpp` `story_background` 约定）**：当玩家通过 `user-data/overrides/` 或拓展包导入宽度 `>1024px` 的高清 `bg_adv_*` 背景图时，自动按 `scale = 1024 / naturalWidth` 缩放贴图并在 `camera_pan` 镜头平移时保持标准 `1024×768` 容器平移量不变，原尺寸背景行为完全一致。
+#### 4.6.1 纯 TS 剧情内核（`packages/story-engine/`，零 DOM 依赖）
+
+可直接在 Node.js 中对全量 14,233+ 份真机剧情 JSON 做确定性解析与状态机回归：
+1. **双解析器（`StoryDataParseJson` + `StoryDataParseText`）**：
+   - 支持对象式 `story.group_1..N`（按 `group_1..group_999` 选最小首组）与数组式单组，以及分支 `skipTransitionList`；
+   - 严格按 **76 → 2 降序 `CommandPriority`** 排序每回合命令，并自动合成关键隐式命令：`turnChangeIn` / `narrationBg` 触发 `textClear(54)` + `chara.reset(53)` + `item.reset(52)`；`narrationEffect="in"`(56) 必在配置后与切背景前，`"out"`(48) 必在切背景后与幕布拉开前；`narrationAnchor`(61) 先于 `narrationFontSize`(60)；`voiceFullAuto` 同时在下一回合注入 `voiceFullStop`；`autoTurnNoDelay: 1` 抑制末尾 `1.3s` `autoTime`；
+   - 有限状态机解析正文内联语法：`@` 强制换行、`userName` 替换（空则回退 `"？？？？？"`）、12 种内联颜色标签（基础 5 色 + Scene0 角色 7 色）、21 种单值内联指令、21 个角色内联属性（`[chara/name/live2dName:...]`，含 `6000..7999` 自动识别敌人）与 10 个道具内联属性；
+   - **宽容降级铁律**：面对历史官服脚本的 30+ 处拼写错误（如 `thinkin`、`messageBacl`、`flashEfferc` 等），一律静默忽略或回退默认层，绝不抛异常或卡死队列。
+2. **五态推进机与 4 种播放队列（`StoryTurnQueueBase`）**：
+   - 完整实现 `State 0..4`（`AutoTurnWait`、`NormalWait`、`NextTurn`、`SkippableAutoTurnWait`、`SkipAutoTurnAdvance`）与 `mIsExecutingCommand` 串行/并行阻塞语义；
+   - 精准区分 `wait`（可点击跳过）vs `freeze`（不可点击跳过）；AUTO 模式仅在 `!paused && State === 1 && !isVoicePlaying()` 时推进；
+   - 支持 4 种队列特化：`Adv`（`261/262/264`，其中 `262` Quest 模式跳过 `bg`/`bgm`/`bgmFadeOut`/`turnChangeIn|Out`）、`BranchAdv`（`263`，支持 `alternativeIdList` 过滤高亮、`skipTransitionList` 跳组与 `executeLogCommand` 补录日志）、`OneShot`（`482`，含 4 级路径回退与 `storyId === "metamorphose"` 自动注入 `autoTurnLast` + `7205_magic_girl` + `ef_adv_05`）、`General`（`481`，3 级路径回退与按语音存在性触发回调）。
+3. **Action DSL 与排版档位**：
+   - 完整实现 7 个动作动词（`sequence`/`spawn`/`moveTo`/`moveBy`/`scaleTo`/`fadeTo`/`splineTo`，保留 `2^31` 哨兵区分未设轴）与 15 种缓动函数；
+   - 提供 `StoryLayoutProfile: 'cn' | 'jp'`（默认 `'cn'`），逐像素对齐 Android CN Hook（`StoryNameLayout.h` 20px / `y=63`、`StoryBodyLayout.h` 26px / `maxW=450` / `lineH=38` / `anchor=(0,0.9)`、`StoryLogLayoutRuntime.inc` `lineH=30` + L/R `Y+18` 恢复，并直接复用 `@magia/stage-live2d` 的 `archive-caption.ts` 做中文避头尾换行）。
+4. **中断书签、序章编排与精确回调契约（同步关闭 `LEGACY-M3-01` / `LEGACY-M3-02`）**：
+   - **槽位级话级书签（`27` / `264`）**：读写当前活跃槽位 `native/storyData.json`（已纳入 `SlotArchive/v1` 白名单，兼容 Android 存档互通），保存 `{storyId, userName, canSkip, canAuto, canOpenLog, canSave}`（不存 Turn 序号，重入从 Turn 0 重播并删除书签）；无书签时 `27` 必须 0 参回调；
+   - **退出回调**：`261/262/264` 正常读完且未改名时发 **0 参 `nativeCallback()`**，跳过/保存/改名时发 **`{ ...(userNameChanged ? { userName } : {}), isSkipped, isSaved }`**；`263` 始终发 **`{ alternativeIdList: number[] }`**；
+   - **7 步序章编排（`331` / `PrologueSceneLayer`）**：按 `beginningId` 顺序推进 `000001-1 (OP020)` → `prologueBattle1 (OP030)` → `000002-1 (OP040)` → `prologueBattle2 (OP050)` → `000003-1 (OP060)` → `prologueBattle3 (OP070)` → `000003-5 (OP080)`（M4 战斗内核落地前，3 段序章战斗以轻量过场/确认占位平滑承接），全部完成后**必然发射终结信号 `"prologue"`**，彻底解决全新空存档卡死 `TopPage`；序章内故事退出不停止 BGM 也不提前触发外层 `nativeCallback`。
+
+#### 4.6.2 桌面舞台渲染层、媒体补全与分期交付（M3.1 → M3.2）
+
+- **21 层渲染与 18 单元落地（`apps/desktop/src/renderer/story-player.js`）**：
+  - 挂载于 `#nativeStage` 内，严格按 `LayoutOrder 0..20` 分层（特别区分 `StoryItemUnit` 默认层 `4` 与 `StoryArmatureUnit` 默认层 `12`、`anchor="skip"` 锚定 SKIP 按钮左下坐标）；
+  - 与现有 `stage-runtime.js` 共享单一 PixiJS/Cubism 4 渲染上下文与 `DesktopMediaRuntime`；严守 Live2D（`id > 99999`）纵偏移 **`(posY + questPosY) * 0.5`** 而 Enemy PNG（`id <= 99999`）**不乘 `0.5`**；复用 `story-studio.ts` 已验证的纯 TS PNG 切帧器直接从 `package/story/story_ui_sprites00.plist/.png` 切出对话框、日志气泡、选项按钮与输入窗素材；
+  - 对缺失的图片、`.usm` 或 `.hca` 音频执行无阻塞回退并立刻 `finishCommand()`；
+  - 连续登录剧情播放期间屏蔽顶层主页点击，确保“跳过 → 接续下一幕 → 播完回主页”且不重复写盘。
+- **`@magia/media-runtime` 前置补全**：扩展 `decoder-service.ts` 以原生支持 ADV 剧情所需的 `fullvoice/` 目录（`voiceFull` / `voiceFullAuto`）、`surround/` 无 `_hca` 后缀回退，以及 `StoryMovieUnit` 的 3 级影片查找链（`resource/image_native/movie/` → `resource/movie/char/` → `resource/movie/other/`）。
+- **桌面交互增强与高清 ADV 背景原生兼容**：
+  - 支持鼠标左键 / 空格 / 回车推进、滚轮向上呼出 **StoryLog 对话回看**（带单句重听语音）、`Ctrl` 按住快进、`H` 键隐藏对话框纯享立绘、`Esc` 呼出跳过确认；
+  - 同步 `1.7.8` `MagiaLegacy.cpp` `story_background` 约定：当加载宽度 `>1024px` 的高清 `bg_adv_*` 背景图时，自动按 `scale = 1024 / naturalWidth` 缩放贴图并在 `camera_pan` 镜头平移时保持标准 `1024×768` 容器平移量不变，原尺寸背景行为完全一致。
+- **单线程两期交付划分**：
+  - **M3.1**：纯 TS `@magia/story-engine` 完整内核 + `@magia/command-bus`（`331 → "prologue"`）与 `@magia/media-runtime`（`fullvoice`/`surround`/`image_native/movie`）补全 + 14,233+ 份全量真机语料零崩溃回归单测；
+  - **M3.2**：`apps/desktop` `/_story/api/*` 路由 + `story-player.js` 18 单元双层舞台渲染/HUD/StoryLog + `game-bridge.js` 全指令接线（关闭 `LEGACY-M3-01` / `LEGACY-M3-02`）+ `pnpm smoke-m3` 全链路实机验收。
 
 ---
 
