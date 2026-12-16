@@ -1,7 +1,7 @@
 # MAGIA-Windows（路线一：纯原生桌面重制版）架构设计文档
 
-> **项目定位**：基于原 Android 离线客户端工程（最新参考基线位于 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.7.7`）的跨平台离线服务端、主数据、Web 前端与存档编辑器，在当前目录（`E:\Users\moonfire\OtherProjects\MAGIA-1.7.4`）从零构建**彻底脱离 Android 模拟器**的 **Windows 原生桌面版《魔法纪录》离线客户端**。  
-> **参考基线**：ProgettoMagius-1 / MAGIA 1.7.7（`b1713001071`，已同步 1.7.5–1.7.7 全部业务与补丁差异；上游 Android 客户端完整分析已收归至 [docs/上游Android客户端架构分析.md](./docs/上游Android客户端架构分析.md)）。  
+> **项目定位**：基于原 Android 离线客户端工程（最新上游参考基线 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.8.2`，原对齐基线 `MAGIA_android_1.7.7`）的跨平台离线服务端、主数据、Web 前端与存档编辑器，在当前目录（`E:\Users\moonfire\OtherProjects\MAGIA-1.7.4`）从零构建**彻底脱离 Android 模拟器**的 **Windows 原生桌面版《魔法纪录》离线客户端**。  
+> **参考基线**：ProgettoMagius-1 / MAGIA `1.8.2`（`b1713001080`，已纳入 `1.7.4 → 1.7.7 → 1.8.2` 全量业务、中间件与工具增量设计；上游 Android 客户端完整分析见 [docs/上游Android客户端架构分析.md](./docs/上游Android客户端架构分析.md)）。  
 > **文档性质**：工程级总体架构、模块接口契约、资产与合规边界、核心替代引擎设计及分期里程碑蓝图。
 
 ---
@@ -32,7 +32,7 @@
 ### 1.1 核心目标
 
 1. **零模拟器原生运行**：直接在 Windows 10/11 上运行桌面应用，彻底摆脱 Android 模拟器 / ARM 转译层、Mozilla Rhino 1.7.15 的 ES5/内存瓶颈及 Pyodide WASM 的数百 MB 内存开销。
-2. **100% 复用既有离线业务资产**：原样复用 `offline/src/`（83 个核心业务模块，跑在 Node.js V8 上）、`MCATBIN1` 主数据、`offline/data/`、`offline/overlay/` 历史日历、`offline/save-editor-src/` 原生 Python 存档编辑器与原版 Backbone/RequireJS 游戏前端。
+2. **100% 复用既有离线业务资产**：原样复用 `offline/src/`（`1.8.2` 共 84 个核心业务模块，跑在 Node.js V8 上）、`MCATBIN1` 主数据、`offline/data/`、`offline/overlay/` 历史日历、`offline/save-editor-src/` 原生 Python 存档编辑器、`offline/story-studio/` 映写台剧情编辑器与原版 Backbone/RequireJS 游戏前端。
 3. **100% 存档双向互通**：Windows 端多槽位存档库完整兼容 Android 版的 `MagiaOfflineSlotArchive/v1` ZIP 容器与 `off3_*` 分片协议，Android 玩家导出的存档可直接导入 Windows 游玩，反之亦然。
 4. **渐进式可玩（每阶段皆可交付）**：不试图一步到位复刻 `SPFXCore`（6,093 符号）全部粒子特效，而是严格以 `game:` 指令协议与 `battle.js ↔ settlement.js` 契约为界，按 **非战斗全闭环 → 音视频与 Live2D → ADV 剧情 → 战斗核心与战术舞台 → SD 动画与演出升级** 逐期交付。
 5. **活态内容拓展（DLC / Mod 热插拔）**：面向社区持续创作“新活动 + 新角色 + 新卡池 + 新剧情”的定期更新形态，在架构层原生预留**内容拓展包（Expansion Pack）**管线，实现零重编译导入，并与原版纯净槽位彻底隔离。
@@ -228,34 +228,35 @@ E:\Users\moonfire\OtherProjects\MAGIA-1.7.4\
 7. **APK 原生资源与字体层**：`runtime-assets/apk-extracted/assets/{fonts,package,resource}/`（自动将 `/magica/fonts/*.ttf` 映射至内置中文字体 `mbm_20160902.ttf`）
 8. **图标兜底层**：`save-editor/assets/`（3,606 张卡面/头像/记忆/道具/素材/魂石/分支活动 PNG，保证未挂载外部大包时 UI 依然完整可视）
 
-#### 4.1.2 必须从 Android `patch/` 迁移的 15 项 Web 内存补丁清单（已同步至 1.7.7）
+#### 4.1.2 必须从 Android `patch/` 迁移的 Web 内存补丁清单（已同步至 1.8.2）
 
-原 Android 端在 [CNOfflineFiles.java](file:///e:/Users/moonfire/OtherProjects/MAGIA_android_1.7.7/patch/src/main/java/io/kamihama/magianative/CNOfflineFiles.java) 中对 WebView 静态响应执行了大量内存级转换。Windows 端必须在 `packages/web-middleware/` 中按路径精准迁移这些变换（且借助 **SHA-256 键内存缓存**，每个文件首次请求转换一次即可常驻内存）：
+原 Android 端在 [CNOfflineFiles.java](file:///e:/Users/moonfire/OtherProjects/MAGIA_android_1.8.2/patch/src/main/java/io/kamihama/magianative/CNOfflineFiles.java) 中对 WebView 静态响应执行了大量内存级转换。Windows 端必须在 `packages/web-middleware/` 中按路径精准迁移这些变换（且借助 **SHA-256 键内存缓存**，每个文件首次请求转换一次即可常驻内存）：
 
 | 优先级 | 原 Java 来源类 | 拦截路径 | Windows 端迁移实现要点 |
 | :---: | :--- | :--- | :--- |
-| **P0** | `CNOfflineFiles` (index 注入) | `index.html` | `<head>` 注入 `__MAGIA_OFFLINE_DOCUMENT__=true`、Windows 预加载桥、`_offline/runtime.js`、`_offline/start.js` |
+| **P0** | `CNOfflineFiles` (index 注入 & 资源路由) | `index.html`、`js/collection/StoryCollection.js`、分支图集白名单 | `<head>` 注入 `__MAGIA_OFFLINE_DOCUMENT__=true`、Windows 预加载桥、`_offline/runtime.js`、`_offline/start.js`；同步 `1.8.2` `archiveUnlockLabels`（精确哈希门控修正 `StoryCollection.js` 解锁弹窗文案）与 `evt_branch_anime{0,180,190}.png` / `web_ev_1032_202510.png` 路径放行 |
 | **P0** | `CNOfflineFiles` (PurchasePopup) | `js/view/purchase/PurchasePopup.js` | 返回 `MagiaOfflineStonePopup.create(B,C,N)` 本地免费领石弹窗模块 |
 | **P0** | `CNInGameDataGuard` | 7 个数据管理核心文件（`ConfigTopView.js`、`TopPage.js`、`DeleteUserData.js`、`ajaxControl.js`、`nativeCommand.js` 及 2 个 HTML） | 保留游戏内禁用“清缓存/引继/删号”保护，并同步 1.7.6 `CN_CONFIG_BULK_BUTTONS_V1`：拦截 `ConfigTopView.js` 四项批量下载函数并在 `ConfigTop.html` 永久禁用 `#fullVoiceBtn`/`#fullMovieBtn`/`#allDownload` |
 | **P0** | `CNOfflineAnnouncementHistory` + `CNOfflineAnnouncements` | `json/announcements/announcements.json`、`light_top50.json` | 合并 `announcements-history.bundle.json`（3,591 条）+ `announcements-localized.json`（74 条）+ `text-localization.json` 并按 `sortKey` 排序缓存 |
-| **P0** | `CNOfflineEventBanners` | `json/event_banner/event_banner.json`、`BannerView.js`、`AnnounceView.js` | 合并 `event-banner-history.json` + 横幅译文，并对 Banner/Announce 脚本做容错修补 |
-| **P1** | `CNOfflineTemplateCompat` | 25+ 核心前端文件（`backboneCommon.js`、`MyPage.js`、`TopPage.js`、`DeckFormation*.js`、`FormationQuest.js`、`SupportSelect.js`、`Gacha*.js`、`MissionTop*.js`、`QuestResult*.js`、`MainQuestView.js`、`QuestListPartsView.js`、`EventDailyTowerTop.html`、`RetainedSelectionEntry.js`、`EventTowerTop.js`、`EventTrainingTop.js`、`scene0/*`、`sumo/*`、`CardUtil.js` 等） | **最关键的一批业务兼容补丁**（含编队属性战力、强化防抖、空助战槽、镜层/任务/抽卡/Scene0 适配；并同步 1.7.6–1.7.7 新增的 `mainQuestPage` 跨槽位章节清理与分组加速、`materialQuestEntry` 素材跳关转交 Scene0、`dailyTowerShopLink` 隐藏无商店入口、`archivePanelCompat` 退役选区空桩），按精确源哈希门控逐项迁为 TS 转换函数 |
-| **P1** | `CNOfflineActivitySimulationTemplates` | `CollectionDetailView.js` 及活动模拟模板 | 移植按字节偏移/哈希校验的图鉴与活动模拟守卫补丁（`cnOfflineArenaMission`/`cnOfflineRanking`） |
+| **P0** | `CNOfflineEventBanners` | `json/event_banner/event_banner.json`、`BannerView.js`、`AnnounceView.js` | 合并 `event-banner-history.json` + 横幅译文，并对 Banner/Announce 脚本做容错修补；同步 `1.8.1–1.8.2`：停用 9 个无离线路由的侧边横幅（`inactiveSide` 防死点）、补 6 条中文 `sideTitles` alt、`SELECTION_WINDOW` 窗外点击抑制与停用已退役 `RegularEventTop` 链接（`displayOnlyLinks`） |
+| **P1** | `CNOfflineTemplateCompat` | 25+ 核心前端文件（`backboneCommon.js`、`MyPage.js`、`TopPage.js`、`GlobalMenuView.js`、`RegularEventGroupBattleTop.js`、`ajaxControl.js`、`DeckFormation*.js`、`FormationQuest.js`、`SupportSelect.js`、`Gacha*.js`、`MissionTop*.js`、`QuestResult*.js`、`MainQuestView.js`、`QuestListPartsView.js`、`EventDailyTowerTop.html`、`EventBranchTop.{js,html}`、`EventArenaMissionResult.js`、`RetainedSelectionEntry.js`、`EventTowerTop.js`、`EventTrainingTop.js`、`scene0/*`、`sumo/*`、`CardUtil.js` 等） | **最关键的一批业务兼容补丁**：保留 1.7.7 全部条目，并同步 `1.7.8–1.8.2` 新增：① `dailyTowerShopLink` 放宽正则 `/^[1-9][0-9]*$/`；② 失落记录 `1049/1058/1083` 选关与夏活 `1058` 双篇无缝切换（`summerParts`）；③ `EventArenaMissionResult` 本地结算恢复；④ `GlobalMenuView.js` 1035 日记复刻角标窗口（`diaryRerunBadgeWindow`）与百祸角标去遮挡；⑤ `RegularEventGroupBattleTop.js` 空 `challenge` 守卫；⑥ `ajaxControl.js` 记忆强化/巡逻 500/504「结果未确认」提示（`cnUnconfirmedResult`） |
+| **P1** | `CNAccomplishOriginal`（`1.7.9+` 新增） | `js/event/accomplish/EventAccomplishTop.js` | 配合 `offline-bootstrap.js` 捕获的 `cnSelectionOriginals` 原文字段校验百祸 `1027/1042/1085/1106` 选关规则，去除覆盖原对话的提示横幅并恢复 1106 原版美术载体 |
+| **P1** | `CNOfflineActivitySimulationTemplates` + `CNGalleryVoice`（`1.7.8+` 新增） | `CollectionDetailView.js`、`EventDailyTowerTop.js` 及活动模拟模板（+ `CNOfflineHost.galleryVoices(owner)` 同步桥） | 更新字节偏移/哈希规则 JSON，并在 Electron `preload` 与主进程补齐同步方法 `CNOfflineHost.galleryVoices(owner)`（扫描 `VFS` 内 `resource/scenario/json/general/<owner*100>.json` 返回各战斗语音模式 `{cue: 1|2}`），支持角色档案 32 名默认装共 655 句战斗语音在原「副本」组逐条试听与字幕展示，同时同步日常塔挑战字幕回看规则 |
 | **P1** | `CNOfflineGachaSimulationTemplates` | 抽卡页 HTML 模板 | 迁移模拟抽卡展示分支适配 |
-| **P1** | `CNOfflineAmbientClock` | `js/user/MyPage.js`、`js/patrol/PatrolTop.js` | 主页/巡逻昼夜背景读取 Windows 物理时钟，与历史运营日期解耦 |
-| **P1** | `CNOfflineLocalFriendUi` & `CNOfflineSoloPartyView` | 好友/助战/单人编队页面脚本 | 适配本地自动助战同伴 UI 与 1–5 人无助战单人编队视图 |
-| **P1** | `CNOfflineCharaResultCompat` & `CNRaid1129Opening` | 角色结算页、`js/chara/CharaCommon.js`、`EventSingleRaidTop.js`、`ajaxControl.js` | 还原官中结算字面量、1129 单人讨伐首关拦截，并同步 1.7.5 `trainingMini()` 消除养成页签/强化动画 SD 小人 `setTimeout` 竞态 |
-| **P2** | `CNOfflineRemainingDisplay` | 缺失原图占位（含 1.7.5 新版原版载体 `ShopTop.html`）、箭头图重定向、`bootstrap()` | 在无外部大包或局部缺图时提供降级文字占位与箭头图修复 |
-| **P2** | `CNOfflineFiles` (`diary-banners` & `rerunEventItemArt`) | `banner_0008/0137_m.png`、复刻活动 1117/1127 缺图 | 读时按日服哈希透传国服日记横幅，缺失 1117/1127 图标自动回落 1080/1107 |
+| **P1** | `CNOfflineAmbientClock` | `js/user/MyPage.js`、`js/patrol/PatrolTop.js` | 主页/巡逻昼夜背景读取 Windows 物理时钟，并同步 `1.8.0–1.8.2` `PatrolTop.js` 精确离线巡逻截止倒计时（`precisePatrolTimer` / `offlinePatrolDeadlines`）与 `remove` 空指针保护 |
+| **P1** | `CNOfflineLocalFriendUi` & `CNOfflineSoloPartyView` | 好友/助战/单人编队页面脚本 | 适配本地自动助战同伴 UI 与 1–5 人无助战单人编队视图；同步 `1.8.1` `CNOfflineSoloPartyView` 修复五人队移动支援位时未同步 `questPositionId<dest> = next.questPositionHelper` 导致的站位重复 409 |
+| **P1** | `CNOfflineCharaResultCompat` & `CNRaid1129Opening` | 角色结算页、`js/chara/CharaCommon.js`、`EventSingleRaidTop.js`、`template/event/singleraid/EventSingleRaidSelect.html`、`ajaxControl.js` | 还原官中结算字面量、1129 单人讨伐首关拦截、`CharaCommon.js` `trainingMini()` 消除 SD 竞态；并同步 `1.7.9–1.8.2` `CNRaid1129Opening` 完整还原 `1008/1015/1023/1061/1065/1072/1075/1096/1101/1109/1122` 多期历史 SingleRaid 选关原版任务栏、战斗按钮、和美复刻首区剧情/二区助战预览、以及 `EventSingleRaidSelect.html` 官中用词修正（`selectionText`） |
+| **P2** | `CNOfflineRemainingDisplay` | 缺失原图占位（含新版原版载体 `ShopTop.html`）、箭头图重定向、`bootstrap()` | 在无外部大包或局部缺图时提供降级文字占位与箭头图修复（`1.8.0+` 移除已有原图的 `set_shop_2011_m.png` 两条规则） |
+| **P2** | `CNOfflineFiles` (`diary-banners` & `rerunEventItemArt`) | `banner_0008/0137_m.png`、复刻活动 1109/1117/1127 缺图 | 读时按日服哈希透传国服日记横幅，缺失 `1109` / `1117` / `1127` 图标自动回落 `1008` / `1080` / `1107` |
 | **P2** | `CNOfflineTextLocalization` & `CNGalleryCaptionMarkup` | `TutorialPopupView.js`、图鉴说明文本 | 替换 `"お知らせ" -> "公告"` 及图鉴说明标记流式转换 |
-| **P2** | `CNOfflineMemoriaImages` | 记忆结晶列表页（嵌入 `memoria-image-window.js`） | PC 内存宽裕但仍建议保留视口虚拟化，避免一次性渲染上千张记忆缩略图卡顿 |
+| **P2** | `CNOfflineMemoriaImages` | 记忆结晶列表页（嵌入 `memoria-image-window.js`） | PC 内存宽裕但仍建议保留视口虚拟化，避免一次性渲染上千张记忆缩略图卡顿（同时同步 `1.8.0` `PieceArchivePartsView.js` 批量操作优化） |
 
 ---
 
 ### 4.2 离线服务引擎与多槽位存档库
 
 #### 4.2.1 `packages/offline-core/`（离线业务后端）
-- **零侵入复刻**：将原 `offline/src/` 83 个 ES5 模块与 `read-compact-catalog.js` 放在 `vendor-src/`，同步迁移 `offline/tests/` 全部可移植单测（1.7.7 已含 `storyAwardHistory()` 重开剧情防刷首通奖、单次冷启动复用读档、抽卡与支援抽只读借用及 `unclearedGachaDetails` 标量输出等修复），保证与上游 ProgettoMagius 后续迭代可以低成本合并。
+- **零侵入复刻**：将原 `offline/src/` 全部 84 个 ES5 模块（`1.8.2` 新增 `group-battle-missions.js`）与 `read-compact-catalog.js` 放在 `vendor-src/`，同步迁移 `offline/tests/` 全部可移植单测（`1.7.7–1.8.2` 已含 `storyAwardHistory()` 重开剧情防刷首通奖、五人队移动支援 409 修复与旧编队校正、大存档启动/巡逻/记忆强化性能优化、心魔战 2039 任务链及 `offline-bootstrap.js` 对 `EventAccomplishTop` 原文字段捕获），保证与上游 ProgettoMagius 后续迭代可以低成本合并。
 - **主进程单写者队列**：封装 `OfflineRuntimeManager` 类：
   - 启动时解码 `MCATBIN1` 主数据 DAG（实测约 0.85 秒，常驻只读冻结对象，零 GC 压力）；
   - 维护单一活跃槽位会话 `MagiaOfflineService.start(slotBridge, catalog, options)`；
@@ -277,7 +278,7 @@ E:\Users\moonfire\OtherProjects\MAGIA-1.7.4\
   ```
 - **导入导出互通与抽卡明细清理提醒**：完整实现 `MagiaOfflineSlotArchive/v1` 窄子集 ZIP 打包与验签解包（校验 `manifest.json` 逐文件 SHA-256），确保与 Android 客户端和 `magiasave` 100% 互通；同时在 `launcher-ui` 进游戏前沿用 `CNHistoryReminderPolicy`（未清理抽卡回执达 **800 / 1000 条每 7 天提醒、1500 条每天提醒，或新增 ≥200 条提前提醒**），仅引导备份后按需清理、绝不自动删除，避免胖存档导回 Android 端触发内存峰值异常。
 - **原生 Python 存档编辑器集成（`packages/save-editor/`）**：
-  - 1.7.7 已将内置 `offline/save-editor-src/` 同步至独立上游 `qwerty-a11y/MagiaSaveEditor` commit `06782732`（含 `boards/` 9 子模块与 `/api/view/{arena,events,event}` 视图接口），并保留游戏内引用中角色防误删保护；
+  - `1.7.7–1.8.2` 已同步独立上游 `qwerty-a11y/MagiaSaveEditor`（含 `boards/` 9 子模块与 `/api/view/{arena,events,event}` 接口），并进一步修复新增角色默认衣装、旧档首登前编辑角色战力计算与部分旧编辑器存档进入异常，保留引用中角色防误删保护；
   - 玩家在启动器点击“编辑此存档”时，主进程先确保目标槽位处于**冷态（未运行游戏会话）**并导出临时 `selected.zip`；
   - 通过 `uv run python` 拉起 `magiasave/server.py` 监听本机随机空闲端口，在独立的 Electron 子窗口中打开；
   - 用户保存退出后，主进程对写回的 ZIP 执行 `SlotArchive` SHA-256 与结构复验，通过后原子切入新代际目录。
@@ -360,6 +361,7 @@ flowchart LR
 **关键实现要点**：
 - **脚本指令全覆盖**：支持 `bg`（含黑屏/棕褐色/淡入淡出）、`chara[]`（左/中/右/特写 5 槽位 Live2D 进退场、高亮说话人、暗化听者、`motion`/`face`/`mouthOpen`）、`textLeft`/`textRight`/`textCenter`/`narration`（支持 `@` 换行、`[textColor:...]`、`[textBlack:...]`、`userName` 占位替换）、`voice`/`voiceFull`/`voiceFullAuto`、`bgm`/`se`、`flash`/`shake`/`effect`、`movie` 与 `select` 分支。
 - **桌面交互增强**：支持鼠标左键/空格/回车推进、滚轮向上直接呼出 **StoryLog 对话回看**（带单句重听语音）、`Ctrl` 按住快进、`H` 键隐藏对话框纯享立绘。
+- **高清 ADV 背景原生兼容（同步 `1.7.8` `MagiaLegacy.cpp` `story_background` 约定）**：当玩家通过 `user-data/overrides/` 或拓展包导入宽度 `>1024px` 的高清 `bg_adv_*` 背景图时，自动按 `scale = 1024 / naturalWidth` 缩放贴图并在 `camera_pan` 镜头平移时保持标准 `1024×768` 容器平移量不变，原尺寸背景行为完全一致。
 
 ---
 
@@ -410,7 +412,7 @@ flowchart TD
 #### 4.7.3 `packages/battle-engine/stage/`：两阶段表现层演进
 
 - **Stage 1（M4 交付：清晰高可用战术舞台）**：
-  - 左侧 3×3 敌方格（支持 2×2/3×3 大型魔女合并格）+ 右侧 3×3 己方格，显示高清角色立绘/头像、精确血条、MP 槽（0–150）、Connect 3 格灯、全部 Buff/Debuff 图标与悬浮详细数值 Tooltip（**比手机端更适合 PC 策略游玩**）；
+  - 左侧 3×3 敌方格（支持 2×2/3×3 大型魔女合并格）+ 右侧 3×3 己方格，显示高清角色立绘/头像、精确血条、MP 槽（0–150）、Connect 3 格灯、全部 Buff/Debuff 图标与悬浮详细数值 Tooltip（**比手机端更适合 PC 策略游玩**）；战斗内任务菜单文本可直接复用 `1.8.1` `MagiaLegacy.cpp` 新增的 `addBattleMissionFallbacks()` 250+ 条精确日→中映射表；
   - 底部原版风格 5 选 3 行动盘栏（Accele / Blast 横 / Blast 纵 / Charge）、拖拽触发 Connect 连携连线、技能抽屉面板、自动战斗与 2x/3x 倍速切换；
   - 清晰的攻击轨迹、属性克制标识、Combo 飘字与伤害数字弹跳。
 - **Stage 2（M5 持续增强：原版美术演出还原）**：
@@ -430,6 +432,12 @@ flowchart TD
    - M1 先用即时回调直达结算页；后续实现轻量 2D 卡片翻牌/星光觉醒演出（复用 APK `assets/package/memoria/`、`evolution/` 图集），可一键跳过。
 3. **地图类原生活动场景（分支 `371`、单人讨伐 `381`、地下城 `391`、魔法少女史 `1006`、Scene0 胶片 `1020`，M4 逐步补全）**：
    - 统一设计一套数据驱动的 **HTML5 交互节点地图组件**，读取指令下发的 `questList`/点位坐标渲染可点击据点与连线，选中据点后回调原前端弹出关卡确认框，保证所有历史大型活动可完整通关。
+4. **「映写台 · 剧情编辑器（`story-studio`，`1.8.2` 新增）」桌面独立子窗口集成**：
+   - 对应上游 `offline/story-studio/`（36 文件，~3.1 MB，基于 PixiJS 8.19 + `hca_wasm` + `fflate` 的离线剧情分镜/台词/动作编辑与导出工具）及启动器 `offline/overlay/` 新增按钮 `#storyStudio`（点击发 `send('storyStudio', ...)`）；
+   - Windows 端对照 [CNStoryStudio.java](file:///e:/Users/moonfire/OtherProjects/MAGIA_android_1.8.2/patch/src/main/java/io/kamihama/magianative/CNStoryStudio.java) 在 `apps/desktop` 独立 Electron 子窗口加载本地路由 `/_story-studio/story-editor/`，与存档槽位和游戏会话完全解耦：
+     - **静态与资产映射**：托管 `runtime-assets/apk-extracted/assets/magia/story-studio/`，并通过现有 `ZipVfs` 透明提供 `fonts/mbm_20160902.ttf`、`list.json`（扫描 `image_native/live2d_v4`）、`library/*index.json`（列举 `scenario/json/adv/`）、`scripts/*.json`、`installed/{bg,voice,fullvoice,bgm,jingle,surround}/index.json`（分页搜索）、`thumb/<key>`（缩略图）、`story/official/*`（含 `magireco.acb` 与 `story_ui_sprites00.plist/.png` 裁切单帧）、`effect/story/ef_adv_tap/*` 与 `gamedata/*`；
+     - **可选 Live2D 试播增强**：主仓已在隔离路径 `tools/bin/live2d-cubism-core/` 备有闭源 Cubism Core，可在预加载桥 `StudioDocument.hasModelEngine()` 按需探测，若可用则在 `/_story-studio/Core/live2dcubismcore.js` 动态映射；缺失时与 Android 版一致优雅降级为无 Live2D 模型试播；
+     - **桌面导出桥（`StudioDocument`）**：通过 `preload` 暴露 `hasModelEngine()`、`back()`、`start()`、`add(base64Part)`、`choose(fileName)`，调 Electron 原生 `dialog.showSaveDialog` 原子写入 `.json`/`.studio`/`.zip` 替换包与还原包。
 
 ---
 
@@ -527,7 +535,7 @@ flowchart LR
 | **多源镜像选路与反限速** | `CNMirrors`、`CNUpdateSources`、`CNR2Resources`（256KB 竞速 + 失败冷却） | **完整保留**：支持多镜像配置（R2 / GitHub Release / 自建静态源），启动前做 256KB 并发测速选线、失败自动冷却切换与“单线程可靠模式”开关 |
 | **分块校验与断点续传** | `CNChunkedDownload` + `ChunkManifest`（16 MiB 分块 MD5 + `.part` 持久化） | **完整保留**：基于 Node.js `undici`/HTTP Range 并发分块，16 MiB 块校验通过才写入主 `.part` 并记录状态，断网/关闭重启零字节浪费；默认无需再维护双 TLS `aria2c` 独立工作进程（预留可选外接 `aria2c.exe` 扩展点） |
 | **密码学验签与防篡改** | `CNSignedClientUpdate` / `CNSignedResourceUpdate`（3072-bit RSA-SHA256） | **完整保留且大幅简化**：直接用 Node.js 内置 `node:crypto` 校验客户端更新清单、资源包清单与官方拓展包索引的 RSA-SHA256 / Ed25519 签名 |
-| **大包落盘与安装事务** | `CNArchiveInstallTx` + `libarchive.so` JNI 解压数十万文件 + `CNHotUpdateTx` 四阶段事务 | **降维优化（免解压入库 + 配套锁）**：由于 Windows `web-middleware` 支持 **ZIP 中央目录只读虚拟挂载**，13 个基础大包、`Pack17`、`Pack18` 与拓展包 `.zip` 下载完后仅需做**整包 SHA-256 + ZIP 结构预检 + 原子 `rename` 移入 `runtime-assets/external-packs/` 或 `user-data/expansions/`**；同时内置第 16 项 `JSxx` 与第 18 项 `Packxx` 的同代 `source_commit` 配对校验（严禁混装）并自动解封上游 `*-import.zip` 三件套封套 |
+| **大包落盘与安装事务** | `CNArchiveInstallTx` + `libarchive.so` JNI 解压数十万文件 + `CNHotUpdateTx` 四阶段事务 | **降维优化（免解压入库 + 配套锁）**：由于 Windows `web-middleware` 支持 **ZIP 中央目录只读虚拟挂载**，13 个基础大包、第 2 项全量脚本包（兼容 `full104` 与 `full105`）、`Pack17`、`Pack18` 与拓展包 `.zip` 下载完后仅需做**整包 SHA-256 + ZIP 结构预检 + 原子 `rename` 移入 `runtime-assets/external-packs/` 或 `user-data/expansions/`**；同时内置第 16 项 `JSxx` 与第 18 项 `Packxx`（`1.8.2` 对应 `JS101 / Pack68`，`source_commit: ae285d07...`）的同代 `source_commit` 配对校验（严禁混装）并自动解封上游 `*-import.zip` 三件套封套 |
 | **历史溯源账本与后量子草稿** | `CN166`~`CN177Origin`、`prior-installed/`、`return-*`、未启用的 `CNOrdinary*` Android 双签安装会话 | **彻底移除**：Windows 客户端从全新清晰的版本清单起步，无需兼容 Android 历史升级包袱 |
 
 #### 4.10.2 四大核心用户工作流

@@ -2,13 +2,15 @@
 
 > **归档定位**：本文件收归于 Windows 重制版主开发仓 `docs/` 目录，作为跨版本研发与逆向的统一上游参考文档。  
 > **项目来源**：[HiiragiNemu/ProgettoMagius-1](https://github.com/HiiragiNemu/ProgettoMagius-1)（《魔法纪录：魔法少女小圆外传》中文复兴与离线/在线双模客户端）  
-> **文档结构**：正文第 1–9 节基于 **`1.7.4`（`b1713001065`，8,772 文件 / 772.05 MB）** 完成全目录详析；**第 0 节已完整补记 `1.7.4 → 1.7.7`（`b1713001071`，8,888 文件）全部源码、APK 与 Release 增量差异**。
+> **文档结构**：正文第 1–9 节基于 **`1.7.4`（`b1713001065`，8,772 文件 / 772.05 MB）** 完成全目录详析；**第 0 节已完整补记 `1.7.4 → 1.7.7`（`b1713001071`，8,888 文件）与 `1.7.7 → 1.8.2`（`b1713001080`，8,976 文件）全部源码、APK 与 Release 增量差异**。
 
 ---
 
 ## 目录
 
-0. [版本增量附注：`1.7.4 (b1713001065)` → `1.7.7 (b1713001071)` 变更总览](#0-版本增量附注174-b1713001065--177-b1713001071-变更总览)
+0. [版本增量附注：`1.7.4` → `1.7.7` → `1.8.2` 变更总览](#0-版本增量附注174-b1713001065--177-b1713001071-变更总览)
+   - [0.1–0.2 `1.7.4` → `1.7.7` 变更总览](#01-规模变化与不变底盘)
+   - [0.3–0.4 `1.7.7` → `1.8.2` 变更总览](#03-177-b1713001071--182-b1713001080-规模变化与不变底盘)
 1. [项目总览与核心架构](#1-项目总览与核心架构)
 2. [根目录许可文件与 `docs/` 目录](#2-根目录许可文件与-docs-目录)
 3. [`assets/` 目录：更新历史、历史签名凭据与跨版本溯源基线](#3-assets-目录更新历史历史签名凭据与跨版本溯源基线)
@@ -42,6 +44,33 @@
 | **`offline/frontend-supplement/`、`memoria-compose-original/`、`localization/`** | 新增 4 / 修改 5 | `StoryCollection.js` 移除额外的 `RetainedSelectionEntry` 选区按钮（且同步进入 APK `offline/frontend/`），`RetainedSelectionEntry.js` 退化为 164 B 空桩；`EventAccomplishTop.js` 移除 `"战斗未接入"` 覆盖遮罩；通过 `eight_original_css.py`、`shop_original_css.py`、`memoria_compose_original.py` 还原 9 组页面原版 CSS/HTML 载体。 |
 | **`patch/`（195 → 208 类）** | 新增 13 / 修改 16 | **Web 中间件/体验（需同步至 Windows）**：`CNInGameDataGuard` 禁用设置页 3 项批量下载（`CN_CONFIG_BULK_BUTTONS_V1`）；`CNOfflineTemplateCompat` 新增 `mainQuestPage`（跨槽位章节重置+分组加速）、`materialQuestEntry`（素材跳关转 Scene0）、`dailyTowerShopLink`（无商店隐藏入口）、`archivePanelCompat`（退役空桩）；`CNOfflineCharaResultCompat` 新增 `CharaCommon.js`（`trainingMini()` 消除 SD 竞态）；`CNOfflineRemainingDisplay` 补新版 `ShopTop.html` 缺图占位；新增 `CNHistoryReminder` + `CNHistoryReminderPolicy`（800/1000/1500 抽卡清理提醒）。<br>**Android 专有（Windows 无需移植）**：`CNLastMedia` + `CNMediaPreimage`（高清/自定义资源导入与 `ADV-PAIR.tsv` 差分还原、同版本校验豁免）；`CN175/176/177Origin`；未启用的后量子双签 Android 安装候选 `CNOrdinaryUpdateV2`/`CNOrdinaryKeyGrant`/`CNOrdinaryRootStore`/`CNOrdinarySessionAndroid`/`CNOrdinaryV2Android`/`CNOrdinaryV2Floor`（配套说明见 `offline/ordinary-update-v2.md`）。 |
 | **`tools/` & `offline/tests/`** | 新增 17 / 修改 6 | 新增 10 项离线回归测试（含 `mirror-hard`、`material-main-entry`、`story-editor-reopen/replay`、`history-reminder`、`startup-load`）、3 项 `Ordinary*Test.java` 及 4 项原版样式/按钮装配脚本。 |
+
+### 0.3 `1.7.7 (b1713001071)` → `1.8.2 (b1713001080)` 规模变化与不变底盘
+
+> 核对日期：`2026-12-16`｜涵盖上游 `v1.7.8`、`v1.7.9`、`v1.8.0`、`v1.8.1`、`v1.8.2` 五个正式版本（对应参考仓 `E:\Users\moonfire\OtherProjects\MAGIA_android_1.8.2` 与 GitHub Releases）。
+
+- **源码树**（不含 `.git`/`.vscode`/APK）：`8,888` → **`8,976`** 文件（**+88 新增、0 删除、101 修改、8,787 未变**）。
+- **解包 APK**（`208.25 MB → 209.42 MB`）：`6,023` → **`6,058`** 文件（**+36 新增〔全部为 `assets/magia/story-studio/`〕、-1 删除〔移出 `assets/magia/offline/frontend/js/event/branch/LostRecordMap.js`〕、31 修改、5,991 未变**）。
+- **零破坏性底盘**：双 ABI `libmadomagi_native.so`、`libMagiaOffline.so`、`libarchive.so`、`libaria2c_*.so`、`libshadowhook.so` 均**100% 逐字节未变**（`reverse` 工作区 T0–T5 全部规格保持有效）；仅 `libMagiaLegacy.so` 更新；存档容器协议（`MagiaOfflineSlotArchive/v1`）、`off3_*` 分片及第 1/3–15/17 项大包保持不变。
+- **固定资源对与完整脚本包升级**：
+  - `assets/magia/release/fixed-resource-pair-v1.json` 从 `JS97 / Pack65` 升至 **`JS101 / Pack68`**（`source_commit: ae285d079da19f8b33e476016a864762b8b36766`，源自 `v1.8.0`，`v1.8.1`/`v1.8.2` 均沿用同对）：
+    - 第 16 项内层 `cn_js_delta_v2.zip`：`224,519,195` B（SHA-256 `f4c88901ec1ac41c38a7ef104a690834841f213f6d9a9ced094821dee4e05455`，外层 `magia-1.8.0-b1713001077-JS101-import.zip` SHA-256 `b2f3dba8...`）；
+    - 第 18 项内层 `cn_offline_delta.zip`：`103,976,572` B（SHA-256 `c2ee87b438673b9e898f479d87adee9e2c56d506bc58ec40e604d724d1acfa26`，外层 `magia-1.8.0-b1713001077-Pack68-import.zip` SHA-256 `78a1d191...`）；
+  - 第 2 项 `cn_js_update_v2.zip`：上游 `latest` 通道现为 **`完整脚本 105`（`full105`）**（`311,866,748` B，SHA-256 `26a5c951bcda0261ef4211888abdd7a2d719fe12cd77fb523ae293e7a2a641ec`），与历史 `full104`（`278,345,913` B）均受 `CNOfflineTemplateCompat` 哈希门控兼容；
+  - APK 内 `catalog.json` 增至 `62,196,606` B（`+6.8 KB`），`shared-localization/files/magica/js/libs/jquery-3.7.1.min.js` 等同步刷新商店与活动文案。
+
+### 0.4 `1.7.7` → `1.8.2` 分模块核心增量明细
+
+| 模块目录 | 增量规模 | 核心功能与技术变更 |
+| :--- | :--- | :--- |
+| **`offline/src/`**（83 → 84 模块） | 新增 1 / 修改 34 | ① 新增 **`group-battle-missions.js`**（常规活动 2039 心魔战特别篇 MissionTop group 256 三条任务链，加入 `modules.json`）；<br>② **五人队移动支援 409 修复与旧编队校正**（`battle.js`、`session.js`、`settlement.js`）；<br>③ **大存档启动/巡逻/记忆强化突破/任务读取优化**（`profiles.js` `+20.9 KB`、`session.js` `+36.8 KB`、`offline-service.js`、`patrol.js`、`piece-operations.js`）；<br>④ `offline-bootstrap.js` 新增对 `GET /magica/api/page/EventAccomplishTop` 响应 `JSON.parse` reviver 捕获 `cnSelectionOriginals` 原文字段；<br>⑤ 恢复「和美」复刻（1109）首区剧情与第二区助战查看、修正「钟声」（1015/1061）两期旧档回看进度归属、补齐 `daily-tower.js`/`event-tower.js`/`event-singleraid-known-points.js`/`arena-mission.js`/`museum-missions.js`/`shop-selector.js`/`growth.js` 历史数据与容错。 |
+| **`offline/story-studio/`**（新子系统） | 新增 37（APK +36） | **`1.8.2` 新增「映写台 · 剧情编辑器」独立离线 Web 应用**（~3.1 MB）：含 `story-editor/`（`studio.js` 521 KB / `fields.js` / `io.js` / `fflate.js`）、`player/`（内置 PixiJS 8.19 + `hca_wasm_bg.wasm` + `advEngine` 试播器，暂不含闭源 Live2D 模型试播）、`studio-boot/audio/se.mjs`；可打开本机 ADV JSON 或新建剧本、编辑台词/分镜/动作并导出替换包与还原包。 |
+| **`offline/overlay/`** | 修改 3 | `index.html` / `app.js` / `app.css` 新增「剧情编辑器」按钮（`#storyStudio`），点击发送 `send('storyStudio', current.selectedPreset)`。 |
+| **`offline/save-editor-src/` & `save-editor/`** | 修改 2 + 4 | 更新 `magiasave/model.py`（`+18.1 KB`）、`magiasave/boards/progress.py`（`+7.7 KB`）及 `static/{app.js,game.css,session.py}` + `core.zip`：修复新增角色默认衣装、旧档首登前编辑角色战力计算、部分旧编辑器存档无法进游戏。 |
+| **`offline/data/` & `frontend-supplement/` & `memoria-archive-original/`** | 新增 6 / 修改 4 | 新增 4 份商店中文数据（`past-memoria-shop742-text-cn.json`、`reviewed-shop-display-cn.json`、`shop-card-present-cn.json`、`shop-recorded-locale-cn.json`）；新增 `offline/memoria-archive-original/PieceArchivePartsView.js`（替换 APK 内原文件）；更新 `LostRecordMap.js`（`5.9 KB → 18.7 KB`，同步移出 APK 改为仅走补丁）与 `EventSelectionAtoms.js`。 |
+| **`magia-native/src/MagiaLegacy.cpp`** | 修改 1（`+28 KB`） | ① `CLIENT_VERSION` 升至 `"1.8.2"`；<br>② 新增 **`addBattleMissionFallbacks()`**（250+ 条战斗菜单任务条件日→中精确兜底翻译）；<br>③ 新增 **`story_background` 命名空间**（1.7.8「高清 ADV 适配」开关：对宽度 `>1024px` 的 `bg_adv_*` 背景及 `camera_pan` 左右骨骼挂 `scale = 1024.0f / width` 等比适配）。 |
+| **`patch/`（208 → 215 类）** | 新增 7 / 修改 38 | **面向 WebView / 桌面端需同步的核心新增与修改**：<br>• 新增 **`CNAccomplishOriginal`**（百祸 `1027/1042/1085/1106` 源字段校验 + 1106 原图恢复）；<br>• 新增 **`CNGalleryVoice`** + **`CNOfflineHost.galleryVoices(int owner)`**（1.7.8 角色档案 32 名默认装 655 句战斗语音原列表逐条试听与字幕，详见 `docs/gallery-battle.md`）；<br>• 新增 **`CNStoryStudio`**（356 行，独立全屏 WebView 宿主，映射 `https://studio.magia.invalid/` 本地路由、图集切图、安装目录分页检索与 `StudioDocument` 导出桥）；<br>• 更新 **`CNOfflineSoloPartyView`**（五人队移动支援位随动同步 `questPositionId*` 修复 409）；<br>• 更新 **`CNOfflineEventBanners`**（停用 9 个无离线路由的侧边横幅防点进死页、6 条中文 alt、`SELECTION_WINDOW` 窗外点击拦截、停用已退役 `RegularEventTop` 链接）；<br>• 更新 **`CNOfflineTemplateCompat`**（`dailyTowerShopLink` 正则化、失落记录 `1049/1058/1083` 与夏活双篇切换、`ArenaMission 1006` 结算恢复、`GlobalMenuView` 1035 日记角标窗与百祸标签去遮挡、心魔战空 challenge 防御、`ajaxControl.js` 记忆强化/巡逻 500/504「结果未确认」弹窗）；<br>• 更新 **`CNOfflineFiles`**（`StoryCollection.js` 解锁文案修正、`1109` 币图标回落 `1008`、分支图集白名单、`EventSingleRaidSelect.html` 与 `EventAccomplishTop.js` 路由）；<br>• 更新 **`CNOfflineAmbientClock`**（`PatrolTop.js` 精确巡逻倒计时 `offlinePatrolDeadlines` 与 `remove` 空指针保护）；<br>• 更新 **`CNOfflineActivitySimulationTemplates`**（更新 655 句战斗语音 `cnHourglassCaptions` 规则与日常塔挑战字幕规则）；<br>• 更新 **`CNRaid1129Opening`**（大幅扩充 `+512` 行：还原 `1008/1015/1023/1061/1065/1072/1075/1096/1101/1109/1122` 多期历史 SingleRaid 选关原版任务栏、战斗按钮、奖励图标与台词，及 `EventSingleRaidSelect.html` 原版官中用词修正）；<br>• 微调 **`CNOfflineRemainingDisplay`**（移除已有原图的 `set_shop_2011_m.png` 占位）及 **`CNOfflineSlotArchive`/`CNOfflineSlotManager`**（导出失败时使用不可变 `freshEntry` 快照）。<br>**Android 专有（Windows 无需移植）**：`CN178/179/180Origin`、`CNOnlineGalleryVoice` 及下载器/安装中断修复类。 |
+| **`docs/`、`tools/` & `offline/tests/`** | 新增 37 / 修改 12 | 新增 `docs/gallery-battle.md`、`docs/shop-card-present-cn.md`；新增 22 套离线/编辑器回归测试（含 6 套 Python `test_*_scope.py` 与 `group-battle-missions`、`accomplish-original-fields`、`daze-point-identity`、`piece-commit-footer` 等）；新增 7 个构建/采集工具脚本。 |
 
 ---
 
