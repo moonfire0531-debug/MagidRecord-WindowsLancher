@@ -380,8 +380,8 @@ flowchart LR
 #### 4.6.2 桌面舞台渲染层、媒体补全与分期交付（M3.1 → M3.2）
 
 - **21 层渲染与 18 单元落地（`apps/desktop/src/renderer/story-player.js`）**：
-  - 挂载于 `#nativeStage` 内，严格按 `LayoutOrder 0..20` 分层（特别区分 `StoryItemUnit` 默认层 `4` 与 `StoryArmatureUnit` 默认层 `12`、`anchor="skip"` 锚定 SKIP 按钮左下坐标）；
-  - 与现有 `stage-runtime.js` 共享单一 PixiJS/Cubism 4 渲染上下文与 `DesktopMediaRuntime`；严守 Live2D（`id > 99999`）纵偏移 **`(posY + questPosY) * 0.5`** 而 Enemy PNG（`id <= 99999`）**不乘 `0.5`**；复用 `story-studio.ts` 已验证的纯 TS PNG 切帧器直接从 `package/story/story_ui_sprites00.plist/.png` 切出对话框、日志气泡、选项按钮与输入窗素材；
+  - 全屏 ADV / 序章（`261/262/263/264/331`）挂载于 `#stageRoot` 内高于 `#gameFrame`、低于 `#movieOverlay` 的 `#storyStageLayer`（`z-index: 18`），内部严格按 `LayoutOrder 0..20` 分层（特别区分 `StoryItemUnit` 默认层 `4` 与 `StoryArmatureUnit` 默认层 `12`、`anchor="skip"` 锚定 SKIP 按钮左下坐标），在物理层面屏蔽连续登录剧情期间底层 `#gameFrame` 主页误触；`481`/`482` 单句与 OneShot 演出继续运行在 `#nativeStage` 底层（`#gameFrame` 之下），与原端双层契约完全一致；
+  - 渲染层通过零第三方打包依赖的轻量同构包装（`window.MagiaStoryEngine`）直接复用 `@magia/story-engine` 内核，与 `stage-runtime.js` 共享 Cubism 4 加载器及 `DesktopMediaRuntime`；Live2D 路径优先查找 `resource/image_native/live2d_v4/<id>/model.model3.json` 再回退 `live2d/` 与 2D 立绘；严守 Live2D（`id > 99999`）纵偏移 **`(posY + questPosY) * 0.5`** 而 Enemy PNG（`id <= 99999`）**不乘 `0.5`**；复用 `story-studio.ts` 已验证的纯 TS PNG 切帧器直接从 `package/story/story_ui_sprites00.plist/.png` 切出对话框、日志气泡、选项按钮与输入窗素材；
   - 对缺失的图片、`.usm` 或 `.hca` 音频执行无阻塞回退并立刻 `finishCommand()`；
   - 连续登录剧情播放期间屏蔽顶层主页点击，确保“跳过 → 接续下一幕 → 播完回主页”且不重复写盘。
 - **`@magia/media-runtime` 前置补全**：扩展 `decoder-service.ts` 以原生支持 ADV 剧情所需的 `fullvoice/` 目录（`voiceFull` / `voiceFullAuto`）、`surround/` 无 `_hca` 后缀回退，以及 `StoryMovieUnit` 的 3 级影片查找链（`resource/image_native/movie/` → `resource/movie/char/` → `resource/movie/other/`）。
