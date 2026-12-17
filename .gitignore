@@ -19,6 +19,7 @@ __pycache__/
 *.py[cod]
 
 # Logs, temporary & partial downloads
+debug/
 *.log
 *.part
 *.tmp
