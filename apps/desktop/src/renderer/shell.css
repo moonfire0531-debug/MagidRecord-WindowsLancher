@@ -1338,7 +1338,7 @@ body.story-active #desktopBar .controls input {
 .story-log-bubble.side-left .story-log-name {
   position: absolute;
   left: 72px;
-  top: 6px;
+  top: 15px;
   font-size: 24px;
   line-height: 28px;
   font-weight: 700;
@@ -1349,9 +1349,9 @@ body.story-active #desktopBar .controls input {
 .story-log-bubble.side-left .story-log-body {
   position: absolute;
   left: 102px;
-  top: 40px;
+  top: 44px;
   width: 414px;
-  height: 100px;
+  height: 94px;
   display: flex;
   align-items: center;
   color: #5a5a5a;
@@ -1367,7 +1367,7 @@ body.story-active #desktopBar .controls input {
 .story-log-bubble.side-right .story-log-name {
   position: absolute;
   right: 72px;
-  top: 6px;
+  top: 15px;
   font-size: 24px;
   line-height: 28px;
   font-weight: 700;
@@ -1379,9 +1379,9 @@ body.story-active #desktopBar .controls input {
 .story-log-bubble.side-right .story-log-body {
   position: absolute;
   left: 60px;
-  top: 40px;
+  top: 44px;
   width: 414px;
-  height: 100px;
+  height: 94px;
   display: flex;
   align-items: center;
   color: #5a5a5a;
@@ -1396,7 +1396,7 @@ body.story-active #desktopBar .controls input {
 .story-log-bubble.side-center .story-log-name {
   position: absolute;
   left: 50%;
-  top: 32px;
+  top: 36px;
   transform: translateX(-50%);
   font-size: 24px;
   line-height: 28px;
@@ -1477,7 +1477,7 @@ body.story-active #desktopBar .controls input {
   position: relative;
   width: 590px;
   min-height: 318px;
-  padding: 14px 44px 36px;
+  padding: 24px 44px 36px;
   box-sizing: border-box;
   border-style: solid;
   border-width: 0;
@@ -1495,8 +1495,8 @@ body.story-active #desktopBar .controls input {
 }
 
 .story-modal-title {
-  height: 46px;
-  line-height: 46px;
+  height: 44px;
+  line-height: 44px;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: 2px;
@@ -1569,11 +1569,14 @@ body.story-active #desktopBar .controls input {
   margin-top: 6px;
 }
 
-.story-modal-btn {
+button.story-modal-btn,
+button.story-modal-btn.secondary,
+button.story-modal-btn.primary {
   width: 190px;
   height: 64px;
   padding: 0 12px 4px;
   border: none;
+  border-radius: 0;
   background: url("/_story/api/sprite/common_btn02_01.png") center / 100% 100% no-repeat;
   color: #6b4c35;
   font-size: 21px;
@@ -1588,23 +1591,18 @@ body.story-active #desktopBar .controls input {
   transition: transform 0.08s ease, filter 0.12s ease;
 }
 
-.story-modal-btn:hover {
+button.story-modal-btn:hover,
+button.story-modal-btn.secondary:hover,
+button.story-modal-btn.primary:hover {
   background: url("/_story/api/sprite/common_btn02_01.png") center / 100% 100% no-repeat;
   filter: brightness(1.04);
 }
 
-.story-modal-btn:active {
+button.story-modal-btn:active,
+button.story-modal-btn.secondary:active,
+button.story-modal-btn.primary:active {
   background: url("/_story/api/sprite/common_btn02_02.png") center / 100% 100% no-repeat;
   transform: scale(0.97);
-}
-
-.story-modal-btn.primary {
-  background: url("/_story/api/sprite/common_btn02_01.png") center / 100% 100% no-repeat;
-  border-color: transparent;
-}
-
-.story-modal-btn.primary:active {
-  background: url("/_story/api/sprite/common_btn02_02.png") center / 100% 100% no-repeat;
 }
 
 @keyframes storyFadeInQuick {

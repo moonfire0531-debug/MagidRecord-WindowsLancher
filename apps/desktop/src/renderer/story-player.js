@@ -1352,6 +1352,8 @@
     _clearAllCharas() {
       for (const st of this.charaStates.values()) {
         if (st.pixiModel) {
+          st.pixiModel.filters = null;
+          st.pixiModel.filterArea = null;
           st.pixiModel.visible = false;
         }
         if (st.domEl && st.domEl.parentNode) {
@@ -1382,6 +1384,8 @@
           slotPos: -1,
           hasEntered: false,
           evicting: false,
+          pendingFadeIn: null,
+          alphaFilter: null,
           posX: 0,
           posY: 0,
           questPosY: 0,
@@ -1481,6 +1485,9 @@
             this._applyCharaTransform(st);
             if (st.face) this._applyCharaFace(st, st.face);
             if (st.motion !== null) this._applyCharaMotion(st, st.motion);
+            if (st.pendingFadeIn && !st.evicting) {
+              this._beginCharaFadeIn(st);
+            }
             return;
           }
 
@@ -1523,6 +1530,9 @@
       this.charaDomContainer.appendChild(img);
       st.domEl = img;
       this._applyCharaTransform(st);
+      if (st.pendingFadeIn && !st.evicting) {
+        this._beginCharaFadeIn(st);
+      }
     }
 
     async _loadCharaModelParams(l2dId) {
@@ -1650,6 +1660,34 @@
         st.pixiModel.alpha = alpha;
         st.pixiModel.zIndex = focusZ;
         st.pixiModel.visible = alpha > 0.005;
+        // pixi-live2d-display v0.4 ignores DisplayObject.worldAlpha during WebGL draw!
+        // Use a full-stage AlphaFilter while mid-fade so the character composites flat like
+        // Android's LAppCocosSprite RenderTexture (zero mesh seam bleed & zero steady-state cost).
+        if (alpha > 0.005 && alpha < 0.995) {
+          if (root.PIXI?.filters?.AlphaFilter) {
+            if (!st.alphaFilter) {
+              st.alphaFilter = new root.PIXI.filters.AlphaFilter(alpha);
+            } else {
+              st.alphaFilter.alpha = alpha;
+            }
+            if (this.charaPixiApp?.screen) {
+              st.pixiModel.filterArea = this.charaPixiApp.screen;
+            }
+            if (!st.pixiModel.filters || st.pixiModel.filters[0] !== st.alphaFilter) {
+              st.pixiModel.filters = [st.alphaFilter];
+            }
+          } else {
+            try {
+              st.pixiModel.internalModel?.renderer?.setModelColor?.(1, 1, 1, alpha);
+            } catch {}
+          }
+        } else {
+          if (st.pixiModel.filters) st.pixiModel.filters = null;
+          if (st.pixiModel.filterArea) st.pixiModel.filterArea = null;
+          try {
+            st.pixiModel.internalModel?.renderer?.setModelColor?.(1, 1, 1, 1);
+          } catch {}
+        }
       }
 
       if (st.domEl) {
@@ -1718,14 +1756,16 @@
             this.charaSlotOccupants.delete(prevPos);
           }
           // Native `StoryCharaUnit::onPos` (`0xcc732c`): placing a different character into an
-          // occupied slot automatically fades out and removes the previous occupant!
+          // occupied slot automatically fades out (0.22s) and removes the previous occupant!
           const occupantId = this.charaSlotOccupants.get(newPos);
+          let hadEviction = false;
           if (occupantId !== undefined && occupantId !== st.id) {
             this.charaSlotOccupants.delete(newPos);
             const prevSt = this.charaStates.get(occupantId);
             if (prevSt && !prevSt.evicting) {
               prevSt.slotPos = -1;
-              this._evictChara(prevSt);
+              this._evictChara(prevSt, 0.22);
+              hadEviction = true;
             }
           }
           st.evicting = false;
@@ -1735,12 +1775,16 @@
           if (prevPos === -1 && !st.hasEntered) {
             st.hasEntered = true;
             st.opacity = 0;
+            // Defer fade-in until model is actually mounted (and briefly after outgoing fade-out)
+            st.pendingFadeIn = {
+              delaySec: hadEviction ? 0.14 : 0,
+              durationSec: 0.24,
+              requestedAt: performance.now(),
+            };
             this._applyCharaTransform(st);
-            this._enqueueSimpleTween(0.2, (u) => {
-              if (st.evicting || !this.charaStates.has(st.id)) return;
-              st.opacity = 255 * u;
-              this._applyCharaTransform(st);
-            });
+            if (st.pixiModel || st.domEl) {
+              this._beginCharaFadeIn(st);
+            }
           } else {
             st.hasEntered = true;
             this._applyCharaTransform(st);
@@ -1911,9 +1955,33 @@
       void this._playTransientEffectArmature(eff, 6);
     }
 
-    _evictChara(st, durationSec = 0.2) {
+    _beginCharaFadeIn(st) {
+      const spec = st && st.pendingFadeIn;
+      if (!spec || st.evicting || !this.charaStates.has(st.id)) return;
+      st.pendingFadeIn = null;
+      const elapsedSec = Math.max(0, (performance.now() - spec.requestedAt) / 1000);
+      const remainDelay = Math.max(0, spec.delaySec - elapsedSec);
+      const dur = Math.max(0.05, spec.durationSec || 0.24);
+      const total = remainDelay + dur;
+      st.opacity = 0;
+      this._applyCharaTransform(st);
+      this._enqueueSimpleTween(total, (u) => {
+        if (st.evicting || !this.charaStates.has(st.id)) return;
+        const curSec = u * total;
+        if (curSec < remainDelay) {
+          st.opacity = 0;
+        } else {
+          const p = Math.min(1, (curSec - remainDelay) / dur);
+          st.opacity = 255 * p;
+        }
+        this._applyCharaTransform(st);
+      });
+    }
+
+    _evictChara(st, durationSec = 0.22) {
       if (!st || st.evicting) return;
       st.evicting = true;
+      st.pendingFadeIn = null;
       if (st.slotPos >= 0 && this.charaSlotOccupants.get(st.slotPos) === st.id) {
         this.charaSlotOccupants.delete(st.slotPos);
       }
@@ -1937,7 +2005,11 @@
         this.charaSlotOccupants.delete(st.slotPos);
       }
       if (st.shakeTimer) clearInterval(st.shakeTimer);
-      if (st.pixiModel) st.pixiModel.visible = false;
+      if (st.pixiModel) {
+        st.pixiModel.filters = null;
+        st.pixiModel.filterArea = null;
+        st.pixiModel.visible = false;
+      }
       if (st.domEl && st.domEl.parentNode) st.domEl.parentNode.removeChild(st.domEl);
       this.charaStates.delete(id);
       this._syncCharaDiagnostics();
@@ -2273,15 +2345,20 @@
       const bubbleCenterY = isShout ? 102 : 89;
 
       if (this.msgNameEl) {
+        const nameCfg = layout.message.name;
+        const baselineY = typeof nameCfg.baselineY === 'number' ? nameCfg.baselineY : 63;
+        const posLeftX = Array.isArray(nameCfg.posLeft) ? nameCfg.posLeft[0] : -215;
+        const posRightX = Array.isArray(nameCfg.posRight) ? nameCfg.posRight[0] : 215;
+
         this.msgNameEl.textContent = speakerName;
-        this.msgNameEl.style.fontSize = `${layout.message.name.fontSize}px`;
-        this.msgNameEl.style.lineHeight = `${layout.message.name.lineHeight}px`;
+        this.msgNameEl.style.fontSize = `${nameCfg.fontSize}px`;
+        this.msgNameEl.style.lineHeight = `${nameCfg.lineHeight}px`;
         this.msgNameEl.classList.toggle('hidden', !hasName);
-        const nameY = isShout ? bubbleCenterY - layout.message.name.posY - 2 : bubbleCenterY - layout.message.name.posY;
+        const nameY = isShout ? bubbleCenterY - baselineY - 2 : bubbleCenterY - baselineY;
         this.msgNameEl.style.top = `${Math.round(nameY)}px`;
         if (side === 'right') {
           this.msgNameEl.style.left = 'auto';
-          this.msgNameEl.style.right = `${Math.round(bubbleCenterX - layout.message.name.rightPos[0])}px`;
+          this.msgNameEl.style.right = `${Math.round(bubbleCenterX - posRightX)}px`;
           this.msgNameEl.style.transform = 'translateY(-50%)';
           this.msgNameEl.style.textAlign = 'right';
         } else if (side === 'center') {
@@ -2290,7 +2367,7 @@
           this.msgNameEl.style.transform = 'translate(-50%, -50%)';
           this.msgNameEl.style.textAlign = 'center';
         } else {
-          this.msgNameEl.style.left = `${Math.round(bubbleCenterX + layout.message.name.leftPos[0])}px`;
+          this.msgNameEl.style.left = `${Math.round(bubbleCenterX + posLeftX)}px`;
           this.msgNameEl.style.right = 'auto';
           this.msgNameEl.style.transform = 'translateY(-50%)';
           this.msgNameEl.style.textAlign = 'left';

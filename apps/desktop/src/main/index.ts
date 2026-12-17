@@ -2459,6 +2459,80 @@ async function runM3StorySmoke(ctx: {
     }
     checks.advZeroArgCompletion = zeroArgCheck;
 
+    // 2c. Real dialogue bubble + persistent speaker name + slot eviction + modal button skin (`101103-1` Turns 1..5)
+    const dialogueUiCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const sp = window.__MAGIA_STORY_PLAYER__;
+      w.androidCommand.jsCallback('261,' + JSON.stringify({ storyId: '101103-1', userName: '测试玩家', canSave: true }));
+
+      const waitForTurn = async (targetTurn) => {
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 60));
+          const d = sp.getDiagnostics();
+          if (d.active && d.turnIndex >= targetTurn) return d;
+          if (sp.queue) sp.queue.touchEnd();
+        }
+        return sp.getDiagnostics();
+      };
+
+      const snap = () => {
+        const box = document.getElementById('storyMessageBox');
+        const nameEl = document.getElementById('storyMessageName');
+        const bodyEl = document.getElementById('storyMessageBody');
+        return {
+          turnIndex: sp.getDiagnostics().turnIndex,
+          boxVisible: Boolean(box && !box.classList.contains('hidden')),
+          side: box ? box.dataset.side : '',
+          name: nameEl ? nameEl.textContent : '',
+          body: bodyEl ? bodyEl.textContent : '',
+          activeCharaIds: sp.getDiagnostics().activeCharaIds,
+        };
+      };
+
+      await waitForTurn(1);
+      if (sp.queue) sp.queue.touchEnd(); // finish typewriter on Turn 1
+      await new Promise((r) => setTimeout(r, 40));
+      const t1 = snap();
+
+      await waitForTurn(3);
+      if (sp.queue) sp.queue.touchEnd(); // finish typewriter on Turn 3
+      await new Promise((r) => setTimeout(r, 40));
+      const t3 = snap();
+
+      await waitForTurn(5);
+      if (sp.queue) sp.queue.touchEnd(); // finish typewriter on Turn 5
+      await new Promise((r) => setTimeout(r, 320)); // allow 0.22s eviction fadeout to complete
+      const t5 = snap();
+
+      // Open Save modal and verify "否" button uses official common_btn02_01.png (not grey fallback)
+      document.getElementById('storyHudSaveBtn').click();
+      await new Promise((r) => setTimeout(r, 40));
+      const noBtn = document.getElementById('storyModalSecondaryBtn');
+      const noBtnBg = noBtn ? getComputedStyle(noBtn).backgroundImage : '';
+      if (noBtn) noBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      sp.skipActiveStory();
+      await new Promise((r) => setTimeout(r, 80));
+      return { t1, t3, t5, noBtnBg };
+    })()`);
+
+    if (
+      !dialogueUiCheck.t1.boxVisible ||
+      dialogueUiCheck.t1.name !== '彩羽' ||
+      !dialogueUiCheck.t3.boxVisible ||
+      dialogueUiCheck.t3.name !== '八千代' ||
+      !dialogueUiCheck.t5.boxVisible ||
+      dialogueUiCheck.t5.name !== '彩羽' ||
+      !dialogueUiCheck.t5.body.includes('小菜鸟') ||
+      dialogueUiCheck.t5.activeCharaIds.includes(101000) ||
+      !dialogueUiCheck.noBtnBg.includes('common_btn02_01.png')
+    ) {
+      throw new Error(`Dialogue UI / eviction / modal skin check failed: ${JSON.stringify(dialogueUiCheck)}`);
+    }
+    checks.dialogueUi101103 = dialogueUiCheck;
+
     // -------------------------------------------------------------------------
     // 3. Episode-level Interrupt Bookmark Loop (27 <-> 264)
     // -------------------------------------------------------------------------
