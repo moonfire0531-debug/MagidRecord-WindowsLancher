@@ -1,0 +1,14 @@
+{
+  "name": "@magia/battle-engine",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "Pure TypeScript deterministic isomorphic turn-based battle engine core (Qb* reverse spec, 126 art behaviors, AI, ticket bridge, save snapshot, settlement contract serializer)",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/battle-engine.test.cjs"
+  }
+}

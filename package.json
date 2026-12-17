@@ -18,7 +18,8 @@
     "smoke": "pnpm --filter @magia/desktop smoke",
     "smoke-m1": "pnpm --filter @magia/desktop smoke-m1",
     "smoke-m2": "pnpm --filter @magia/desktop smoke-m2",
-    "smoke-m3": "pnpm --filter @magia/desktop smoke-m3"
+    "smoke-m3": "pnpm --filter @magia/desktop smoke-m3",
+    "verify-battle": "node tools/verify-battle-contract.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
