@@ -61,6 +61,26 @@ test('shared story-sprite-atlas and /_story/api/* handler work against real 1.8.
   const sepiaRes = api.handle('/_story/api/sprite/sepiaFrame.png', new URLSearchParams());
   assert.equal(sepiaRes.status, 200);
 
+  // 3b. Verify B3 first-frame plist fix + multi-atlas official UI frames
+  for (const frame of [
+    'adv_black.jpg',
+    'story_ui_pause_b_on.png',
+    'story_ui_fukidashi_01_l02.png',
+    'story_ui_fukidashi_01_r02.png',
+    'popup_bg01.png',
+    'popup_bg03.png',
+    'common_adv_form.png',
+    'common_btn02_01.png',
+    'common_btn02_02.png',
+    'adv_point.png',
+    'adv_shadow.png',
+  ]) {
+    const res = api.handle(`/_story/api/sprite/${frame}`, new URLSearchParams());
+    assert.ok(res && res.status === 200, `Expected official sprite frame to resolve: ${frame}`);
+    assert.equal(res.body.readUInt32BE(0), 0x89504e47, `Expected PNG signature for ${frame}`);
+  }
+  assert.ok(!spriteAtlas.listFrameNames().includes('frames'), 'plist parser must not register "frames" as a sprite key');
+
   // 4. /_story/api/expansion-json
   const expRes = api.handle(
     '/_story/api/expansion-json',

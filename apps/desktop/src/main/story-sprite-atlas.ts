@@ -184,9 +184,11 @@ export function encodeCroppedPng(src: DecodedPng, rect: SpriteRect): Buffer | nu
 
 export function parseStorySpritePlist(xml: string): Map<string, SpriteRect> {
   const frames = new Map<string, SpriteRect>();
-  const framesStart = xml.indexOf('<key>frames</key>');
-  if (framesStart < 0) return frames;
-  const slice = xml.slice(framesStart);
+  const framesMatch = /<key>frames<\/key>\s*<dict>/.exec(xml);
+  if (!framesMatch) return frames;
+  const sliceStart = framesMatch.index + framesMatch[0].length;
+  const metadataIdx = xml.indexOf('<key>metadata</key>', sliceStart);
+  const slice = metadataIdx >= 0 ? xml.slice(sliceStart, metadataIdx) : xml.slice(sliceStart);
   const entryRe = /<key>([^<]+)<\/key>\s*<dict>([\s\S]*?)<\/dict>/g;
   let match: RegExpExecArray | null;
   while ((match = entryRe.exec(slice)) !== null) {
@@ -217,18 +219,48 @@ function getSpriteMime(name: string): string {
   return 'application/octet-stream';
 }
 
+interface AtlasSourceSpec {
+  readonly plistPath: string;
+  readonly pngPath: string;
+}
+
+const OFFICIAL_STORY_ATLASES: readonly AtlasSourceSpec[] = [
+  { plistPath: 'package/story/story_ui_sprites00.plist', pngPath: 'package/story/story_ui_sprites00.png' },
+  { plistPath: 'package/window/popup_bg00.plist', pngPath: 'package/window/popup_bg00.png' },
+  { plistPath: 'package/window/common_btn0.plist', pngPath: 'package/window/common_btn0.png' },
+  { plistPath: 'package/story/ef_adv_tap/ef_adv_tap0.plist', pngPath: 'package/story/ef_adv_tap/ef_adv_tap0.png' },
+];
+
 export function createStorySpriteAtlas(resolver: AssetResolver): StorySpriteAtlas {
-  let cachedFrames: Map<string, SpriteRect> | null = null;
-  let cachedSpriteSheet: DecodedPng | null = null;
+  const atlasStates = OFFICIAL_STORY_ATLASES.map((spec) => ({
+    spec,
+    framesLoaded: false,
+    frames: null as Map<string, SpriteRect> | null,
+    sheetLoaded: false,
+    sheet: null as DecodedPng | null,
+  }));
   const croppedCache = new Map<string, Buffer>();
 
-  function ensureFrames(): Map<string, SpriteRect> | null {
-    if (!cachedFrames) {
-      const plistHit = resolver.readNativeResource('package/story/story_ui_sprites00.plist');
-      if (!plistHit) return null;
-      cachedFrames = parseStorySpritePlist(plistHit.body.toString('utf8'));
+  function ensureAtlasFrames(state: (typeof atlasStates)[number]): Map<string, SpriteRect> | null {
+    if (!state.framesLoaded) {
+      state.framesLoaded = true;
+      const plistHit = resolver.readNativeResource(state.spec.plistPath);
+      if (plistHit) {
+        state.frames = parseStorySpritePlist(plistHit.body.toString('utf8'));
+      }
     }
-    return cachedFrames;
+    return state.frames;
+  }
+
+  function ensureAtlasSheet(state: (typeof atlasStates)[number]): DecodedPng | null {
+    if (!state.sheetLoaded) {
+      state.sheetLoaded = true;
+      const pngHit = resolver.readNativeResource(state.spec.pngPath);
+      if (pngHit) {
+        state.sheet = decodePng(pngHit.body);
+      }
+    }
+    return state.sheet;
   }
 
   function getCroppedSprite(frameName: string): Buffer | null {
@@ -239,22 +271,20 @@ export function createStorySpriteAtlas(resolver: AssetResolver): StorySpriteAtla
     const cached = croppedCache.get(lookupName);
     if (cached) return cached;
 
-    const frames = ensureFrames();
-    if (!frames) return null;
-    const rect = frames.get(lookupName);
-    if (!rect) return null;
-
-    if (!cachedSpriteSheet) {
-      const pngHit = resolver.readNativeResource('package/story/story_ui_sprites00.png');
-      if (!pngHit) return null;
-      cachedSpriteSheet = decodePng(pngHit.body);
-      if (!cachedSpriteSheet) return null;
+    for (const state of atlasStates) {
+      const frames = ensureAtlasFrames(state);
+      if (!frames) continue;
+      const rect = frames.get(lookupName);
+      if (!rect) continue;
+      const sheet = ensureAtlasSheet(state);
+      if (!sheet) continue;
+      const cropped = encodeCroppedPng(sheet, rect);
+      if (!cropped) continue;
+      croppedCache.set(lookupName, cropped);
+      return cropped;
     }
 
-    const cropped = encodeCroppedPng(cachedSpriteSheet, rect);
-    if (!cropped) return null;
-    croppedCache.set(lookupName, cropped);
-    return cropped;
+    return null;
   }
 
   function getStorySprite(frameName: string): SpriteFrameResult | null {
@@ -269,7 +299,7 @@ export function createStorySpriteAtlas(resolver: AssetResolver): StorySpriteAtla
       return { mime: getSpriteMime(clean), body: direct.body };
     }
 
-    // 2. Cropped sprite frame from package/story/story_ui_sprites00.plist/.png
+    // 2. Cropped sprite frame from official plists (story_ui_sprites00, popup_bg00, common_btn0, ef_adv_tap0)
     const cropped = getCroppedSprite(clean);
     if (cropped) {
       return { mime: 'image/png', body: cropped };
@@ -292,8 +322,15 @@ export function createStorySpriteAtlas(resolver: AssetResolver): StorySpriteAtla
   }
 
   function listFrameNames(): string[] {
-    const frames = ensureFrames();
-    return frames ? Array.from(frames.keys()) : [];
+    const names = new Set<string>();
+    for (const state of atlasStates) {
+      const frames = ensureAtlasFrames(state);
+      if (!frames) continue;
+      for (const name of frames.keys()) {
+        names.add(name);
+      }
+    }
+    return Array.from(names);
   }
 
   return {

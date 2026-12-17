@@ -869,3 +869,38 @@ test('Item anchor mapping & createStoryTurnQueue factory cover all 4 display typ
   assert.equal(createStoryTurnQueue({ displayType: StoryDisplayType.OneShot, story: parsed }).displayType, 3);
   assert.equal(createStoryTurnQueue({ displayType: StoryDisplayType.General, story: parsed }).displayType, 4);
 });
+
+test('StoryTurnQueueBase persists speaker names per slot across turns and clears only on explicit empty string (B2)', () => {
+  const parsed = parseStoryJson({
+    story: {
+      group_1: [
+        { nameNarration: '彩羽', narration: '第一句旁白' },
+        { narration: '第二句延续彩羽旁白' },
+        { nameNarration: '', narration: '第三句显式清空旁白人名' },
+        { nameLeft: '八千代', nameRight: '彩羽', textRight: '找到了，在这里。' },
+        { textLeft: '毕竟被好几个魔法少女盯上了。' },
+        { nameRight: '桃子', textRight: '藏得还挺隐蔽的呢。' },
+        { textLeft: '左侧依然是八千代。' },
+      ],
+    },
+  });
+
+  // Same-turn dual-name snapshot check: Turn 3 has both nameLeft & nameRight, textRight MUST resolve to '彩羽'
+  assert.equal(parsed.groups.group_1.turns[3].logSnapshot.speakerName, '彩羽');
+
+  const q = new StoryTurnAdvQueue({ story: parsed });
+  for (let i = 0; i < 7; i++) {
+    q.step(0.016);
+    q.touchEnd();
+    q.step(0.016);
+  }
+
+  assert.equal(q.logEntries.length, 7);
+  assert.equal(q.logEntries[0].speakerName, '彩羽');
+  assert.equal(q.logEntries[1].speakerName, '彩羽');
+  assert.equal(q.logEntries[2].speakerName, '');
+  assert.equal(q.logEntries[3].speakerName, '彩羽');
+  assert.equal(q.logEntries[4].speakerName, '八千代');
+  assert.equal(q.logEntries[5].speakerName, '桃子');
+  assert.equal(q.logEntries[6].speakerName, '八千代');
+});

@@ -961,7 +961,7 @@ function compileTurn(
   }
 
   // --- Names (5) ---
-  let speakerName = '';
+  const turnSpeakerNames: Partial<Record<SpeakerSide, string>> = {};
   let speakerSide: SpeakerSide | undefined;
 
   const nameSpecs: ReadonlyArray<readonly [string, CommandType, SpeakerSide]> = [
@@ -978,7 +978,7 @@ function compileTurn(
   for (const [k, unit, side] of nameSpecs) {
     if (turnObj[k] !== undefined) {
       const parsedName = parseSpeakerName(toStringVal(turnObj[k]), userName);
-      speakerName = parsedName;
+      turnSpeakerNames[side] = parsedName;
       speakerSide = side;
       if (unit !== CommandType.Log) {
         push(unit, k, COMMAND_PRIORITY.NAME, parsedName);
@@ -1025,7 +1025,13 @@ function compileTurn(
         CommandType.Log,
         'log.text',
         COMMAND_PRIORITY.TEXT_AND_NARRATION,
-        { side, speakerName, parsed, voice: turnVoice, voiceFull: turnVoiceFull },
+        {
+          side,
+          speakerName: turnSpeakerNames[side] ?? '',
+          parsed,
+          voice: turnVoice,
+          voiceFull: turnVoiceFull,
+        },
         { synthetic: true }
       );
     }
@@ -1057,7 +1063,13 @@ function compileTurn(
         CommandType.Log,
         'log.narration',
         COMMAND_PRIORITY.TEXT_AND_NARRATION,
-        { side, speakerName, parsed, voice: turnVoice, voiceFull: turnVoiceFull },
+        {
+          side,
+          speakerName: turnSpeakerNames[side] ?? '',
+          parsed,
+          voice: turnVoice,
+          voiceFull: turnVoiceFull,
+        },
         { synthetic: true }
       );
     }
@@ -1178,7 +1190,7 @@ function compileTurn(
       ? {
           logSnapshot: {
             side: logSide,
-            speakerName,
+            speakerName: turnSpeakerNames[logSide] ?? '',
             text: logParsedText.plainText,
             parsedText: logParsedText,
             ...(turnVoice ? { voice: turnVoice } : {}),

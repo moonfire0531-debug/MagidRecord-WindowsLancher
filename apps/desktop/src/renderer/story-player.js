@@ -128,6 +128,7 @@
       // Unit runtime states
       this.bgState = null;
       this.charaStates = new Map(); // id -> state
+      this.charaSlotOccupants = new Map(); // pos (0|1|2) -> id
       this.charaAliasMap = new Map(); // alias -> id
       this.itemStates = new Map(); // path -> state
       this.armatureStates = new Map(); // id -> state
@@ -137,6 +138,9 @@
       this.turnChangeInSec = DEFAULT_TURN_CHANGE_SEC;
       this.turnChangeOutSec = DEFAULT_TURN_CHANGE_SEC;
       this.activeSpeakerSlot = -1;
+      this.slotSpeakerNames = { left: '', center: '', right: '', narration: '', fnarration: '' };
+      this._pendingTextBg = '';
+      this._lastBubbleKey = '';
       this.isTypewriting = false;
       this.typewriterState = null;
       this.subtitleState = null;
@@ -285,22 +289,28 @@
 
     _initLayer8MessageAndSubtitle() {
       const l8 = this.layers[8];
+      const tapIconHtml =
+        `<img class="story-tap-shadow" src="${spriteUrl('adv_shadow.png')}" alt="" />` +
+        `<img class="story-tap-arrow" src="${spriteUrl('adv_point.png')}" alt="" />`;
       l8.innerHTML =
         '<div id="storyMessageBox" class="story-message-box hidden">' +
         '  <img id="storyMessageBubbleImg" class="story-message-bubble-img" alt="" />' +
         '  <div id="storyMessageName" class="story-message-name"></div>' +
-        '  <div id="storyMessageBody" class="story-message-body"></div>' +
-        '  <div id="storyMessageTapIcon" class="story-message-tap hidden">▼</div>' +
+        '  <div id="storyMessageBody" class="story-message-body">' +
+        '    <div id="storyMessageBodyInner" class="story-message-body-inner"></div>' +
+        '  </div>' +
+        `  <div id="storyMessageTapIcon" class="story-message-tap hidden">${tapIconHtml}</div>` +
         '</div>' +
         '<div id="storySubtitleBox" class="story-subtitle-box hidden">' +
         '  <div id="storySubtitleName" class="story-subtitle-name"></div>' +
         '  <div id="storySubtitleBody" class="story-subtitle-body"></div>' +
-        '  <div id="storySubtitleTapIcon" class="story-subtitle-tap hidden">▼</div>' +
+        `  <div id="storySubtitleTapIcon" class="story-subtitle-tap hidden">${tapIconHtml}</div>` +
         '</div>';
       this.msgBoxEl = l8.querySelector('#storyMessageBox');
       this.msgBubbleImg = l8.querySelector('#storyMessageBubbleImg');
       this.msgNameEl = l8.querySelector('#storyMessageName');
       this.msgBodyEl = l8.querySelector('#storyMessageBody');
+      this.msgBodyInnerEl = l8.querySelector('#storyMessageBodyInner');
       this.msgTapEl = l8.querySelector('#storyMessageTapIcon');
 
       this.subBoxEl = l8.querySelector('#storySubtitleBox');
@@ -359,18 +369,24 @@
 
     _initLayer18Hud() {
       const l18 = this.layers[18];
+      // Official `package/story/story_ui.json` layout:
+      // Left vertical column (x=40): LOG (y=14), AUTO (y=89), PAUSE/SAVE (y=164, only when canSave=true).
+      // Top-right (right=51, top=14): SKIP.
+      // Hide UI button is intentionally hidden from HUD per spec while keyboard `H` (`setUiHidden`) remains active.
       l18.innerHTML =
         '<div id="storyHudBar" class="story-hud-bar">' +
-        '  <button id="storyHudAutoBtn" class="story-hud-btn" type="button" title="自动播放">' +
-        `    <img src="${spriteUrl('story_ui_auto_b.png')}" alt="AUTO" /><span>AUTO</span>` +
+        '  <button id="storyHudLogBtn" class="story-hud-btn story-hud-log" type="button" title="剧情回看 (滚轮上)" aria-label="剧情回看">' +
+        `    <img src="${spriteUrl('story_ui_log_b.png')}" alt="LOG" />` +
         '  </button>' +
-        '  <button id="storyHudLogBtn" class="story-hud-btn" type="button" title="剧情回看 (滚轮上)">' +
-        `    <img src="${spriteUrl('story_ui_log_b.png')}" alt="LOG" /><span>LOG</span>` +
+        '  <button id="storyHudAutoBtn" class="story-hud-btn story-hud-auto" type="button" title="自动播放" aria-label="自动播放">' +
+        `    <img src="${spriteUrl('story_ui_auto_b.png')}" alt="AUTO" />` +
         '  </button>' +
-        '  <button id="storyHudHideBtn" class="story-hud-btn story-hud-btn-text" type="button" title="隐藏界面 (H)">隐藏</button>' +
-        '  <button id="storyHudSaveBtn" class="story-hud-btn story-hud-btn-text hidden" type="button" title="中断保存">中断</button>' +
-        '  <button id="storyHudSkipBtn" class="story-hud-btn" type="button" title="跳过剧情 (Esc)">' +
-        `    <img src="${spriteUrl('story_ui_skip.png')}" alt="SKIP" /><span>SKIP</span>` +
+        '  <button id="storyHudSaveBtn" class="story-hud-btn story-hud-pause hidden" type="button" title="中断剧情" aria-label="中断剧情">' +
+        `    <img src="${spriteUrl('story_ui_pause_b_on.png')}" alt="中断" />` +
+        '  </button>' +
+        '  <button id="storyHudHideBtn" class="story-hud-btn story-hud-hide hidden" type="button" title="隐藏界面 (H)" aria-label="隐藏界面" tabindex="-1"></button>' +
+        '  <button id="storyHudSkipBtn" class="story-hud-btn story-hud-skip" type="button" title="跳过剧情 (Esc)" aria-label="跳过剧情">' +
+        `    <img src="${spriteUrl('story_ui_skip.png')}" alt="SKIP" />` +
         '  </button>' +
         '</div>' +
         '<div id="storyFastForwardBadge" class="story-ff-badge hidden">▶▶ 快进中 (Ctrl)</div>';
@@ -389,8 +405,17 @@
       const stopProp = (e) => {
         if (e) e.stopPropagation();
       };
-      this.hudEls.bar.addEventListener('pointerdown', stopProp);
-      this.hudEls.bar.addEventListener('pointerup', stopProp);
+      for (const btn of [
+        this.hudEls.autoBtn,
+        this.hudEls.logBtn,
+        this.hudEls.hideBtn,
+        this.hudEls.saveBtn,
+        this.hudEls.skipBtn,
+      ]) {
+        if (!btn) continue;
+        btn.addEventListener('pointerdown', stopProp);
+        btn.addEventListener('pointerup', stopProp);
+      }
 
       this.hudEls.autoBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -416,15 +441,13 @@
 
     _initLayer19Log() {
       const l19 = this.layers[19];
+      // Official `package/story/story_log_ui.json`: full-screen dark scrim + scrollable bubbles + bottom-left close icon (no header bar)
       l19.innerHTML =
         '<div id="storyLogOverlay" class="story-log-overlay hidden">' +
-        '  <div class="story-log-header">' +
-        '    <span class="story-log-title">剧情回看 · LOG</span>' +
-        '    <button id="storyLogCloseBtn" class="story-log-close" type="button">' +
-        `      <img src="${spriteUrl('story_ui_close_b.png')}" alt="关闭" /><span>关闭</span>` +
-        '    </button>' +
-        '  </div>' +
         '  <div id="storyLogList" class="story-log-list"></div>' +
+        '  <button id="storyLogCloseBtn" class="story-log-close" type="button" title="关闭回看 (Esc)" aria-label="关闭回看">' +
+        `    <img src="${spriteUrl('story_ui_close_b.png')}" alt="关闭" />` +
+        '  </button>' +
         '</div>';
       this.logOverlayEl = l19.querySelector('#storyLogOverlay');
       this.logListEl = l19.querySelector('#storyLogList');
@@ -879,10 +902,14 @@
       this.turnChangeInSec = DEFAULT_TURN_CHANGE_SEC;
       this.turnChangeOutSec = DEFAULT_TURN_CHANGE_SEC;
       this.activeSpeakerSlot = -1;
+      this.slotSpeakerNames = { left: '', center: '', right: '', narration: '', fnarration: '' };
+      this._pendingTextBg = '';
+      this._lastBubbleKey = '';
       this.isTypewriting = false;
       this.typewriterState = null;
       this.subtitleState = {
         name: '',
+        names: { left: '', center: '', right: '' },
         nameColor: '#FFFFFF',
         textColor: '#FFFFFF',
         typewriter: null,
@@ -1333,6 +1360,7 @@
         if (st.shakeTimer) clearInterval(st.shakeTimer);
       }
       this.charaStates.clear();
+      this.charaSlotOccupants.clear();
       this.charaAliasMap.clear();
       if (this.charaDomContainer) this.charaDomContainer.innerHTML = '';
       this.diagnostics.activeCharaIds = [];
@@ -1351,6 +1379,9 @@
           name: meta.name || '',
           live2dName: meta.live2dName || '',
           pos: 1,
+          slotPos: -1,
+          hasEntered: false,
+          evicting: false,
           posX: 0,
           posY: 0,
           questPosY: 0,
@@ -1606,24 +1637,30 @@
       if (st.pixiModel) {
         const params = st.modelParams || { height: -80, modelScale: 1.3 };
         const origH = st.pixiModel.internalModel?.originalHeight || 1024;
-        const targetH = STAGE_H * 1.12 * (params.modelScale || 1.3) * (st.scale || 1.0);
+        // ADV-calibrated Live2D framing (matches Android StoryCharaLive2DSprite vs MyPage)
+        const targetH = STAGE_H * 1.27 * (params.modelScale || 1.3) * (st.scale || 1.0);
         const baseScale = targetH / Math.max(1, origH);
-        const stageY = STAGE_H * 0.5 + 145 - (params.height || -80) * 0.45 - computed.offsetY + (st.shakeOffsetY || 0);
+        const paramHeight = typeof params.height === 'number' ? params.height : -80;
+        const stageY = STAGE_H * 0.5 + 96 - paramHeight * 0.65 - computed.offsetY + (st.shakeOffsetY || 0);
+        const explicitZ = Number(st.zOrder) || 0;
+        const focusZ = explicitZ > 20 ? explicitZ : st.pos === this.activeSpeakerSlot ? 5 : 4;
         st.pixiModel.x = finalX;
         st.pixiModel.y = stageY;
         st.pixiModel.scale.set(baseScale * flipSign, baseScale);
         st.pixiModel.alpha = alpha;
-        st.pixiModel.zIndex = Number(st.zOrder) || 0;
+        st.pixiModel.zIndex = focusZ;
         st.pixiModel.visible = alpha > 0.005;
       }
 
       if (st.domEl) {
         // Cocos Y-up -> CSS Y-down
         const cssY = STAGE_H * 0.5 - computed.offsetY + (st.shakeOffsetY || 0);
+        const explicitZ = Number(st.zOrder) || 0;
+        const focusZ = explicitZ > 20 ? explicitZ : st.pos === this.activeSpeakerSlot ? 5 : 4;
         st.domEl.style.left = `${finalX}px`;
         st.domEl.style.top = `${cssY}px`;
         st.domEl.style.opacity = String(alpha);
-        st.domEl.style.zIndex = String(Number(st.zOrder) || 0);
+        st.domEl.style.zIndex = String(focusZ);
         st.domEl.style.transform = `translate(-50%, -50%) scale(${(st.scale || 1) * flipSign}, ${st.scale || 1})`;
       }
     }
@@ -1664,6 +1701,9 @@
       if (cmd.key === 'chara.speakerLipSynch') {
         const val = cmd.value || {};
         this.activeSpeakerSlot = typeof val.slot === 'number' ? val.slot : -1;
+        for (const chSt of this.charaStates.values()) {
+          this._applyCharaTransform(chSt);
+        }
         return 'sync';
       }
       if (!cmd.chara) return 'sync';
@@ -1671,10 +1711,42 @@
       const val = cmd.value;
 
       switch (cmd.key) {
-        case 'chara.pos':
-          st.pos = Number(val);
-          this._applyCharaTransform(st);
+        case 'chara.pos': {
+          const newPos = Number(val);
+          const prevPos = st.slotPos;
+          if (prevPos >= 0 && this.charaSlotOccupants.get(prevPos) === st.id) {
+            this.charaSlotOccupants.delete(prevPos);
+          }
+          // Native `StoryCharaUnit::onPos` (`0xcc732c`): placing a different character into an
+          // occupied slot automatically fades out and removes the previous occupant!
+          const occupantId = this.charaSlotOccupants.get(newPos);
+          if (occupantId !== undefined && occupantId !== st.id) {
+            this.charaSlotOccupants.delete(newPos);
+            const prevSt = this.charaStates.get(occupantId);
+            if (prevSt && !prevSt.evicting) {
+              prevSt.slotPos = -1;
+              this._evictChara(prevSt);
+            }
+          }
+          st.evicting = false;
+          st.pos = newPos;
+          st.slotPos = newPos;
+          this.charaSlotOccupants.set(newPos, st.id);
+          if (prevPos === -1 && !st.hasEntered) {
+            st.hasEntered = true;
+            st.opacity = 0;
+            this._applyCharaTransform(st);
+            this._enqueueSimpleTween(0.2, (u) => {
+              if (st.evicting || !this.charaStates.has(st.id)) return;
+              st.opacity = 255 * u;
+              this._applyCharaTransform(st);
+            });
+          } else {
+            st.hasEntered = true;
+            this._applyCharaTransform(st);
+          }
           return 'sync';
+        }
         case 'chara.posX':
           st.posX = Number(val) || 0;
           this._applyCharaTransform(st);
@@ -1786,12 +1858,7 @@
         return;
       }
       if (eff === 'fadeout') {
-        this._enqueueSimpleTween(0.3, (u) => {
-          st.opacity = 255 * (1 - u);
-          this._applyCharaTransform(st);
-        }, () => {
-          this._removeChara(st.id);
-        });
+        this._evictChara(st, 0.25);
         return;
       }
       if (eff === 'shake' || eff === 'shakeModelOffset') {
@@ -1820,12 +1887,23 @@
         const endX = isIn ? st.posX : st.posX + delta;
         const startOp = isIn ? 0 : st.opacity;
         const endOp = isIn ? 255 : 0;
+        if (isIn) {
+          st.hasEntered = true;
+          st.evicting = false;
+        } else {
+          st.evicting = true;
+          if (st.slotPos >= 0 && this.charaSlotOccupants.get(st.slotPos) === st.id) {
+            this.charaSlotOccupants.delete(st.slotPos);
+          }
+          st.slotPos = -1;
+        }
         this._enqueueSimpleTween(dur, (u) => {
+          if (!this.charaStates.has(st.id)) return;
           st.posX = startX + (endX - startX) * u;
           st.opacity = startOp + (endOp - startOp) * u;
           this._applyCharaTransform(st);
         }, () => {
-          if (!isIn) this._removeChara(st.id);
+          if (!isIn && st.evicting) this._removeChara(st.id);
         });
         return;
       }
@@ -1833,9 +1911,31 @@
       void this._playTransientEffectArmature(eff, 6);
     }
 
+    _evictChara(st, durationSec = 0.2) {
+      if (!st || st.evicting) return;
+      st.evicting = true;
+      if (st.slotPos >= 0 && this.charaSlotOccupants.get(st.slotPos) === st.id) {
+        this.charaSlotOccupants.delete(st.slotPos);
+      }
+      st.slotPos = -1;
+      const startOp = Number.isFinite(st.opacity) ? st.opacity : 255;
+      this._enqueueSimpleTween(durationSec, (u) => {
+        if (!st.evicting || !this.charaStates.has(st.id)) return;
+        st.opacity = startOp * (1 - u);
+        this._applyCharaTransform(st);
+      }, () => {
+        if (st.evicting) {
+          this._removeChara(st.id);
+        }
+      });
+    }
+
     _removeChara(id) {
       const st = this.charaStates.get(id);
       if (!st) return;
+      if (st.slotPos >= 0 && this.charaSlotOccupants.get(st.slotPos) === id) {
+        this.charaSlotOccupants.delete(st.slotPos);
+      }
       if (st.shakeTimer) clearInterval(st.shakeTimer);
       if (st.pixiModel) st.pixiModel.visible = false;
       if (st.domEl && st.domEl.parentNode) st.domEl.parentNode.removeChild(st.domEl);
@@ -2088,6 +2188,7 @@
       if (cmd.key === 'textClear') {
         this.typewriterState = null;
         this.isTypewriting = false;
+        this._lastBubbleKey = '';
         if (this.msgBoxEl) this.msgBoxEl.classList.add('hidden');
         if (this.msgTapEl) this.msgTapEl.classList.add('hidden');
         return 'sync';
@@ -2101,9 +2202,9 @@
       }
       if (cmd.key === 'nameLeft' || cmd.key === 'nameCenter' || cmd.key === 'nameRight') {
         const side = cmd.key === 'nameLeft' ? 'left' : cmd.key === 'nameRight' ? 'right' : 'center';
-        this._pendingSpeakerName = String(cmd.value || '');
-        this._pendingSpeakerSide = side;
-        this.diagnostics.lastSpeakerName = this._pendingSpeakerName;
+        const nameStr = String(cmd.value || '');
+        this.slotSpeakerNames[side] = nameStr;
+        this.diagnostics.lastSpeakerName = nameStr;
         return 'sync';
       }
       if (cmd.key === 'messageEnd') {
@@ -2116,8 +2217,8 @@
         const textBg = this._pendingTextBg || '';
         this._pendingTextBg = '';
         const isShout = textBg === 'shout';
-        const speakerName = this._pendingSpeakerName || '';
-        this._pendingSpeakerName = '';
+        const speakerName = this.slotSpeakerNames[side] || '';
+        this.diagnostics.lastSpeakerName = speakerName;
 
         this._showMessageBubble(side, isShout, speakerName, layout);
         this.diagnostics.lastMessageText = parsed ? parsed.plainText : '';
@@ -2125,7 +2226,7 @@
         return this._startTypewriter({
           kind: 'message',
           parsed,
-          containerEl: this.msgBodyEl,
+          containerEl: this.msgBodyInnerEl || this.msgBodyEl,
           tapEl: this.msgTapEl,
           defaultColor: layout.message.body.color,
           defaultFontSize: layout.message.body.fontSize,
@@ -2135,16 +2236,19 @@
       return 'sync';
     }
 
+    _resolveMessageBubbleFrame(side, isShout, hasName) {
+      if (isShout) return 'story_ui_fukidashi_02_r.png';
+      if (side === 'right') return hasName ? 'story_ui_fukidashi_01_r.png' : 'story_ui_fukidashi_01_r02.png';
+      if (side === 'center') return hasName ? 'story_ui_fukidashi_03_r.png' : 'story_ui_fukidashi_03_r02.png';
+      return hasName ? 'story_ui_fukidashi_01_l.png' : 'story_ui_fukidashi_01_l02.png';
+    }
+
     _showMessageBubble(side, isShout, speakerName, layout) {
       if (!this.msgBoxEl) return;
-      let frameName = 'story_ui_fukidashi_01_l.png';
-      if (isShout) {
-        frameName = 'story_ui_fukidashi_02_r.png';
-      } else if (side === 'right') {
-        frameName = 'story_ui_fukidashi_01_r.png';
-      } else if (side === 'center') {
-        frameName = 'story_ui_fukidashi_03_r.png';
-      }
+      const hasName = Boolean(speakerName && speakerName.length > 0);
+      const frameName = this._resolveMessageBubbleFrame(side, isShout, hasName);
+      const bubbleKey = `${side}:${isShout ? 1 : 0}:${hasName ? 1 : 0}`;
+      const wasHidden = this.msgBoxEl.classList.contains('hidden');
 
       this.msgBoxEl.dataset.side = side;
       this.msgBoxEl.classList.toggle('is-shout', isShout);
@@ -2152,22 +2256,61 @@
         this.msgBubbleImg.src = spriteUrl(frameName);
       }
 
+      // Native SE 1004 (cueId 3) on bubble transition
+      if ((wasHidden || this._lastBubbleKey !== bubbleKey) && this.mediaRuntime) {
+        void this.mediaRuntime.playSe('1004');
+      }
+      this._lastBubbleKey = bubbleKey;
+
+      // Native shout 6-step shake (`StoryMessageUnit::messageAnimation`)
+      this.msgBoxEl.classList.remove('is-shout-shake');
+      if (isShout) {
+        void this.msgBoxEl.offsetWidth;
+        this.msgBoxEl.classList.add('is-shout-shake');
+      }
+
+      const bubbleCenterX = isShout ? 313.5 : 287;
+      const bubbleCenterY = isShout ? 102 : 89;
+
       if (this.msgNameEl) {
         this.msgNameEl.textContent = speakerName;
         this.msgNameEl.style.fontSize = `${layout.message.name.fontSize}px`;
         this.msgNameEl.style.lineHeight = `${layout.message.name.lineHeight}px`;
-        this.msgNameEl.classList.toggle('hidden', !speakerName);
+        this.msgNameEl.classList.toggle('hidden', !hasName);
+        const nameY = isShout ? bubbleCenterY - layout.message.name.posY - 2 : bubbleCenterY - layout.message.name.posY;
+        this.msgNameEl.style.top = `${Math.round(nameY)}px`;
+        if (side === 'right') {
+          this.msgNameEl.style.left = 'auto';
+          this.msgNameEl.style.right = `${Math.round(bubbleCenterX - layout.message.name.rightPos[0])}px`;
+          this.msgNameEl.style.transform = 'translateY(-50%)';
+          this.msgNameEl.style.textAlign = 'right';
+        } else if (side === 'center') {
+          this.msgNameEl.style.left = '50%';
+          this.msgNameEl.style.right = 'auto';
+          this.msgNameEl.style.transform = 'translate(-50%, -50%)';
+          this.msgNameEl.style.textAlign = 'center';
+        } else {
+          this.msgNameEl.style.left = `${Math.round(bubbleCenterX + layout.message.name.leftPos[0])}px`;
+          this.msgNameEl.style.right = 'auto';
+          this.msgNameEl.style.transform = 'translateY(-50%)';
+          this.msgNameEl.style.textAlign = 'left';
+        }
       }
 
       if (this.msgBodyEl) {
-        this.msgBodyEl.style.fontSize = `${layout.message.body.fontSize}px`;
-        this.msgBodyEl.style.lineHeight = `${layout.message.body.lineHeight}px`;
-        this.msgBodyEl.style.maxWidth = `${layout.message.body.maxLineWidth}px`;
-        this.msgBodyEl.style.color = layout.message.body.color;
-        // Apply exact normal vs shout body offset delta from CN Hook / StoryBodyLayout
-        const [bx, by] = isShout ? layout.message.body.posShout : layout.message.body.posNormal;
-        this.msgBodyEl.style.left = `${Math.round(280 + bx)}px`;
-        this.msgBodyEl.style.top = `${Math.round(78 - by)}px`;
+        const bodyCfg = layout.message.body;
+        const dimH = (bodyCfg.dimensions && bodyCfg.dimensions[1]) || 114;
+        const anchorY = (bodyCfg.anchor && bodyCfg.anchor[1]) || 0.9;
+        const [bx, by] = isShout ? bodyCfg.posShout : bodyCfg.posNormal;
+        const boxLeft = Math.round(bubbleCenterX + bx);
+        const boxTop = Math.round(bubbleCenterY - by - (1 - anchorY) * dimH);
+        this.msgBodyEl.style.left = `${boxLeft}px`;
+        this.msgBodyEl.style.top = `${boxTop}px`;
+        this.msgBodyEl.style.width = `${bodyCfg.maxLineWidth}px`;
+        this.msgBodyEl.style.height = `${dimH}px`;
+        this.msgBodyEl.style.fontSize = `${bodyCfg.fontSize}px`;
+        this.msgBodyEl.style.lineHeight = `${bodyCfg.lineHeight}px`;
+        this.msgBodyEl.style.color = bodyCfg.color;
       }
 
       if (this.msgTapEl) this.msgTapEl.classList.add('hidden');
@@ -2193,15 +2336,21 @@
         return 'sync';
       }
       if (cmd.key === 'nameAvLeft' || cmd.key === 'nameAvCenter' || cmd.key === 'nameAvRight') {
-        this.subtitleState.name = String(cmd.value || '');
-        this.diagnostics.lastSpeakerName = this.subtitleState.name;
+        const side = cmd.key === 'nameAvLeft' ? 'left' : cmd.key === 'nameAvRight' ? 'right' : 'center';
+        const val = String(cmd.value || '');
+        this.subtitleState.name = val;
+        if (this.subtitleState.names) this.subtitleState.names[side] = val;
+        this.diagnostics.lastSpeakerName = val;
         return 'sync';
       }
       if (cmd.key === 'textAvLeft' || cmd.key === 'textAvCenter' || cmd.key === 'textAvRight') {
+        const side = cmd.key === 'textAvLeft' ? 'left' : cmd.key === 'textAvRight' ? 'right' : 'center';
         const parsed = cmd.value;
+        const activeSubName =
+          (this.subtitleState.names && this.subtitleState.names[side]) || this.subtitleState.name || '';
         if (this.subBoxEl) this.subBoxEl.classList.remove('hidden');
         if (this.subNameEl) {
-          this.subNameEl.textContent = this.subtitleState.name ? `ー${this.subtitleState.name}ー` : '';
+          this.subNameEl.textContent = activeSubName ? `ー${activeSubName}ー` : '';
           this.subNameEl.style.color = this.subtitleState.nameColor || '#FFFFFF';
           this.subNameEl.style.fontSize = `${layout.name.fontSize}px`;
         }
@@ -2368,9 +2517,19 @@
       else if (ic.tag === 'turnEffect') this._handleEffectCommand({ key: 'turnEffect', value: v });
       else if (ic.tag === 'flashEffect') this._handleEffectCommand({ key: 'flashEffect', value: v });
       else if (ic.tag === 'nameLeft' || ic.tag === 'nameRight' || ic.tag === 'nameCenter') {
-        if (this.msgNameEl) {
-          this.msgNameEl.textContent = v;
-          this.msgNameEl.classList.toggle('hidden', !v);
+        const side = ic.tag === 'nameLeft' ? 'left' : ic.tag === 'nameRight' ? 'right' : 'center';
+        const nameVal = String(v || '');
+        this.slotSpeakerNames[side] = nameVal;
+        if (this.queue && typeof this.queue.setSlotSpeakerName === 'function') {
+          this.queue.setSlotSpeakerName(side, nameVal);
+        }
+        if (this.msgNameEl && this.msgBoxEl && this.msgBoxEl.dataset.side === side) {
+          this.msgNameEl.textContent = nameVal;
+          this.msgNameEl.classList.toggle('hidden', !nameVal);
+          if (this.msgBubbleImg) {
+            const isShout = this.msgBoxEl.classList.contains('is-shout');
+            this.msgBubbleImg.src = spriteUrl(this._resolveMessageBubbleFrame(side, isShout, Boolean(nameVal)));
+          }
         }
       }
     }
@@ -2710,15 +2869,26 @@
       }
 
       if (!isFree) {
-        const boxH = eng.computeNarrationCoverHeight(st.lineCount, {
-          anchor: st.anchor === 'bottom' ? 'bottom' : 'center',
-          fontSize: st.fontSize,
-          lineSpace: st.lineSpace,
-          lineMargin: st.lineMargin,
-        });
-        coverEl.style.minHeight = `${Math.round(boxH)}px`;
-        coverEl.style.padding = `${Math.round(st.lineMargin)}px 48px`;
-        wrapEl.classList.toggle('anchor-bottom', st.anchor === 'bottom');
+        const isBottom = st.anchor === 'bottom';
+        wrapEl.classList.toggle('anchor-bottom', isBottom);
+        if (isBottom) {
+          // Native `StoryNarrationUnit::motionIn` (`0xcee550` L5479-5490):
+          // ONLY `anchor === 'bottom'` resizes the dark cover to the dynamic multi-line strip height.
+          const boxH = eng.computeNarrationCoverHeight(st.lineCount, {
+            anchor: 'bottom',
+            fontSize: st.fontSize,
+            lineSpace: st.lineSpace,
+            lineMargin: st.lineMargin,
+          });
+          coverEl.style.height = 'auto';
+          coverEl.style.minHeight = `${Math.round(boxH)}px`;
+          coverEl.style.padding = `${Math.round(st.lineMargin)}px 48px`;
+        } else {
+          // Default centered narration: FULL-SCREEN `1024×576` veil at `coverOpacity` (178.5/255 = 0.70)!
+          coverEl.style.height = '100%';
+          coverEl.style.minHeight = '100%';
+          coverEl.style.padding = '0 56px';
+        }
       } else {
         wrapEl.dataset.anchor = st.anchor || 'center';
         coverEl.style.width = st.width > 0 ? `${st.width}px` : '760px';
@@ -2731,7 +2901,9 @@
       }
 
       textEl.style.fontSize = `${Math.round(st.fontSize * (isFree ? 0.9 : 1))}px`;
-      textEl.style.lineHeight = `${Math.round(st.fontSize + Math.max(4, st.lineSpace - (isFree ? 8 : 0)))}px`;
+      textEl.style.lineHeight = isFree
+        ? `${Math.round(st.fontSize + Math.max(4, st.lineSpace - 8))}px`
+        : `${Math.round(st.fontSize + Math.max(8, st.lineSpace * 0.75))}px`;
       textEl.style.textAlign = st.hAlign === 'left' ? 'left' : 'center';
       textEl.style.color = isFree ? st.textColor || '#FFFFFF' : '#FFFFFF';
       textEl.style.transform = st.posX ? `translateX(${st.posX}px)` : '';
@@ -3352,9 +3524,11 @@
       const maxLen = eng.UNIT_ASSET_CONSTANTS.StoryInputTextUnit.maxLength || 8;
       this.topModalEl.innerHTML =
         '<div class="story-modal-card story-input-card">' +
-        '  <div class="story-modal-title">请输入玩家名称</div>' +
-        `  <input id="storyNameInput" class="story-name-input" type="text" maxlength="${maxLen}" placeholder="最多 ${maxLen} 个字符" autocomplete="off" />` +
-        '  <div id="storyNameErr" class="story-modal-err hidden"></div>' +
+        '  <div class="story-modal-title">输入玩家名称</div>' +
+        '  <div class="story-modal-content">' +
+        `    <div class="story-name-input-wrap"><input id="storyNameInput" class="story-name-input" type="text" maxlength="${maxLen}" placeholder="最多 ${maxLen} 个字符" autocomplete="off" /></div>` +
+        '    <div id="storyNameErr" class="story-modal-err hidden"></div>' +
+        '  </div>' +
         '  <div class="story-modal-actions">' +
         '    <button id="storyNameSubmitBtn" type="button" class="story-modal-btn primary">确定</button>' +
         '  </div>' +
@@ -3398,12 +3572,14 @@
       this.topModalEl.innerHTML =
         '<div class="story-modal-card">' +
         `  <div class="story-modal-title">${escapeHtml(opts.title || '')}</div>` +
-        `  <div class="story-modal-body">${escapeHtml(opts.body || '')}</div>` +
+        '  <div class="story-modal-content">' +
+        `    <div class="story-modal-body">${escapeHtml(opts.body || '')}</div>` +
+        '  </div>' +
         '  <div class="story-modal-actions">' +
         (opts.secondaryText
           ? `<button id="storyModalSecondaryBtn" type="button" class="story-modal-btn secondary">${escapeHtml(opts.secondaryText)}</button>`
           : '') +
-        `    <button id="storyModalPrimaryBtn" type="button" class="story-modal-btn primary">${escapeHtml(opts.primaryText || '确定')}</button>` +
+        `    <button id="storyModalPrimaryBtn" type="button" class="story-modal-btn primary">${escapeHtml(opts.primaryText || '是')}</button>` +
         '  </div>' +
         '</div>';
       this.topModalEl.classList.remove('hidden');
@@ -3452,9 +3628,9 @@
         if (res.mode === 'exit') return;
         this._openCustomModal({
           title: '跳过剧情',
-          body: '是否跳过当前段落并前进至下一个分支节点？（已跳过对话将补录至回看日志）',
-          primaryText: '跳过',
-          secondaryText: '取消',
+          body: '要跳过当前段落并前进至下一个分支节点吗？\n※已跳过的对话将记录至剧情回看。',
+          primaryText: '是',
+          secondaryText: '否',
           onConfirm: () => {
             if (this.queue && typeof this.queue.confirmBranchSkip === 'function') {
               this.queue.confirmBranchSkip();
@@ -3469,11 +3645,12 @@
         return;
       }
 
+      // Option A: official `popup_bg03` + `common_btn02_01` confirmation modal for ADV skip
       this._openCustomModal({
         title: '跳过剧情',
-        body: this.activePrologue ? '确定要跳过当前序章剧情吗？' : '确定要跳过这段剧情吗？',
-        primaryText: '跳过',
-        secondaryText: '取消',
+        body: this.activePrologue ? '要跳过当前序章剧情吗？' : '要跳过这段剧情吗？',
+        primaryText: '是',
+        secondaryText: '否',
         onConfirm: () => {
           if (this.queue && typeof this.queue.skip === 'function') {
             this.queue.skip();
@@ -3485,10 +3662,10 @@
     _openSaveConfirmModal() {
       if (!this.queue || !this.sessionMeta?.canSave) return;
       this._openCustomModal({
-        title: '中断保存',
-        body: '将保存当前话进度书签并暂时退出剧情，下次进入剧情集可继续观看。确定要中断吗？',
-        primaryText: '保存并退出',
-        secondaryText: '继续观看',
+        title: '中断剧情',
+        body: '要停止观看剧情吗？\n下次可以从中断的场景继续观看。\n※若已有中断数据，该数据将被覆盖。',
+        primaryText: '是',
+        secondaryText: '否',
         onConfirm: () => {
           this.saveAndExitActiveStory();
         },
@@ -3496,8 +3673,59 @@
     }
 
     // =========================================================================
-    // Unit 12: StoryLogUnit (Layer 19 — CN Hook layout + ArchiveCaption wrap)
+    // Unit 12: StoryLogUnit (Layer 19 — Official `adv_log_*.png` + CN Hook wrap)
     // =========================================================================
+
+    _renderLogBodyWithColors(targetEl, wrappedText, parsedText) {
+      const segs = parsedText && Array.isArray(parsedText.segments) ? parsedText.segments : [];
+      const hasCustomColor = segs.some((s) => s && s.color);
+      if (!hasCustomColor) {
+        targetEl.textContent = wrappedText;
+        return;
+      }
+
+      const charColors = [];
+      for (const seg of segs) {
+        const col = seg.color || '';
+        for (const ch of Array.from(seg.text || '')) {
+          if (ch === '\n') continue;
+          charColors.push(col);
+        }
+      }
+
+      targetEl.innerHTML = '';
+      let cursor = 0;
+      let buf = '';
+      let curCol = '';
+      const flush = () => {
+        if (!buf) return;
+        if (curCol) {
+          const span = document.createElement('span');
+          span.style.color = curCol;
+          span.textContent = buf;
+          targetEl.appendChild(span);
+        } else {
+          targetEl.appendChild(document.createTextNode(buf));
+        }
+        buf = '';
+      };
+
+      for (const ch of Array.from(wrappedText)) {
+        if (ch === '\n') {
+          flush();
+          targetEl.appendChild(document.createTextNode('\n'));
+          continue;
+        }
+        const col = cursor < charColors.length ? charColors[cursor] : '';
+        cursor += 1;
+        if (col !== curCol) {
+          flush();
+          curCol = col;
+        }
+        buf += ch;
+      }
+      flush();
+    }
 
     openLog() {
       if (!this.active || !this.queue || !this.logOverlayEl || !this.logListEl) return;
@@ -3523,54 +3751,66 @@
         for (const entry of entries) {
           const row = document.createElement('div');
           const side = entry.side || 'left';
+          const isNarr = side === 'narration' || side === 'fnarration';
           row.className = `story-log-row side-${side}`;
 
           const bubbleFrame =
             side === 'right'
-              ? 'adv_log_r.png'
+              ? 'adv_log_l.png'
               : side === 'center'
                 ? 'adv_log_ce.png'
-                : side === 'narration' || side === 'fnarration'
+                : isNarr
                   ? 'adv_log_na.png'
                   : 'adv_log_l.png';
 
-          const wrapped = eng.wrapStoryLogText(entry.text || '', measureFn, 'cn');
+          const wrapped = isNarr
+            ? { text: entry.text || '', lines: String(entry.text || '').split('\n') }
+            : eng.wrapStoryLogText(entry.text || '', measureFn, 'cn');
           const voiceKey = entry.voiceFull || entry.voice || '';
 
           const card = document.createElement('div');
-          card.className = `story-log-bubble side-${side}`;
-          card.style.setProperty('--log-bubble-bg', `url("${spriteUrl(bubbleFrame)}")`);
+          card.className = `story-log-bubble side-${side}${voiceKey ? ' has-voice' : ''}`;
 
-          const header = document.createElement('div');
-          header.className = 'story-log-row-head';
-          const nameSpan = document.createElement('span');
-          nameSpan.className = 'story-log-name';
-          nameSpan.textContent = entry.speakerName || (side === 'narration' || side === 'fnarration' ? '旁白' : '');
-          header.appendChild(nameSpan);
+          if (!isNarr) {
+            const bgEl = document.createElement('div');
+            bgEl.className = `story-log-bg${side === 'right' ? ' flipped-x' : ''}`;
+            bgEl.style.backgroundImage = `url("${spriteUrl(bubbleFrame)}")`;
+            card.appendChild(bgEl);
+          } else {
+            card.style.setProperty('--log-na-bg', `url("${spriteUrl('adv_log_na.png')}")`);
+          }
 
+          // Official native rule: NEVER fabricate "旁白" when narration speakerName is empty!
+          const speakerText = entry.speakerName || '';
+          if (speakerText) {
+            const nameEl = document.createElement('div');
+            nameEl.className = 'story-log-name';
+            nameEl.textContent = speakerText;
+            card.appendChild(nameEl);
+          }
+
+          const bodyWrap = document.createElement('div');
+          bodyWrap.className = 'story-log-body';
+          const bodyInner = document.createElement('div');
+          bodyInner.className = 'story-log-body-inner';
+          bodyInner.style.fontSize = `${logCfg.fontSize}px`;
+          bodyInner.style.lineHeight = `${logCfg.lineHeight}px`;
+          this._renderLogBodyWithColors(bodyInner, wrapped.text, entry.parsedText);
+          bodyWrap.appendChild(bodyInner);
+          card.appendChild(bodyWrap);
+
+          // Voice replay via direct bubble click (clean native look, no extra pill button)
           if (voiceKey) {
-            const voBtn = document.createElement('button');
-            voBtn.type = 'button';
-            voBtn.className = 'story-log-voice-btn';
-            voBtn.textContent = '🔊 重播语音';
-            voBtn.addEventListener('click', (e) => {
+            card.title = '点击重播语音';
+            card.addEventListener('click', (e) => {
               e.stopPropagation();
               if (this.mediaRuntime) {
                 this.mediaRuntime.stopVoice();
                 void this.mediaRuntime.playVoice(voiceKey);
               }
             });
-            header.appendChild(voBtn);
           }
 
-          const bodyDiv = document.createElement('div');
-          bodyDiv.className = 'story-log-body';
-          bodyDiv.style.fontSize = `${Math.round(logCfg.fontSize * 0.85)}px`;
-          bodyDiv.style.lineHeight = `${logCfg.lineHeight}px`;
-          bodyDiv.textContent = wrapped.text;
-
-          card.appendChild(header);
-          card.appendChild(bodyDiv);
           row.appendChild(card);
           this.logListEl.appendChild(row);
         }
@@ -3585,6 +3825,10 @@
       this.logOpen = false;
       this.diagnostics.logOpen = false;
       if (this.logOverlayEl) this.logOverlayEl.classList.add('hidden');
+      // Native `StoryLogUnit::hide` SE 1003 (cueId 2)
+      if (this.mediaRuntime) {
+        void this.mediaRuntime.playSe('1003');
+      }
       if (this.queue && !this.modalState) {
         this.queue.setPaused(false);
       }

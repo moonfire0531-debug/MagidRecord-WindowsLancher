@@ -27,6 +27,7 @@ import type {
   StoryExitResult,
   StoryLogEntry,
   StorySaveData,
+  SpeakerSide,
   StoryTurn,
   StoryTurnCommand,
   StoryUnitHost,
@@ -159,6 +160,13 @@ export abstract class StoryTurnQueueBase {
   protected _activeAutoTurnTimer: ActiveAutoTurnTimer | null = null;
   protected _turnStarted = false;
   protected readonly _logEntries: StoryLogEntry[] = [];
+  protected readonly _slotSpeakerNames: Record<SpeakerSide, string> = {
+    left: '',
+    center: '',
+    right: '',
+    narration: '',
+    fnarration: '',
+  };
 
   constructor(options: StoryTurnQueueBaseOptions) {
     this.story = options.story;
@@ -223,6 +231,14 @@ export abstract class StoryTurnQueueBase {
 
   public get logEntries(): readonly StoryLogEntry[] {
     return this._logEntries;
+  }
+
+  public getSlotSpeakerName(side: SpeakerSide): string {
+    return this._slotSpeakerNames[side] ?? '';
+  }
+
+  public setSlotSpeakerName(side: SpeakerSide, name: string): void {
+    this._slotSpeakerNames[side] = name;
   }
 
   public get isQuestMode(): boolean {
@@ -540,12 +556,25 @@ export abstract class StoryTurnQueueBase {
       }
     }
 
+    // Built-in Log name persistence (`StoryLogUnit::setCharaName` @ 0xce32b8):
+    // Each speaker side maintains its own persistent name across turns until explicitly changed or cleared (`""`).
+    if (cmd.unit === CommandType.Log && cmd.key.startsWith('name')) {
+      const payload = cmd.value as { side?: SpeakerSide; name?: string } | null;
+      if (payload && payload.side) {
+        this._slotSpeakerNames[payload.side] = typeof payload.name === 'string' ? payload.name : '';
+      }
+      this.host.onCommand?.(cmd, ctx);
+      return false;
+    }
+
     // Built-in Log command
     if (cmd.unit === CommandType.Log && (cmd.key === 'log.text' || cmd.key === 'log.narration')) {
       const turn = this.getCurrentTurn();
       if (turn?.logSnapshot) {
+        const persistedName = this._slotSpeakerNames[turn.logSnapshot.side] ?? '';
         this.recordLogEntry({
           ...turn.logSnapshot,
+          speakerName: persistedName,
           groupName: this._currentGroupName,
           turnIndex: this._currentTurnIndex,
         });
@@ -873,12 +902,22 @@ export class StoryTurnBranchAdvQueue extends StoryTurnQueueBase {
 
     for (let i = this._currentTurnIndex; i < group.turns.length; i++) {
       const turn = group.turns[i];
+      for (const cmd of turn.commands) {
+        if (cmd.unit === CommandType.Log && cmd.key.startsWith('name')) {
+          const payload = cmd.value as { side?: SpeakerSide; name?: string } | null;
+          if (payload && payload.side) {
+            this._slotSpeakerNames[payload.side] = typeof payload.name === 'string' ? payload.name : '';
+          }
+        }
+      }
       if (!turn.logSnapshot) continue;
       const key = `${group.name}:${i}`;
       if (alreadyLoggedKeys.has(key)) continue;
       alreadyLoggedKeys.add(key);
+      const persistedName = this._slotSpeakerNames[turn.logSnapshot.side] ?? '';
       this.recordLogEntry({
         ...turn.logSnapshot,
+        speakerName: persistedName,
         groupName: group.name,
         turnIndex: i,
         fromSkipBackfill: true,
