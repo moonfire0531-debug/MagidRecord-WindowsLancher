@@ -436,7 +436,11 @@ flowchart TD
   - 126 个效果子类与 7 种多源聚合原语：[M4_BATTLE_LONGTAIL_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M4_BATTLE_LONGTAIL_SPEC.md) + `output/longtail_tables.json`；
   - 战斗演出、59 指令帧事件 DSL 与 33 个导演：[M4_BATTLE_PRESENTATION_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M4_BATTLE_PRESENTATION_SPEC.md) + `output/presentation_tables.json`；
   - 逻辑–演出桥接、7 阶段帧管线与 117 虚表审计：[M4_BATTLE_LOGIC_PRESENTATION_BRIDGE_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M4_BATTLE_LOGIC_PRESENTATION_BRIDGE_SPEC.md) + `output/bridge_art_presentation_map.json`。
-- **战斗快照与中断恢复**：每回合结束将状态写入槽位 `native/start.json` & `send.json`，意外关闭窗口重启后可从断点恢复（严格遵循 `QbSaveManager` 与 `QbRecordManager` 复用契约）。
+- **单线程三期交付划分（M4.1 → M4.2 → M4.3，全程纯 TS / HTML5 / 现有预编译工具，零原生 C++ Addon，无需 VS C++ Build Tools / MSVC）**：
+  - **M4.1（纯 TS 确定性战斗内核 + 全模式主数据契约回归）**：新建零 DOM 同构包 `packages/battle-engine`（`@magia/battle-engine`），对照 4 份逆向规格落地定点数/千分比核心公式、126 个 `QbArtBehavior*` 长尾行为与 7 种多源聚合原语、行动盘发牌池与九宫格目标选择、行动票据与 `pushQueue`/`popQueue` 技能插队、敌方与镜层/Auto AI、中断存档序列化（`start.json`/`send.json`）、`registerArtEffect` 拓展包钩子及精确 `ResultSerializer`，并交付 `tools/verify-battle-contract.mjs` 用真实 `MCATBIN1` 主数据跑通主线/支线/个人/高难/镜层/百祸/活动/续关/撤退全模式 `quest/start → native/get → 自动战斗 → result/send`（100% 通过 `settlement.js` 严格校验）；
+  - **M4.2（桌面九宫格战术舞台 + 战斗指令闭环 + `smoke-m4a`）**：在 `apps/desktop` 以零第三方打包依赖 IIFE 接入 `window.MagiaBattleEngine`，落地 Stage 1 九宫格战术舞台（双侧 3×3 格与大型 Boss 合并格、影子血条/MP/CP/Buff 悬浮明细、5 选 3 行动盘与 Connect 拖拽、主动技能抽屉与 Magia/Doppel 栏、Auto/1x–3x 倍速、战斗任务 `1.8.1` 中文兜底、音频/语音与战中剧情 `262` 联动），全量接线 `271/272/275/321/1005`（含序章 `331` 三场真战斗与断点续战）并通过 `pnpm smoke-m4a`；
+  - **M4.3（统一活动节点地图引擎 + 40 指令 / 9 层 / 8 家族 + 关闭 `DEFECT-01..04` + `smoke-m4b`）**：新建零 DOM 纯 TS 包 `packages/event-map-engine` 与桌面 Canvas/HTML5 渲染层，按 [M4_EVENT_MAPS_AND_SCENES_SPEC.md](file:///e:/Users/moonfire/OtherProjects/reverse/docs/M4_EVENT_MAPS_AND_SCENES_SPEC.md) 落地 9 个独立 `SceneLayer` 槽位与 8 家族 Y 轴投影/连线/命中/防抖契约，彻底关闭 `DEFECT-01`（`puellaHistoria/lastBattle/Model.js` 中间件补丁 + `normalizeMapStatus`）、`DEFECT-02/03`（40/40 指令接线与 `dayId`/`questBattleId` 精确回传）及 `DEFECT-04`（泛化鼠标/滚轮适配 `#mapWrap`/`#chartWrap`/`#nativeTouchWrap`），并通过 `pnpm smoke-m4b` 收官 M4。
+- **战斗快照与中断恢复**：每回合结束将状态写入槽位 `native/start.json` & `send.json`（均已在 `SlotArchive/v1` 白名单内），意外关闭窗口重启后可从断点恢复（严格遵循 `QbSaveManager` 与 `QbRecordManager` 复用契约）。
 
 #### 4.7.3 `packages/battle-engine/stage/`：两阶段表现层演进
 
@@ -605,11 +609,11 @@ flowchart LR
 
 | 蓝图项 | 符号类别与数量 | 当前进度 | 产物位置与对应里程碑 |
 | :--- | :--- | :---: | :--- |
-| **3. 战斗引擎 `Qb*`** | `qb`（14,727 符号） | **已完成（源码级 100%）** | `reverse/docs/M4_BATTLE_{ENGINE_REVERSE,LONGTAIL,PRESENTATION,LOGIC_PRESENTATION_BRIDGE}_SPEC.md` + 28 份反编译源码（`01_`–`26_`）+ 10 份常量/虚表 JSON；直接支撑 **M4 & M5**，无需再重复反汇编 |
-| **1. 指令契约 `web::*`** | `web`（688 符号：`SceneCommand`/`DataCommand`/`DisplayCommand`/`WebView`） | 符号已导出，待按需反编译 | **M2 优先补完**：对照 `nativeCommand.js` 核验 110+ `game:` 指令参数与精确回调事件 |
-| **4a. 精神强化盘** | `emotion`（219 符号：`EmotionBoardView`/`EmotionBoardPoint`） | 符号已导出，待按需反编译 | **M2 阶段**：体量小，核验六边形精神树交互与提交契约 |
-| **2. ADV 剧情引擎 `Story*`** | `story`（4,061 符号：`StoryDataParseJson`/`StoryTurnManager`/`StoryCharaUnit`/`StoryMessageUnit`/`StoryLogUnit`/`StoryCharaLive2DSprite`） | 符号已导出，待按需反编译 | **M3 阶段**：核对 ADV JSON 边缘特效标签、队列同步与分支状态机 |
-| **4b. 活动节点地图** | `event_map`（2,140 符号：`SingleRaid*`/`Dungeon*`/`StoryRaid*`/`puellaHistoria::*`/`ScenarioPageView`） | 符号已导出，待按需反编译 | **M4 后期**：核对各原生活动地图的据点坐标与回传契约 |
+| **3. 战斗引擎 `Qb*`** | `qb`（14,727 符号） | **已完成（源码级 100%）** | `reverse/docs/M4_BATTLE_{ENGINE_REVERSE,LONGTAIL,PRESENTATION,LOGIC_PRESENTATION_BRIDGE}_SPEC.md` + 28 份反编译源码（`01_`–`26_`）+ 10 份常量/虚表 JSON；直接支撑 **M4 & M5** |
+| **1. 指令契约 `web::*`** | `web`（688 符号：`SceneCommand`/`DataCommand`/`DisplayCommand`/`WebView`） | **已完成（源码级 100%）** | `reverse/docs/M2_WEB_COMMAND_BUS_SPEC.md` + `web_command_table.json`（177 码全真值表）；已于 **M2** 落地 |
+| **4a. 精神强化盘** | `emotion`（219 符号：`EmotionBoardView`/`EmotionBoardPoint`） | **已完成（源码级 100%）** | `reverse/docs/M2_EMOTION_BOARD_SPEC.md` + `emotion_board_constants.json`（230 角色树验证）；已于 **M2** 落地 |
+| **2. ADV 剧情引擎 `Story*`** | `story`（4,061 符号：`StoryDataParseJson`/`StoryTurnManager`/`StoryCharaUnit`/`StoryMessageUnit`/`StoryLogUnit`/`StoryCharaLive2DSprite`） | **已完成（源码级 100%）** | `reverse/docs/M3_STORY_ADV_ENGINE_SPEC.md` + `story_json_schema.json`（14,233 份语料对拍）；已于 **M3** 落地 |
+| **4b. 活动节点地图** | `event_map`（2,140 符号：`SingleRaid*`/`Dungeon*`/`StoryRaid*`/`puellaHistoria::*`/`ScenarioPageView`） | **已完成（源码级 100%）** | `reverse/docs/M4_EVENT_MAPS_AND_SCENES_SPEC.md` + `event_map_contracts.json`（40 指令 / 9 层 / 8 家族）+ `MAGIA_1.7.4_IMPLEMENTATION_NOTES_AND_DEFECTS.md`；支撑 **M4.3** |
 
 ### 6.2 关键风险与缓解对策
 
