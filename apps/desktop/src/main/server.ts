@@ -17,6 +17,7 @@ import {
 } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 import { createBattleApiHandler } from './battle-api';
+import type { HttpLogEvent } from './diagnostic-log';
 import { createEventMapApiHandler } from './event-map-api';
 import { createStoryApiHandler } from './story-api';
 import { createStorySpriteAtlas, type StorySpriteAtlas } from './story-sprite-atlas';
@@ -35,6 +36,8 @@ export interface DesktopServerOptions {
   mediaDecoder?: MediaDecoderService;
   storyStudio?: StoryStudioHandler;
   spriteAtlas?: StorySpriteAtlas;
+  onHttpLog?: (ev: HttpLogEvent) => void;
+  resolveDiagnosticScreenshot?: (fileName: string) => string | null;
 }
 
 export interface RunningDesktopServer {
@@ -162,11 +165,55 @@ export async function startDesktopAssetServer(
   }
 
   const server = http.createServer(async (req, res) => {
+    const reqStart = Date.now();
     const reqUrl = req.url || '/';
     const parsed = new URL(reqUrl, `http://${req.headers.host || host}`);
     const pathname = parsed.pathname;
+    const httpMeta: {
+      sourceLayer?: string;
+      appliedPatches?: readonly string[];
+      fallback?: boolean;
+      mediaInfo?: string;
+    } = {};
+
+    if (options.onHttpLog) {
+      const onHttpLog = options.onHttpLog;
+      res.once('finish', () => {
+        try {
+          onHttpLog({
+            method: req.method || 'GET',
+            pathname,
+            status: res.statusCode || 200,
+            durationMs: Date.now() - reqStart,
+            sourceLayer: httpMeta.sourceLayer,
+            appliedPatches: httpMeta.appliedPatches,
+            fallback: httpMeta.fallback,
+            mediaInfo: httpMeta.mediaInfo,
+          });
+        } catch {
+          // Never interrupt HTTP response lifecycle
+        }
+      });
+    }
 
     try {
+      // Read-only diagnostic screenshot preview route for the shared diagnostics modal
+      if (pathname.startsWith('/_diag/screenshot/') && options.resolveDiagnosticScreenshot) {
+        const fileName = decodeURIComponent(pathname.slice('/_diag/screenshot/'.length));
+        const full = options.resolveDiagnosticScreenshot(fileName);
+        if (full && fs.existsSync(full)) {
+          const data = fs.readFileSync(full);
+          res.writeHead(200, {
+            'Content-Type': 'image/png',
+            'Content-Length': req.method === 'HEAD' ? 0 : data.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(req.method === 'HEAD' ? undefined : data);
+          return;
+        }
+        sendJson(res, 404, { errorCode: 'diagnostic_screenshot_not_found' });
+        return;
+      }
       // Story Studio (映写台 · 剧情编辑器) static & VFS routes (both /_story-studio/* and root-relative)
       if (storyStudio.isStudioPath(pathname, parsed.searchParams)) {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -280,9 +327,11 @@ export async function startDesktopAssetServer(
           const key = parsed.searchParams.get('key') || '';
           const decoded = await options.mediaDecoder.decodeAudio(track, key);
           if (!decoded) {
+            httpMeta.mediaInfo = `audio_miss track=${track} key=${key}`;
             sendJson(res, 404, { ok: false, errorCode: 'media_audio_not_found', track, key });
             return;
           }
+          httpMeta.mediaInfo = `audio track=${decoded.track} key=${decoded.key} cache=${decoded.fromCache ? 'hit' : 'miss'}`;
           sendJson(res, 200, {
             ok: true,
             track: decoded.track,
@@ -319,9 +368,11 @@ export async function startDesktopAssetServer(
             }
           }
           if (parts.length === 0) {
+            httpMeta.mediaInfo = `movie_miss mode=${mode} path=${rawPath}`;
             sendJson(res, 404, { ok: false, errorCode: 'media_movie_not_found', path: rawPath });
             return;
           }
+          httpMeta.mediaInfo = `movie mode=${mode} parts=${parts.length}`;
           sendJson(res, 200, { ok: true, parts });
           return;
         }
@@ -652,6 +703,12 @@ export async function startDesktopAssetServer(
       if (pathname.startsWith('/magica/')) {
         const rel = pathname.slice('/magica/'.length);
         const asset = options.resolver.resolveMagica(rel);
+        httpMeta.sourceLayer = asset.sourceLayer || 'unknown';
+        httpMeta.appliedPatches = asset.appliedPatches;
+        httpMeta.fallback =
+          asset.sourceLayer === 'placeholder' ||
+          asset.sourceLayer === 'fallback' ||
+          asset.status >= 400;
         res.writeHead(asset.status, {
           'Content-Type': asset.mime,
           'Content-Length': req.method === 'HEAD' ? 0 : asset.body.length,

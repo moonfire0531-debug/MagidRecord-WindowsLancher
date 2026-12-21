@@ -14,7 +14,8 @@
     "smoke-m2": "pnpm build && node scripts/launch-electron.cjs --smoke-m2",
     "smoke-m3": "pnpm build && node scripts/launch-electron.cjs --smoke-m3",
     "smoke-m4a": "pnpm build && node scripts/launch-electron.cjs --smoke-m4a",
-    "smoke-m4b": "pnpm build && node scripts/launch-electron.cjs --smoke-m4b"
+    "smoke-m4b": "pnpm build && node scripts/launch-electron.cjs --smoke-m4b",
+    "smoke-diag": "pnpm build && node scripts/launch-electron.cjs --smoke-diag"
   },
   "dependencies": {
     "@magia/battle-engine": "workspace:*",

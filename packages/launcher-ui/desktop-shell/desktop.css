@@ -63,6 +63,7 @@ button:hover { background: #46305d; }
 button:disabled { opacity: 0.48; cursor: not-allowed; }
 button.primary { background: #c94e87; border-color: #e478aa; color: #fff; }
 button.primary:hover { background: #dc5f98; }
+button.diag-bar-btn { display: inline-flex; align-items: center; }
 
 #workspace {
   flex: 1 1 auto;

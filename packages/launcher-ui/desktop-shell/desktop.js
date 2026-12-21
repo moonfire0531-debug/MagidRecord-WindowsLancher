@@ -479,6 +479,109 @@
     window.magiaDesktop.onLauncherState((snap) => renderDesktopChrome(snap));
   }
 
+  // Shared Diagnostic Log Modal & Hotkeys in Launcher top bar
+  const btnDiagLog = document.getElementById('btnDiagLog');
+  const diagErrBadge = document.getElementById('diagErrBadge');
+  window.addEventListener('error', (ev) => {
+    if (window.magiaDesktop && window.magiaDesktop.diagnostics) {
+      const msg = ev && ev.message ? String(ev.message) : 'launcher window.onerror';
+      const loc = ev && ev.filename ? ` (${ev.filename}:${ev.lineno || 0})` : '';
+      window.magiaDesktop.diagnostics.reportEvent({
+        level: 'ERROR',
+        source: 'LAUNCHER',
+        message: msg + loc,
+      });
+    }
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    if (window.magiaDesktop && window.magiaDesktop.diagnostics) {
+      const reason = ev && ev.reason;
+      const text = reason && reason.stack ? String(reason.stack) : String(reason || 'unhandledrejection');
+      window.magiaDesktop.diagnostics.reportEvent({
+        level: 'ERROR',
+        source: 'LAUNCHER',
+        message: 'UnhandledRejection: ' + text,
+      });
+    }
+  });
+
+  function isLauncherEditableFocused() {
+    const checkDoc = (doc) => {
+      if (!doc || !doc.activeElement) return false;
+      const el = doc.activeElement;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+    };
+    if (checkDoc(document)) return true;
+    try {
+      if (frame && frame.contentDocument && checkDoc(frame.contentDocument)) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  let launcherDiagModal = null;
+  let launcherDiagRecorder = null;
+  let launcherDiagSettings = { recordAudio: true };
+
+  if (typeof window.DesktopDiagnosticRecorder === 'function') {
+    launcherDiagRecorder = new window.DesktopDiagnosticRecorder({
+      getRoute: () => 'launcher',
+    });
+  }
+  if (typeof window.DesktopDiagnosticModal === 'function') {
+    launcherDiagModal = new window.DesktopDiagnosticModal({
+      collectStageSnapshot: () => ({
+        view: 'launcher',
+        packsPresent: latestSnapshot && latestSnapshot.packs ? latestSnapshot.packs.presentCount : 0,
+        packsTotal: latestSnapshot && latestSnapshot.packs ? latestSnapshot.packs.totalCount : 0,
+        expansionsCount: latestSnapshot && Array.isArray(latestSnapshot.expansions) ? latestSnapshot.expansions.length : 0,
+      }),
+      onSettingsUpdated: (st) => applyLauncherDiagState(st),
+    });
+    window.__MAGIA_DIAG_MODAL__ = launcherDiagModal;
+  }
+
+  function applyLauncherDiagState(st) {
+    if (!st) return;
+    if (st.settings) launcherDiagSettings = st.settings;
+    const count = Number(st.unreadErrorCount || 0);
+    if (diagErrBadge) {
+      if (count > 0) {
+        diagErrBadge.textContent = count > 99 ? '99+' : String(count);
+        diagErrBadge.classList.remove('hidden');
+      } else {
+        diagErrBadge.textContent = '0';
+        diagErrBadge.classList.add('hidden');
+      }
+    }
+    if (launcherDiagModal) launcherDiagModal.applyState(st);
+  }
+
+  if (btnDiagLog && launcherDiagModal) {
+    btnDiagLog.addEventListener('click', () => launcherDiagModal.toggle());
+  }
+
+  if (window.magiaDesktop && window.magiaDesktop.diagnostics) {
+    void window.magiaDesktop.diagnostics.getState().then((st) => applyLauncherDiagState(st));
+    window.magiaDesktop.diagnostics.onState((st) => applyLauncherDiagState(st));
+    window.magiaDesktop.diagnostics.onHotkey((key) => {
+      if (isLauncherEditableFocused()) return;
+      if (key === 'F8' && launcherDiagModal) {
+        launcherDiagModal.toggle();
+      } else if (key === 'F9' && launcherDiagRecorder) {
+        void launcherDiagRecorder.toggleManualRecording({ recordAudio: Boolean(launcherDiagSettings.recordAudio) });
+      } else if (key === 'F10' && launcherDiagRecorder) {
+        void launcherDiagRecorder.saveReplayBuffer();
+      } else if (key === 'F12') {
+        void window.magiaDesktop.diagnostics.captureScreenshot({ fullWindow: true, reason: 'manual' });
+      }
+    });
+  }
+
+  window.addEventListener('beforeunload', () => {
+    if (launcherDiagRecorder) launcherDiagRecorder.dispose();
+  });
+
   async function boot() {
     let snap;
     if (window.magiaDesktop && typeof window.magiaDesktop.getLauncherState === 'function') {

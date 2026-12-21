@@ -1769,6 +1769,39 @@
   // Expose diagnostic helper for smoke tests
   root.__MAGIA_FIND_SCROLL__ = findScrollCandidate;
 
+  // Report uncaught errors, promise rejections, and SPA hash route transitions to main diagnostics
+  root.addEventListener('error', function (ev) {
+    try {
+      if (parentStage && typeof parentStage.reportDiagnostic === 'function') {
+        var msg = (ev && ev.message) ? String(ev.message) : 'window.onerror';
+        var loc = ev && ev.filename ? ' (' + ev.filename + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0) + ')' : '';
+        parentStage.reportDiagnostic('ERROR', 'GAME', msg + loc);
+      }
+    } catch (_) {}
+  });
+  root.addEventListener('unhandledrejection', function (ev) {
+    try {
+      if (parentStage && typeof parentStage.reportDiagnostic === 'function') {
+        var reason = ev && ev.reason;
+        var text = reason && reason.stack ? String(reason.stack) : String(reason || 'unhandledrejection');
+        parentStage.reportDiagnostic('ERROR', 'GAME', 'UnhandledRejection: ' + text);
+      }
+    } catch (_) {}
+  });
+  var lastReportedHash = '';
+  function reportCurrentHash() {
+    try {
+      var h = String((root.location && root.location.hash) || '');
+      if (!h || h === lastReportedHash) return;
+      lastReportedHash = h;
+      if (parentStage && typeof parentStage.reportRouteChange === 'function') {
+        parentStage.reportRouteChange(h);
+      }
+    } catch (_) {}
+  }
+  root.addEventListener('hashchange', reportCurrentHash);
+  root.setTimeout(reportCurrentHash, 0);
+
   // Escape key -> Android Back Key channel (#androidBackKey)
   root.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {

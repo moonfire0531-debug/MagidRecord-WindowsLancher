@@ -6,6 +6,7 @@
   <title>魔法纪录</title>
   <link rel="icon" type="image/png" href="/_stage/app-icon.png" />
   <link rel="stylesheet" href="/_shell/shell.css" />
+  <link rel="stylesheet" href="/_shell/diagnostic-modal.css" />
 </head>
 <body>
   <header id="desktopBar">
@@ -39,7 +40,12 @@
       <button type="button" data-route="#/ShopTop">商店</button>
       <button id="devToolsBtn" type="button" class="secondary">DevTools</button>
     </nav>
-    <div id="statusBadge" class="status">初始化中...</div>
+    <div id="diagGroup" class="diagGroup">
+      <button id="diagLogBtn" type="button" class="secondary diag-btn" title="诊断日志 (F8)">日志<span id="diagErrBadge" class="diag-err-badge hidden">0</span></button>
+      <button id="diagShotBtn" type="button" class="secondary diag-btn" title="截取 16:9 游戏画面 (F12)">截图</button>
+      <button id="diagRecBtn" type="button" class="secondary diag-btn" title="开始 / 停止窗口录屏 (F9)">录屏</button>
+      <button id="diagReplayBtn" type="button" class="secondary diag-btn hidden" title="保存最近 30 秒回溯画面 (F10)">回溯</button>
+    </div>
   </header>
 
   <main id="viewportHost">
@@ -109,6 +115,9 @@
           <img id="startupSplashImg" alt="" />
         </div>
       </div>
+
+      <!-- 120ms light screenshot flash feedback -->
+      <div id="stageShotFlash" class="stage-shot-flash hidden"></div>
     </div>
   </main>
 
@@ -136,6 +145,8 @@
   <script src="/_shell/battle-stage.js"></script>
   <script src="/_shell/emotion-board-view.js"></script>
   <script src="/_shell/event-map-view.js"></script>
+  <script src="/_shell/diagnostic-recorder.js"></script>
+  <script src="/_shell/diagnostic-modal.js"></script>
   <script src="/_shell/shell.js"></script>
 </body>
 </html>

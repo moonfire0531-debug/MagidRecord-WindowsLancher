@@ -1,8 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage } from 'electron';
-import { CommandBus } from '@magia/command-bus';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  desktopCapturer,
+  dialog,
+  ipcMain,
+  nativeImage,
+  session,
+  shell,
+} from 'electron';
+import { CommandBus, getCommandDescriptor } from '@magia/command-bus';
 import { LauncherController, type LaunchRequest } from '@magia/launcher-ui';
 import { MediaDecoderService } from '@magia/media-runtime';
 import { buildContentClock, OfflineRuntimeManager } from '@magia/offline-core';
@@ -11,6 +22,16 @@ import { SlotLibrary, type SlotWriterLease } from '@magia/slot-store';
 import { FileStorySaveStore, validateStorySaveData } from '@magia/story-engine';
 import { createAssetResolver } from '@magia/web-middleware';
 import { BattleSaveFileStore } from './battle-api';
+import {
+  DEFAULT_DIAGNOSTIC_SETTINGS,
+  DiagnosticLogService,
+  formatFileTimestamp,
+  normalizeDiagnosticSettings,
+  readDiagnosticZipEntries,
+  scrubDiagnosticText,
+  type DiagnosticLevel,
+  type DiagnosticSettings,
+} from './diagnostic-log';
 import { startDesktopAssetServer, type RunningDesktopServer } from './server';
 import { createStorySpriteAtlas } from './story-sprite-atlas';
 import { createStoryStudioHandler } from './story-studio';
@@ -27,6 +48,7 @@ interface CliOptions {
   smokeM3: boolean;
   smokeM4a: boolean;
   smokeM4b: boolean;
+  smokeDiag: boolean;
   direct: boolean;
 }
 
@@ -43,6 +65,7 @@ function parseCli(argv: string[]): CliOptions {
     smokeM3: false,
     smokeM4a: false,
     smokeM4b: false,
+    smokeDiag: false,
     direct: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -72,6 +95,8 @@ function parseCli(argv: string[]): CliOptions {
       opts.smokeM4a = true;
     } else if (a === '--smoke-m4b') {
       opts.smokeM4b = true;
+    } else if (a === '--smoke-diag') {
+      opts.smokeDiag = true;
     } else if (a === '--direct') {
       opts.direct = true;
     }
@@ -91,15 +116,136 @@ let mainWindow: BrowserWindow | null = null;
 let saveEditorWindow: BrowserWindow | null = null;
 let storyStudioWindow: BrowserWindow | null = null;
 let runningServer: RunningDesktopServer | null = null;
+let activeDiagService: DiagnosticLogService | null = null;
 
 async function bootstrap(): Promise<void> {
   const opts = parseCli(process.argv.slice(1));
   const isAutomatedSmoke =
-    opts.smokeTest || opts.smokeM1 || opts.smokeM2 || opts.smokeM3 || opts.smokeM4a || opts.smokeM4b;
+    opts.smokeTest ||
+    opts.smokeM1 ||
+    opts.smokeM2 ||
+    opts.smokeM3 ||
+    opts.smokeM4a ||
+    opts.smokeM4b ||
+    opts.smokeDiag;
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
   const userDataDir = path.join(repoRoot, 'user-data');
   app.setName('MagiaRecordLauncher');
+
+  // Load persisted desktop-settings.json (isolated in smoke mode so automated runs never mutate user settings)
+  const userSettingsPath = isAutomatedSmoke
+    ? path.join(userDataDir, 'desktop-settings-smoke.json')
+    : path.join(userDataDir, 'desktop-settings.json');
+  interface DesktopUserSettings {
+    downloadConfig: { voice: number; movie: number };
+    soundConfig: { bgm: number; se: number; voice: number };
+    diagnostics: DiagnosticSettings;
+  }
+  function loadUserSettings(): DesktopUserSettings {
+    const defaults: DesktopUserSettings = {
+      downloadConfig: { voice: 1, movie: 1 },
+      soundConfig: { bgm: 0.8, se: 0.8, voice: 1.0 },
+      diagnostics: { ...DEFAULT_DIAGNOSTIC_SETTINGS },
+    };
+    if (isAutomatedSmoke) return defaults;
+    try {
+      if (fs.existsSync(userSettingsPath)) {
+        const raw = JSON.parse(fs.readFileSync(userSettingsPath, 'utf8')) as Partial<DesktopUserSettings>;
+        return {
+          downloadConfig: {
+            voice: raw.downloadConfig?.voice === 0 ? 0 : 1,
+            movie: raw.downloadConfig?.movie === 0 ? 0 : 1,
+          },
+          soundConfig: {
+            bgm: typeof raw.soundConfig?.bgm === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.bgm)) : 0.8,
+            se: typeof raw.soundConfig?.se === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.se)) : 0.8,
+            voice: typeof raw.soundConfig?.voice === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.voice)) : 1.0,
+          },
+          diagnostics: normalizeDiagnosticSettings(raw.diagnostics),
+        };
+      }
+    } catch {
+      // ignore corrupted settings
+    }
+    return defaults;
+  }
+  const userSettings = loadUserSettings();
+  function saveUserSettings(): void {
+    if (isAutomatedSmoke) return;
+    try {
+      fs.mkdirSync(path.dirname(userSettingsPath), { recursive: true });
+      const tmp = `${userSettingsPath}.tmp.${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify(userSettings, null, 2), 'utf8');
+      fs.renameSync(tmp, userSettingsPath);
+    } catch (err) {
+      console.warn('[Desktop] Failed to save user settings:', err);
+    }
+  }
+
+  const diagnosticsDir = isAutomatedSmoke
+    ? path.join(userDataDir, 'diagnostics-smoke')
+    : path.join(userDataDir, 'diagnostics');
+  if (isAutomatedSmoke && fs.existsSync(diagnosticsDir)) {
+    fs.rmSync(diagnosticsDir, { recursive: true, force: true });
+  }
+
+  let currentGameRoute = 'launcher';
+  let autoScreenshotInFlight = false;
+  let diagPushTimer: NodeJS.Timeout | null = null;
+
+  const diagService = new DiagnosticLogService({
+    diagnosticsDir,
+    initialSettings: userSettings.diagnostics,
+    onSettingsChanged: (next) => {
+      userSettings.diagnostics = next;
+      saveUserSettings();
+    },
+    onStateChanged: () => {
+      scheduleDiagStatePush();
+    },
+    onAutoScreenshotRequested: (info) => {
+      if (isAutomatedSmoke && !opts.smokeDiag) return;
+      if (autoScreenshotInFlight) return;
+      if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized()) {
+        return;
+      }
+      autoScreenshotInFlight = true;
+      void captureGameScreenshot({ reason: 'auto-error' })
+        .catch((err) => {
+          diagService.log(
+            'WARN',
+            'CAPTURE',
+            `Auto-screenshot failed (${info.source}): ${err instanceof Error ? err.message : String(err)}`,
+            { skipAutoScreenshot: true }
+          );
+        })
+        .finally(() => {
+          autoScreenshotInFlight = false;
+        });
+    },
+  });
+  activeDiagService = diagService;
+  if (isAutomatedSmoke && !opts.smokeDiag) {
+    diagService.setSuppressAutoScreenshot(true);
+  }
+
+  process.on('uncaughtException', (err) => {
+    diagService.log(
+      'FATAL',
+      'MAIN',
+      `uncaughtException: ${err instanceof Error ? err.stack || err.message : String(err)}`,
+      { skipAutoScreenshot: true }
+    );
+    diagService.flushSync();
+  });
+  process.on('unhandledRejection', (reason) => {
+    diagService.log(
+      'ERROR',
+      'MAIN',
+      `unhandledRejection: ${reason instanceof Error ? reason.stack || reason.message : String(reason)}`
+    );
+  });
 
   const appIconPath = [
     path.join(runtimeAssetsDir, 'apk-extracted', 'res', 'mipmap-xxxhdpi', 'ic_launcher.png'),
@@ -110,6 +256,152 @@ async function bootstrap(): Promise<void> {
   let isGameShellActive = false;
   let isAdjustingAspect = false;
   let lastGameContentSize: [number, number] = [1280, 760];
+
+  function buildDiagStatePayload() {
+    return {
+      settings: diagService.getSettings(),
+      unreadErrorCount: diagService.getUnreadErrorCount(),
+      stats: diagService.getStats(),
+      recentScreenshots: diagService.listScreenshots(12).map((s) => ({
+        fileName: s.fileName,
+        bytes: s.bytes,
+        mtimeMs: s.mtimeMs,
+        reason: s.reason || 'manual',
+        url: `/_diag/screenshot/${encodeURIComponent(s.fileName)}`,
+      })),
+      recentRecordings: diagService.listRecordings(10).map((r) => ({
+        fileName: r.fileName,
+        bytes: r.bytes,
+        mtimeMs: r.mtimeMs,
+        reason: r.reason || 'manual',
+      })),
+      activeRoute: currentGameRoute,
+      isGameShellActive,
+      diagnosticsDir: scrubDiagnosticText(diagService.diagnosticsDir),
+    };
+  }
+
+  function scheduleDiagStatePush(): void {
+    if (diagPushTimer) return;
+    diagPushTimer = setTimeout(() => {
+      diagPushTimer = null;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.webContents.send('magia:diag:statePush', buildDiagStatePayload());
+        } catch {
+          // ignore
+        }
+      }
+    }, 60);
+  }
+
+  function buildEnvironmentFingerprint(): Record<string, unknown> {
+    const rtStatus = runtime.hasActiveSession() ? runtime.getStatus() : null;
+    return {
+      appName: app.getName(),
+      appVersion: '1.8.2',
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node,
+      platform: `${process.platform}-${process.arch}`,
+      osRelease: os.release(),
+      zipPacks: resolver.zipStats.packCount,
+      zipEntries: resolver.zipStats.entryCount,
+      activeView: isGameShellActive ? 'game' : 'launcher',
+      activeRoute: currentGameRoute,
+      slotId: activeLease?.slotId || rtStatus?.profileId || slotLibrary.getSelectedSlotId(),
+      clockMode: rtStatus?.clockMode || 'historical',
+      historicalDate: rtStatus?.date || opts.date,
+      revision: rtStatus?.revision ?? 0,
+    };
+  }
+
+  async function captureGameScreenshot(capOpts?: {
+    fullWindow?: boolean;
+    reason?: 'manual' | 'auto-error';
+  }): Promise<{ ok: boolean; fileName?: string; bytes?: number; url?: string; route?: string; error?: string }> {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false, error: 'main_window_unavailable' };
+    }
+    const reason = capOpts?.reason === 'auto-error' ? 'auto-error' : 'manual';
+    let rect: Electron.Rectangle | undefined;
+    if (isGameShellActive && !capOpts?.fullWindow) {
+      try {
+        const rawRect = (await mainWindow.webContents.executeJavaScript(
+          `(() => {
+            const el = document.getElementById('stageRoot');
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { x: r.left, y: r.top, width: r.width, height: r.height };
+          })()`
+        )) as { x: number; y: number; width: number; height: number } | null;
+        if (rawRect && rawRect.width >= 32 && rawRect.height >= 32) {
+          const [cw, ch] = mainWindow.getContentSize();
+          const x = Math.max(0, Math.floor(rawRect.x));
+          const y = Math.max(0, Math.floor(rawRect.y));
+          const width = Math.min(Math.max(1, Math.round(rawRect.width)), Math.max(1, cw - x));
+          const height = Math.min(Math.max(1, Math.round(rawRect.height)), Math.max(1, ch - y));
+          rect = { x, y, width, height };
+        }
+      } catch {
+        rect = undefined;
+      }
+    }
+    const img = rect
+      ? await mainWindow.webContents.capturePage(rect)
+      : await mainWindow.webContents.capturePage();
+    const png = img.toPNG();
+    if (!png || png.length === 0) {
+      return { ok: false, error: 'empty_capture' };
+    }
+    const saved = diagService.saveScreenshotPng(png, { reason, route: currentGameRoute });
+    return {
+      ok: true,
+      fileName: saved.fileName,
+      bytes: saved.bytes,
+      url: `/_diag/screenshot/${encodeURIComponent(saved.fileName)}`,
+      route: currentGameRoute,
+    };
+  }
+
+  function attachWindowDiagnostics(
+    win: BrowserWindow,
+    sourceTag: string | (() => string),
+    onConsoleLine?: (level: string, formatted: string) => void
+  ): void {
+    const getTag = () => (typeof sourceTag === 'function' ? sourceTag() : sourceTag);
+    win.webContents.on('console-message', (details) => {
+      const tag = getTag();
+      const line = `[${details.level}] ${details.message} (${details.sourceId}:${details.lineNumber})`;
+      onConsoleLine?.(details.level, line);
+      diagService.logConsole(tag, details.level, details.message, details.sourceId, details.lineNumber);
+    });
+    win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (errorCode === -3) return; // ERR_ABORTED during normal navigation
+      const tag = getTag();
+      diagService.log(
+        isMainFrame ? 'ERROR' : 'WARN',
+        tag,
+        `did-fail-load code=${errorCode} desc=${errorDescription} mainFrame=${isMainFrame} url=${validatedURL}`
+      );
+    });
+    win.webContents.on('render-process-gone', (_event, details) => {
+      const tag = getTag();
+      diagService.log(
+        'FATAL',
+        tag,
+        `render-process-gone reason=${details.reason} exitCode=${details.exitCode}`,
+        { skipAutoScreenshot: true }
+      );
+      diagService.flushSync();
+    });
+    win.on('unresponsive', () => {
+      diagService.log('ERROR', getTag(), 'window became unresponsive');
+    });
+    win.on('responsive', () => {
+      diagService.log('INFO', getTag(), 'window became responsive again');
+    });
+  }
 
   function snapGameWindowAspect(win: BrowserWindow): void {
     if (isAutomatedSmoke || isAdjustingAspect || !isGameShellActive) return;
@@ -231,6 +523,12 @@ async function bootstrap(): Promise<void> {
     });
     lastLaunchRequest = req;
     launcher.setCanClose(true);
+    currentGameRoute = route;
+    diagService.log(
+      'INFO',
+      'MAIN',
+      `launchSlot slot=${lease.slotId} template=${lease.template} date=${dateStr} clockMode=${req.contentClock.mode} route=${route}`
+    );
 
     if (mainWindow && !mainWindow.isDestroyed() && runningServer) {
       isGameShellActive = true;
@@ -247,6 +545,8 @@ async function bootstrap(): Promise<void> {
   async function openLauncherView(): Promise<void> {
     releaseActiveSession();
     launcher.setCanClose(lastLaunchRequest !== null);
+    currentGameRoute = 'launcher';
+    diagService.log('INFO', 'MAIN', 'openLauncherView');
     if (mainWindow && !mainWindow.isDestroyed() && runningServer) {
       isGameShellActive = false;
       mainWindow.setTitle('MagiaRecordLauncher');
@@ -258,6 +558,7 @@ async function bootstrap(): Promise<void> {
     if (activeLease && activeLease.slotId === slotId) {
       releaseActiveSession();
     }
+    diagService.log('INFO', 'SAVE_EDITOR', `openSaveEditor slot=${slotId}`);
     const session = await saveEditorHost.startForSlot(slotId);
     if (saveEditorWindow && !saveEditorWindow.isDestroyed()) {
       saveEditorWindow.focus();
@@ -272,7 +573,9 @@ async function bootstrap(): Promise<void> {
       autoHideMenuBar: true,
       parent: mainWindow || undefined,
     });
+    attachWindowDiagnostics(saveEditorWindow, 'SAVE_EDITOR');
     saveEditorWindow.on('closed', () => {
+      diagService.log('INFO', 'SAVE_EDITOR', `closed slot=${slotId}`);
       saveEditorWindow = null;
       void saveEditorHost.stop().finally(() => {
         pushLauncherState();
@@ -313,6 +616,7 @@ async function bootstrap(): Promise<void> {
     studioForceClosing = false;
     studioExportChunks = null;
     studioExportWriting = false;
+    diagService.log('INFO', 'STORY_STUDIO', 'openStoryStudioWindow');
     storyStudioWindow = new BrowserWindow({
       width: 1280,
       height: 800,
@@ -329,12 +633,14 @@ async function bootstrap(): Promise<void> {
         sandbox: false,
       },
     });
+    attachWindowDiagnostics(storyStudioWindow, 'STORY_STUDIO');
     storyStudioWindow.on('close', (ev) => {
       if (studioForceClosing) return;
       ev.preventDefault();
       void requestStoryStudioLeave();
     });
     storyStudioWindow.on('closed', () => {
+      diagService.log('INFO', 'STORY_STUDIO', 'closed');
       storyStudioWindow = null;
       studioExportChunks = null;
       studioExportWriting = false;
@@ -415,53 +721,27 @@ async function bootstrap(): Promise<void> {
     console.log(
       `[Desktop] SaveEditor committed new generation for slot=${ev.slotId} (rev ${ev.summary.revision})`
     );
+    diagService.log('INFO', 'SAVE_EDITOR', `committed slot=${ev.slotId} rev=${ev.summary.revision}`);
     launcher.setMessage(`存档编辑器已写回槽位「${ev.summary.label}」(rev ${ev.summary.revision})。`);
     pushLauncherState();
   });
 
   const commandBus = new CommandBus(300);
+  commandBus.observe((cmd, handled) => {
+    const desc = getCommandDescriptor(cmd.code);
+    diagService.logCommand({
+      code: cmd.code,
+      name: desc?.name ?? 'UNKNOWN',
+      payloadRaw: cmd.payloadRaw,
+      handled,
+      internal: cmd.internal,
+    });
+  });
+  runtime.onDispatch((ev) => {
+    diagService.logApi(ev);
+  });
+
   let dayControlHidden = false;
-  const userSettingsPath = path.join(userDataDir, 'desktop-settings.json');
-  interface DesktopUserSettings {
-    downloadConfig: { voice: number; movie: number };
-    soundConfig: { bgm: number; se: number; voice: number };
-  }
-  function loadUserSettings(): DesktopUserSettings {
-    const defaults: DesktopUserSettings = {
-      downloadConfig: { voice: 1, movie: 1 },
-      soundConfig: { bgm: 0.8, se: 0.8, voice: 1.0 },
-    };
-    try {
-      if (fs.existsSync(userSettingsPath)) {
-        const raw = JSON.parse(fs.readFileSync(userSettingsPath, 'utf8')) as Partial<DesktopUserSettings>;
-        return {
-          downloadConfig: {
-            voice: raw.downloadConfig?.voice === 0 ? 0 : 1,
-            movie: raw.downloadConfig?.movie === 0 ? 0 : 1,
-          },
-          soundConfig: {
-            bgm: typeof raw.soundConfig?.bgm === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.bgm)) : 0.8,
-            se: typeof raw.soundConfig?.se === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.se)) : 0.8,
-            voice: typeof raw.soundConfig?.voice === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.voice)) : 1.0,
-          },
-        };
-      }
-    } catch {
-      // ignore corrupted settings
-    }
-    return defaults;
-  }
-  const userSettings = loadUserSettings();
-  function saveUserSettings(): void {
-    try {
-      fs.mkdirSync(path.dirname(userSettingsPath), { recursive: true });
-      const tmp = `${userSettingsPath}.tmp.${process.pid}`;
-      fs.writeFileSync(tmp, JSON.stringify(userSettings, null, 2), 'utf8');
-      fs.renameSync(tmp, userSettingsPath);
-    } catch (err) {
-      console.warn('[Desktop] Failed to save user settings:', err);
-    }
-  }
   let cachedFontCharWhitelist: string | null = null;
   function getFontCharWhitelist(): string {
     if (cachedFontCharWhitelist !== null) return cachedFontCharWhitelist;
@@ -502,8 +782,93 @@ async function bootstrap(): Promise<void> {
     mediaDecoder,
     storyStudio: storyStudioHandler,
     spriteAtlas: sharedSpriteAtlas,
+    onHttpLog: (ev) => {
+      if (ev.pathname.startsWith('/_media/')) {
+        if (ev.status >= 400) {
+          diagService.logMedia(
+            ev.status >= 500 ? 'ERROR' : 'WARN',
+            `${ev.method} ${ev.pathname} -> ${ev.status} (${ev.durationMs}ms)${ev.mediaInfo ? ` ${ev.mediaInfo}` : ''}`,
+            false
+          );
+        } else {
+          diagService.logMedia(
+            'DEBUG',
+            `${ev.method} ${ev.pathname} -> ${ev.status} (${ev.durationMs}ms)${ev.mediaInfo ? ` ${ev.mediaInfo}` : ''}`,
+            true
+          );
+        }
+        return;
+      }
+      diagService.logHttp(ev);
+    },
+    resolveDiagnosticScreenshot: (fileName) => diagService.resolveScreenshotFilePath(fileName),
   });
   console.log(`[Desktop] Local asset server listening on ${runningServer.origin}`);
+  diagService.log(
+    'INFO',
+    'MAIN',
+    `startup electron=${process.versions.electron} chrome=${process.versions.chrome} node=${process.versions.node} platform=${process.platform}-${process.arch} packs=${resolver.zipStats.packCount} entries=${resolver.zipStats.entryCount} granularity=${diagService.getSettings().granularity} origin=${runningServer.origin}`
+  );
+
+  // Electron 35 native window-scoped DisplayMedia handler (zero system picker popup)
+  session.defaultSession.setDisplayMediaRequestHandler(
+    async (request, callback) => {
+      try {
+        const wantAudio = Boolean(request.audioRequested && diagService.getSettings().recordAudio);
+        // Primary path (Electron 35 native WebFrameMain capture):
+        // Captures strictly this game window's compositor & audio (with local echo) without WGC E_INVALIDARG or yellow border.
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.mainFrame) {
+          const frame = mainWindow.webContents.mainFrame;
+          if (wantAudio) {
+            try {
+              callback({ video: frame, audio: frame, enableLocalEcho: true });
+              return;
+            } catch {
+              try {
+                callback({ video: frame, audio: 'loopback' });
+                return;
+              } catch {
+                diagService.log('WARN', 'CAPTURE', 'frame/loopback audio unsupported, falling back to video-only');
+              }
+            }
+          }
+          callback({ video: frame });
+          return;
+        }
+
+        // Secondary fallback via desktopCapturer matching mainWindow.getMediaSourceId()
+        const sources = await desktopCapturer.getSources({ types: ['window'] });
+        const targetId = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getMediaSourceId() : '';
+        const match =
+          sources.find((s) => s.id === targetId) ||
+          (mainWindow && !mainWindow.isDestroyed()
+            ? sources.find((s) => s.name === mainWindow!.getTitle())
+            : undefined);
+        if (!match) {
+          diagService.log('WARN', 'CAPTURE', 'setDisplayMediaRequestHandler: no matching window source');
+          callback({});
+          return;
+        }
+        if (wantAudio) {
+          try {
+            callback({ video: match, audio: 'loopback' });
+            return;
+          } catch {
+            diagService.log('WARN', 'CAPTURE', 'loopback audio unsupported, falling back to video-only');
+          }
+        }
+        callback({ video: match });
+      } catch (err) {
+        diagService.log(
+          'WARN',
+          'CAPTURE',
+          `setDisplayMediaRequestHandler failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+        callback({});
+      }
+    },
+    { useSystemPicker: false }
+  );
 
   // Synchronous IPC bridge for CNOfflineHost
   ipcMain.on('magia:sync', (event, msg: { op?: string; payload?: Record<string, unknown> }) => {
@@ -546,7 +911,9 @@ async function bootstrap(): Promise<void> {
         return;
       }
       if (op === 'reportFailure') {
-        console.error('[Desktop] Offline startup failure reported by frontend:', msg.payload?.code);
+        const code = String(msg.payload?.code || '');
+        console.error('[Desktop] Offline startup failure reported by frontend:', code);
+        diagService.log('ERROR', 'GAME', `CNOfflineHost.reportFailure code=${code}`);
         event.returnValue = true;
         return;
       }
@@ -789,6 +1156,11 @@ async function bootstrap(): Promise<void> {
         ownQuestSupport: false,
         soloQuestSupport: false,
       };
+      diagService.log(
+        'INFO',
+        'MAIN',
+        `switchSession slot=${lease.slotId} template=${lease.template} date=${dateStr} clockMode=${clockMode}`
+      );
       return {
         ...runtime.getStatus(),
         slotId: lease.slotId,
@@ -870,9 +1242,11 @@ async function bootstrap(): Promise<void> {
         fs.mkdirSync(path.dirname(res.filePath), { recursive: true });
         fs.writeFileSync(tmp, payload);
         fs.renameSync(tmp, res.filePath);
+        diagService.log('INFO', 'STORY_STUDIO', `exported file=${path.basename(res.filePath)} bytes=${payload.length}`);
       })
       .catch((err) => {
         console.error('[Desktop] Story studio export failed:', err);
+        diagService.log('ERROR', 'STORY_STUDIO', `export failed: ${err instanceof Error ? err.message : String(err)}`);
       })
       .finally(() => {
         studioExportChunks = null;
@@ -906,13 +1280,193 @@ async function bootstrap(): Promise<void> {
     commandBus.dispatch(rawCmd);
   });
 
+  // Diagnostic Suite IPC handlers
+  ipcMain.handle('magia:diag:getState', () => buildDiagStatePayload());
+  ipcMain.handle('magia:diag:updateSettings', (_event, patch: Partial<DiagnosticSettings>) => {
+    const before = diagService.getSettings();
+    const after = diagService.updateSettings(patch || {});
+    if (before.granularity !== after.granularity) {
+      diagService.log('INFO', 'MAIN', `diagnostic granularity changed: ${before.granularity} -> ${after.granularity}`);
+    }
+    if (before.recordingEnabled !== after.recordingEnabled) {
+      diagService.log('INFO', 'MAIN', `diagnostic logging ${after.recordingEnabled ? 'enabled' : 'disabled'}`);
+    }
+    return buildDiagStatePayload();
+  });
+  ipcMain.handle(
+    'magia:diag:readView',
+    (_event, req: { view?: 'current' | 'last-error' | 'previous'; maxBytes?: number }) => {
+      const view =
+        req?.view === 'last-error' || req?.view === 'previous' ? req.view : 'current';
+      const maxBytes =
+        typeof req?.maxBytes === 'number' && req.maxBytes > 0
+          ? Math.min(req.maxBytes, 512 * 1024)
+          : 128 * 1024;
+      return diagService.readView(view, maxBytes);
+    }
+  );
+  ipcMain.handle('magia:diag:clearUnreadErrors', () => {
+    diagService.clearUnreadErrors();
+    return buildDiagStatePayload();
+  });
+  ipcMain.handle(
+    'magia:diag:captureScreenshot',
+    async (_event, req?: { fullWindow?: boolean; reason?: 'manual' | 'auto-error' }) => {
+      return captureGameScreenshot(req);
+    }
+  );
+  ipcMain.on(
+    'magia:diag:event',
+    (_event, payload: { level?: string; source?: string; message?: string; detail?: string }) => {
+      const rawLevel = String(payload?.level || 'INFO').toUpperCase();
+      const level: DiagnosticLevel =
+        rawLevel === 'DEBUG' ||
+        rawLevel === 'INFO' ||
+        rawLevel === 'WARN' ||
+        rawLevel === 'ERROR' ||
+        rawLevel === 'FATAL'
+          ? rawLevel
+          : 'INFO';
+      const source = String(payload?.source || (isGameShellActive ? 'GAME' : 'LAUNCHER'));
+      const message = String(payload?.message || '');
+      const detail = payload?.detail === 'full' ? 'full' : 'summary';
+      if (message) {
+        diagService.log(level, source, message, { detail });
+      }
+    }
+  );
+  ipcMain.on('magia:diag:route', (_event, rawRoute: unknown) => {
+    const route = scrubDiagnosticText(String(rawRoute || '').trim());
+    if (!route || route === currentGameRoute) return;
+    const prev = currentGameRoute;
+    currentGameRoute = route;
+    diagService.logNav(`route ${prev} -> ${route}`);
+  });
+  ipcMain.handle('magia:diag:recStart', (_event, req?: { audio?: boolean; route?: string }) => {
+    return diagService.startRecordingSession({
+      audio: Boolean(req?.audio),
+      route: req?.route || currentGameRoute,
+    });
+  });
+  ipcMain.handle(
+    'magia:diag:recChunk',
+    (_event, req: { sessionId: string; chunk: Uint8Array }) => {
+      if (!req?.sessionId || !req?.chunk) return false;
+      return diagService.appendRecordingChunk(req.sessionId, req.chunk);
+    }
+  );
+  ipcMain.handle(
+    'magia:diag:recFinish',
+    (_event, req: { sessionId: string; durationMs?: number }) => {
+      if (!req?.sessionId) return { ok: false, bytes: 0, durationMs: 0 };
+      return diagService.finishRecordingSession(req.sessionId, { durationMs: req.durationMs });
+    }
+  );
+  ipcMain.handle(
+    'magia:diag:replayChunk',
+    (_event, req: { segIndex: number; data: Uint8Array }) => {
+      if (typeof req?.segIndex !== 'number' || !req?.data) return false;
+      return diagService.saveReplaySegment(req.segIndex, req.data);
+    }
+  );
+  ipcMain.handle('magia:diag:replayCommit', async (_event, req?: { route?: string }) => {
+    return diagService.commitReplayBuffer({ route: req?.route || currentGameRoute });
+  });
+  ipcMain.handle('magia:diag:replayClear', () => {
+    diagService.clearReplayBuffer();
+    return true;
+  });
+  ipcMain.handle(
+    'magia:diag:exportLogText',
+    async (_event, req?: { stageSnapshot?: unknown; targetPath?: string }) => {
+      let filePath = typeof req?.targetPath === 'string' && req.targetPath ? req.targetPath : '';
+      if (!filePath) {
+        const defaultName = `magireco-win-diagnostic-${formatFileTimestamp(Date.now())}.txt`;
+        const res = await dialog.showSaveDialog(mainWindow || undefined!, {
+          title: '导出完整诊断日志 (.txt)',
+          defaultPath: defaultName,
+          filters: [{ name: 'Diagnostic Log Text', extensions: ['txt'] }],
+        });
+        if (res.canceled || !res.filePath) {
+          return { ok: false, canceled: true };
+        }
+        filePath = res.filePath;
+      }
+      const envHeader = buildEnvironmentFingerprint();
+      const text = diagService.readFullExportText(envHeader, req?.stageSnapshot);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.tmp.${process.pid}`;
+      fs.writeFileSync(tmp, text, 'utf8');
+      fs.renameSync(tmp, filePath);
+      const bytes = fs.statSync(filePath).size;
+      diagService.logCapture(`export_log file=${path.basename(filePath)} bytes=${bytes}`);
+      return { ok: true, fileName: path.basename(filePath), bytes };
+    }
+  );
+  ipcMain.handle(
+    'magia:diag:exportDebugBundle',
+    async (_event, req?: { stageSnapshot?: unknown; targetPath?: string }) => {
+      let filePath = typeof req?.targetPath === 'string' && req.targetPath ? req.targetPath : '';
+      if (!filePath) {
+        const defaultName = `magireco-win-debug-bundle-${formatFileTimestamp(Date.now())}.zip`;
+        const res = await dialog.showSaveDialog(mainWindow || undefined!, {
+          title: '导出调试现场包 (.zip)',
+          defaultPath: defaultName,
+          filters: [{ name: 'Debug Bundle ZIP', extensions: ['zip'] }],
+        });
+        if (res.canceled || !res.filePath) {
+          return { ok: false, canceled: true };
+        }
+        filePath = res.filePath;
+      }
+      const envHeader = buildEnvironmentFingerprint();
+      const built = diagService.buildDebugBundleBuffer({
+        extraHeader: envHeader,
+        stageSnapshot: req?.stageSnapshot,
+        maxScreenshots: 10,
+        maxRecordings: 2,
+      });
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.tmp.${process.pid}`;
+      fs.writeFileSync(tmp, built.zipBuffer);
+      fs.renameSync(tmp, filePath);
+      diagService.logCapture(
+        `export_bundle file=${path.basename(filePath)} bytes=${built.zipBuffer.length} screenshots=${built.screenshotCount} recordings=${built.recordingCount}`
+      );
+      return {
+        ok: true,
+        fileName: path.basename(filePath),
+        bytes: built.zipBuffer.length,
+        entryNames: built.entryNames,
+        screenshotCount: built.screenshotCount,
+        recordingCount: built.recordingCount,
+      };
+    }
+  );
+  ipcMain.handle('magia:diag:openDir', async (_event, subPath?: string) => {
+    const cleanSub = String(subPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (cleanSub && !cleanSub.includes('..') && !cleanSub.includes('\0')) {
+      const target = path.resolve(diagService.diagnosticsDir, cleanSub);
+      if (target.startsWith(diagService.diagnosticsDir) && fs.existsSync(target)) {
+        if (fs.statSync(target).isFile()) {
+          shell.showItemInFolder(target);
+          return { ok: true };
+        }
+        await shell.openPath(target);
+        return { ok: true };
+      }
+    }
+    await shell.openPath(diagService.diagnosticsDir);
+    return { ok: true };
+  });
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 760,
     useContentSize: true,
     minWidth: 1024,
     minHeight: 616,
-    show: !isAutomatedSmoke,
+    show: !isAutomatedSmoke || opts.smokeDiag,
     title: 'MagiaRecordLauncher',
     icon: appIcon,
     backgroundColor: '#000000',
@@ -956,18 +1510,36 @@ async function bootstrap(): Promise<void> {
     if (input.type === 'keyDown' && input.key === 'F11' && mainWindow && !mainWindow.isDestroyed()) {
       event.preventDefault();
       mainWindow.setFullScreen(!mainWindow.isFullScreen());
+      return;
+    }
+    if (
+      !isAutomatedSmoke &&
+      input.type === 'keyDown' &&
+      !input.isAutoRepeat &&
+      !input.control &&
+      !input.alt &&
+      !input.meta &&
+      (input.key === 'F8' || input.key === 'F9' || input.key === 'F10' || input.key === 'F12') &&
+      mainWindow &&
+      !mainWindow.isDestroyed()
+    ) {
+      event.preventDefault();
+      mainWindow.webContents.send('magia:diag:hotkey', input.key);
     }
   });
 
   const pageErrors: string[] = [];
   const consoleLogs: string[] = [];
-  mainWindow.webContents.on('console-message', (details) => {
-    const line = `[${details.level}] ${details.message} (${details.sourceId}:${details.lineNumber})`;
-    consoleLogs.push(line);
-    if (details.level === 'error') {
-      pageErrors.push(line);
+  attachWindowDiagnostics(
+    mainWindow,
+    () => (isGameShellActive ? 'GAME' : 'LAUNCHER'),
+    (level, line) => {
+      consoleLogs.push(line);
+      if (level === 'error') {
+        pageErrors.push(line);
+      }
     }
-  });
+  );
 
   if (opts.smokeTest) {
     const dispatches: string[] = [];
@@ -1079,6 +1651,20 @@ async function bootstrap(): Promise<void> {
       runtime,
       slotLibrary,
       getActiveLease: () => activeLease,
+      launchSlotIntoGame,
+      releaseActiveSession,
+      pageErrors,
+      consoleLogs,
+    });
+  } else if (opts.smokeDiag) {
+    void runDiagnosticSuiteSmoke({
+      mainWindow,
+      runningServer,
+      runtime,
+      slotLibrary,
+      diagService,
+      captureGameScreenshot,
+      openSaveEditorForSlot,
       launchSlotIntoGame,
       releaseActiveSession,
       pageErrors,
@@ -4130,6 +4716,332 @@ async function runM4bEventMapSmoke(ctx: {
   }
 }
 
+async function runDiagnosticSuiteSmoke(ctx: {
+  mainWindow: BrowserWindow;
+  runningServer: RunningDesktopServer;
+  runtime: OfflineRuntimeManager;
+  slotLibrary: SlotLibrary;
+  diagService: DiagnosticLogService;
+  captureGameScreenshot: (opts?: {
+    fullWindow?: boolean;
+    reason?: 'manual' | 'auto-error';
+  }) => Promise<{ ok: boolean; fileName?: string; bytes?: number; url?: string; route?: string; error?: string }>;
+  openSaveEditorForSlot: (slotId: string) => Promise<void>;
+  launchSlotIntoGame: (req: LaunchRequest, route?: string) => Promise<void>;
+  releaseActiveSession: () => void;
+  pageErrors: string[];
+  consoleLogs: string[];
+}): Promise<void> {
+  const t0 = Date.now();
+  const checks: Record<string, unknown> = {};
+  try {
+    // 1. Launcher top bar diagnostics button & shared modal check
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          return Boolean(document.getElementById('btnDiagLog') && window.__MAGIA_DIAG_MODAL__);
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'launcher diagnostics button ready'
+    );
+    const launcherCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const btn = document.getElementById('btnDiagLog');
+      btn.click();
+      await new Promise((r) => setTimeout(r, 120));
+      const modalEl = document.getElementById('diagModalBackdrop');
+      const opened = Boolean(modalEl && !modalEl.classList.contains('hidden'));
+      document.getElementById('diagCloseBtn').click();
+      await new Promise((r) => setTimeout(r, 60));
+      const closed = Boolean(modalEl && modalEl.classList.contains('hidden'));
+      return { opened, closed };
+    })()`);
+    if (!launcherCheck.opened || !launcherCheck.closed) {
+      throw new Error(`Launcher diagnostic modal check failed: ${JSON.stringify(launcherCheck)}`);
+    }
+    checks.launcherModal = launcherCheck;
+
+    // 2. Launch 'full' slot into #/MyPage
+    const fullClock = buildContentClock('historical', '2024-06-08');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: fullClock,
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/MyPage'
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          return Boolean(d && d.getElementById('MyPage') && window.__MAGIA_DIAG_MODAL__ && window.__MAGIA_DIAG_RECORDER__);
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'game shell MyPage + diagnostic UI ready'
+    );
+
+    // 3. Verify #statusBadge removed and #desktopBar fits cleanly at 1280px AND 1024px without overflow
+    const measureBarAtWidth = async (width: number) => {
+      ctx.mainWindow.setContentSize(width, Math.round((width * 9) / 16) + 40);
+      await new Promise((r) => setTimeout(r, 150));
+      return (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const bar = document.getElementById('desktopBar');
+        const replayBtn = document.getElementById('diagReplayBtn');
+        const recBtn = document.getElementById('diagRecBtn');
+        const badge = document.getElementById('diagErrBadge');
+        const prevReplayHidden = replayBtn.classList.contains('hidden');
+        const prevBadgeHidden = badge.classList.contains('hidden');
+        const prevBadgeText = badge.textContent;
+        const prevRecHtml = recBtn.innerHTML;
+        // Simulate worst-case crowded state: replay visible + recording timer + 2-digit error badge
+        replayBtn.classList.remove('hidden');
+        badge.textContent = '12';
+        badge.classList.remove('hidden');
+        recBtn.innerHTML = '<span class="diag-rec-dot"></span>00:12';
+        const rect = bar.getBoundingClientRect();
+        const diagRect = document.getElementById('diagGroup').getBoundingClientRect();
+        const res = {
+          width: Math.round(rect.width),
+          scrollWidth: Math.round(bar.scrollWidth),
+          clientWidth: Math.round(bar.clientWidth),
+          overflow: bar.scrollWidth > bar.clientWidth + 1,
+          diagRightWithinBar: diagRect.right <= rect.right + 1,
+          statusBadgeRemoved: document.getElementById('statusBadge') === null,
+          barHeight: Math.round(rect.height),
+        };
+        if (prevReplayHidden) replayBtn.classList.add('hidden');
+        if (prevBadgeHidden) badge.classList.add('hidden');
+        badge.textContent = prevBadgeText;
+        recBtn.innerHTML = prevRecHtml;
+        return res;
+      })()`)) as Record<string, unknown>;
+    };
+
+    const layout1280 = await measureBarAtWidth(1280);
+    const layout1024 = await measureBarAtWidth(1024);
+    ctx.mainWindow.setContentSize(1280, 760);
+    await new Promise((r) => setTimeout(r, 100));
+    if (
+      !layout1280.statusBadgeRemoved ||
+      layout1280.overflow ||
+      !layout1280.diagRightWithinBar ||
+      !layout1024.statusBadgeRemoved ||
+      layout1024.overflow ||
+      !layout1024.diagRightWithinBar
+    ) {
+      throw new Error(`Topbar layout check failed: 1280=${JSON.stringify(layout1280)} 1024=${JSON.stringify(layout1024)}`);
+    }
+    checks.topbarLayout = { layout1280, layout1024 };
+
+    // 4. Verify summary -> full live granularity switch, sub-window log, command/API logs, red badge & auto-screenshot on error
+    const summaryDebugToken = 'SUMMARY_SHOULD_FILTER_THIS_DEBUG_LINE';
+    const fullDebugToken = 'FULL_MODE_MUST_CAPTURE_THIS_DEBUG_LINE';
+    ctx.diagService.logConsole('GAME', 'info', summaryDebugToken, 'smoke.js', 1);
+    ctx.diagService.flushSync();
+    const viewSummary = ctx.diagService.readView('current');
+    if (viewSummary.text.includes(summaryDebugToken)) {
+      throw new Error('summary mode unexpectedly logged info console line');
+    }
+
+    await ctx.mainWindow.webContents.executeJavaScript(`window.MagiaDesktop.diagnostics.updateSettings({ granularity: 'full' })`);
+    ctx.diagService.logConsole('GAME', 'info', fullDebugToken, 'smoke.js', 2);
+    ctx.diagService.log('INFO', 'SAVE_EDITOR', 'simulated save-editor diagnostic entry');
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      window.MagiaDesktop.logCommand('game:23,setDeviceInfo');
+      window.MagiaDesktop.diagnostics.reportEvent({
+        level: 'ERROR',
+        source: 'GAME',
+        message: 'Simulated diagnostic error with secret token=abc12345 and path C:\\\\Users\\\\SmokeUser\\\\file.txt',
+      });
+    })()`);
+
+    // Wait for auto-screenshot PNG & unread badge push
+    await waitForCondition(
+      async () => {
+        const shots = ctx.diagService.listScreenshots(10);
+        const hasAuto = shots.some((s) => s.reason === 'auto-error' && s.bytes > 100);
+        const badgeVisible = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const b = document.getElementById('diagErrBadge');
+          return Boolean(b && !b.classList.contains('hidden') && Number(b.textContent) >= 1);
+        })()`);
+        return hasAuto && Boolean(badgeVisible);
+      },
+      10000,
+      'auto-screenshot on error + unread error badge'
+    );
+
+    const autoShot = ctx.diagService.listScreenshots(10).find((s) => s.reason === 'auto-error')!;
+    const autoPngMagic = fs.readFileSync(autoShot.fullPath).subarray(0, 8).toString('hex');
+    if (autoPngMagic !== '89504e470d0a1a0a') {
+      throw new Error(`Invalid auto-error PNG header: ${autoPngMagic}`);
+    }
+
+    // 5. Manual 16:9 stageRoot screenshot
+    const manualRes = await ctx.captureGameScreenshot({ fullWindow: false, reason: 'manual' });
+    if (!manualRes.ok || !manualRes.fileName) {
+      throw new Error(`Manual captureGameScreenshot failed: ${JSON.stringify(manualRes)}`);
+    }
+    const manualPath = ctx.diagService.resolveScreenshotFilePath(manualRes.fileName)!;
+    const manualBuf = fs.readFileSync(manualPath);
+    if (manualBuf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
+      throw new Error('Invalid manual PNG header');
+    }
+    // Parse PNG IHDR width/height to verify 16:9 crop
+    const pngW = manualBuf.readUInt32BE(16);
+    const pngH = manualBuf.readUInt32BE(20);
+    const ratio = pngW / Math.max(1, pngH);
+    if (Math.abs(ratio - 16 / 9) > 0.08) {
+      throw new Error(`Expected ~16:9 cropped screenshot, got ${pngW}x${pngH} (ratio=${ratio.toFixed(3)})`);
+    }
+    checks.screenshots = {
+      autoFile: autoShot.fileName,
+      autoBytes: autoShot.bytes,
+      manualFile: manualRes.fileName,
+      manualDims: `${pngW}x${pngH}`,
+      manualBytes: manualBuf.length,
+    };
+
+    // 6. Real Electron 35 window-level getDisplayMedia + MediaRecorder recording (no system picker)
+    const recResult = (await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const rec = window.__MAGIA_DIAG_RECORDER__;
+      const started = await rec.startManualRecording({ recordAudio: true });
+      if (!started || !started.ok) return { ok: false, stage: 'start', started };
+      const deadline = Date.now() + 3500;
+      while (Date.now() < deadline && rec.manualChunkCount < 1) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      await new Promise((r) => setTimeout(r, 350));
+      const stopped = await rec.stopManualRecording();
+      return { ok: Boolean(stopped && stopped.ok), started, stopped };
+    })()`)) as { ok: boolean; started?: unknown; stopped?: { fileName?: string; bytes?: number; durationMs?: number } };
+    if (!recResult.ok || !recResult.stopped?.fileName || !(recResult.stopped.bytes && recResult.stopped.bytes > 0)) {
+      throw new Error(`Window MediaRecorder test failed: ${JSON.stringify(recResult)}`);
+    }
+    const recFile = path.join(ctx.diagService.recordingsDir, recResult.stopped.fileName);
+    const recMagic = fs.readFileSync(recFile).subarray(0, 4).toString('hex');
+    if (recMagic !== '1a45dfa3') {
+      throw new Error(`Recorded WebM missing EBML header (1a45dfa3), got ${recMagic}`);
+    }
+    checks.windowRecording = {
+      fileName: recResult.stopped.fileName,
+      bytes: recResult.stopped.bytes,
+      durationMs: recResult.stopped.durationMs,
+      ebmlHeader: recMagic,
+    };
+
+    // 7. Export .txt log & .zip debug bundle via IPC (using explicit targetPath so no native modal blocks)
+    const exportDir = path.join(ctx.diagService.diagnosticsDir, 'exports');
+    const txtPath = path.join(exportDir, 'smoke-diagnostic.txt');
+    const zipPath = path.join(exportDir, 'smoke-debug-bundle.zip');
+    const exportRes = (await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const snap = {
+        mediaRuntime: window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics(),
+        stageRuntime: window.__MAGIA_STAGE_RUNTIME__.getDiagnostics(),
+        emotionBoard: window.__MAGIA_EMOTION_BOARD__.getDiagnostics(),
+        eventMap: window.__MAGIA_EVENT_MAP_VIEW__.getDiagnostics(),
+        storyPlayer: window.__MAGIA_STORY_PLAYER__.getDiagnostics(),
+        battleStage: window.__MAGIA_BATTLE_STAGE__.getDiagnostics(),
+      };
+      const txt = await window.MagiaDesktop.diagnostics.exportLogText({
+        stageSnapshot: snap,
+        targetPath: ${JSON.stringify(txtPath)},
+      });
+      const zip = await window.MagiaDesktop.diagnostics.exportDebugBundle({
+        stageSnapshot: snap,
+        targetPath: ${JSON.stringify(zipPath)},
+      });
+      return { txt, zip };
+    })()`)) as {
+      txt: { ok: boolean; bytes?: number };
+      zip: { ok: boolean; bytes?: number; entryNames?: string[] };
+    };
+    if (!exportRes.txt?.ok || !exportRes.zip?.ok) {
+      throw new Error(`Export check failed: ${JSON.stringify(exportRes)}`);
+    }
+
+    const txtContent = fs.readFileSync(txtPath, 'utf8');
+    if (
+      !txtContent.includes(fullDebugToken) ||
+      !txtContent.includes('[CAPTURE] screenshot=auto-err-') ||
+      !txtContent.includes('[CAPTURE] screenshot=manual-') ||
+      !txtContent.includes('[CAPTURE] recording=start') ||
+      !txtContent.includes('SAVE_EDITOR') ||
+      txtContent.includes('abc12345') ||
+      txtContent.includes('SmokeUser')
+    ) {
+      throw new Error('Exported .txt log missing expected diagnostic entries or failed privacy scrubbing');
+    }
+
+    const zipEntries = readDiagnosticZipEntries(fs.readFileSync(zipPath));
+    const entryList = Array.from(zipEntries.keys());
+    const hasTxt = zipEntries.get('diagnostic-full.txt')?.method === 8;
+    const hasSnap = zipEntries.get('stage-snapshot.json')?.method === 8;
+    const shotEntry = entryList.find((n) => n.startsWith('captures/screenshots/auto-err-'));
+    const recEntry = entryList.find((n) => n.startsWith('captures/recordings/rec-'));
+    const shotStored = shotEntry ? zipEntries.get(shotEntry)?.method === 0 : false;
+    const recStored = recEntry ? zipEntries.get(recEntry)?.method === 0 : false;
+    const hasAnySave = entryList.some((n) => /slot|save|manifest\.json|preferences\.json/i.test(n));
+    const snapJson = JSON.parse(zipEntries.get('stage-snapshot.json')!.data.toString('utf8')) as {
+      stages?: Record<string, unknown>;
+    };
+    const stageKeys = Object.keys(snapJson.stages || {});
+    if (!hasTxt || !hasSnap || !shotStored || !recStored || hasAnySave || stageKeys.length !== 6) {
+      throw new Error(
+        `Exported .zip bundle validation failed: entries=${JSON.stringify(entryList)} stageKeys=${JSON.stringify(stageKeys)}`
+      );
+    }
+    checks.exports = {
+      txtBytes: exportRes.txt.bytes,
+      zipBytes: exportRes.zip.bytes,
+      zipEntries: entryList,
+      stageKeys,
+    };
+
+    const ok = ctx.pageErrors.length === 0;
+    console.log(
+      JSON.stringify(
+        {
+          tag: ok ? 'DIAG_SMOKE_PASS' : 'DIAG_SMOKE_FAIL',
+          wallElapsedMs: Date.now() - t0,
+          checks,
+          consoleErrors: ctx.pageErrors,
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    ctx.diagService.close();
+    app.exit(ok ? 0 : 1);
+  } catch (err) {
+    console.error(
+      JSON.stringify(
+        {
+          tag: 'DIAG_SMOKE_FAIL',
+          error: err instanceof Error ? err.message : String(err),
+          checks,
+          consoleErrors: ctx.pageErrors,
+          consoleLogs: ctx.consoleLogs.slice(-30),
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    ctx.diagService.close();
+    app.exit(1);
+  }
+}
+
 app.whenReady().then(() => {
   bootstrap().catch((err) => {
     console.error('[Desktop] Fatal bootstrap error:', err);
@@ -4138,7 +5050,16 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  if (activeDiagService) {
+    activeDiagService.close();
+  }
+});
+
 app.on('window-all-closed', () => {
+  if (activeDiagService) {
+    activeDiagService.close();
+  }
   if (runningServer) {
     void runningServer.close().finally(() => app.quit());
   } else {

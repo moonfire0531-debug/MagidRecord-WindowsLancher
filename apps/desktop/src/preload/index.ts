@@ -150,6 +150,46 @@ const desktopHostApi = {
   hasVoice: (voiceName: string) => Boolean(syncCall('hasVoice', { voiceName: String(voiceName || '') })),
   logCommand: (rawCmd: string) => ipcRenderer.send('magia:logCommand', rawCmd),
   notifySmokeResult: (result: unknown) => ipcRenderer.send('magia:smokeResult', result),
+  diagnostics: {
+    getState: () => ipcRenderer.invoke('magia:diag:getState'),
+    updateSettings: (patch: Record<string, unknown>) =>
+      ipcRenderer.invoke('magia:diag:updateSettings', patch || {}),
+    readView: (opts: { view: 'current' | 'last-error' | 'previous'; maxBytes?: number }) =>
+      ipcRenderer.invoke('magia:diag:readView', opts),
+    clearUnreadErrors: () => ipcRenderer.invoke('magia:diag:clearUnreadErrors'),
+    captureScreenshot: (opts?: { fullWindow?: boolean; reason?: 'manual' | 'auto-error' }) =>
+      ipcRenderer.invoke('magia:diag:captureScreenshot', opts || {}),
+    reportEvent: (ev: { level?: string; source?: string; message?: string; detail?: string }) =>
+      ipcRenderer.send('magia:diag:event', ev),
+    reportRouteChange: (route: string) => ipcRenderer.send('magia:diag:route', route),
+    startRecordingFile: (opts?: { audio?: boolean; route?: string }) =>
+      ipcRenderer.invoke('magia:diag:recStart', opts || {}),
+    appendRecordingChunk: (sessionId: string, chunk: Uint8Array) =>
+      ipcRenderer.invoke('magia:diag:recChunk', { sessionId, chunk }),
+    finishRecordingFile: (sessionId: string, opts?: { durationMs?: number }) =>
+      ipcRenderer.invoke('magia:diag:recFinish', { sessionId, ...(opts || {}) }),
+    saveReplayChunk: (segIndex: number, data: Uint8Array) =>
+      ipcRenderer.invoke('magia:diag:replayChunk', { segIndex, data }),
+    commitReplayBuffer: (opts?: { route?: string }) =>
+      ipcRenderer.invoke('magia:diag:replayCommit', opts || {}),
+    clearReplayBuffer: () => ipcRenderer.invoke('magia:diag:replayClear'),
+    exportLogText: (opts?: { stageSnapshot?: unknown; targetPath?: string }) =>
+      ipcRenderer.invoke('magia:diag:exportLogText', opts || {}),
+    exportDebugBundle: (opts?: { stageSnapshot?: unknown; targetPath?: string }) =>
+      ipcRenderer.invoke('magia:diag:exportDebugBundle', opts || {}),
+    openDiagnosticsDir: (subPath?: string) =>
+      ipcRenderer.invoke('magia:diag:openDir', subPath || ''),
+    onState: (cb: (state: unknown) => void) => {
+      const handler = (_event: unknown, state: unknown) => cb(state);
+      ipcRenderer.on('magia:diag:statePush', handler);
+      return () => ipcRenderer.removeListener('magia:diag:statePush', handler);
+    },
+    onHotkey: (cb: (key: string) => void) => {
+      const handler = (_event: unknown, key: string) => cb(key);
+      ipcRenderer.on('magia:diag:hotkey', handler);
+      return () => ipcRenderer.removeListener('magia:diag:hotkey', handler);
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld('CNOfflineHost', offlineHostBridge);

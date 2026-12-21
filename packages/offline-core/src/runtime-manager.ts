@@ -92,6 +92,10 @@ export type DispatchHook = (event: {
   url: string;
   status: number;
   durationMs: number;
+  resultCode?: string;
+  errorCode?: string;
+  errorTxt?: string;
+  responsePreview?: string;
 }) => void;
 
 /**
@@ -380,9 +384,47 @@ export class OfflineRuntimeManager {
       active.date = String((reply.body as Record<string, unknown>).date).replace(/\//g, '-');
     }
 
+    let resultCode: string | undefined;
+    let errorCode: string | undefined;
+    let errorTxt: string | undefined;
+    let responsePreview: string | undefined;
+    if (reply && reply.body && typeof reply.body === 'object') {
+      const b = reply.body as Record<string, unknown>;
+      if (typeof b.resultCode === 'string') resultCode = b.resultCode;
+      if (typeof b.errorCode === 'string') errorCode = b.errorCode;
+      if (typeof b.errorTxt === 'string') errorTxt = b.errorTxt;
+      else if (typeof b.message === 'string' && (reply.status >= 400 || resultCode === 'error')) {
+        errorTxt = b.message;
+      }
+      if (this.hooks.size > 0) {
+        const keys = Object.keys(b);
+        const isLargePageModel =
+          targetUrl.includes('pageModelGet') || targetUrl.includes('/magica/api/page/');
+        if (isLargePageModel) {
+          responsePreview = `keys=[${keys.slice(0, 10).join(',')}${keys.length > 10 ? `,...(${keys.length})` : ''}]`;
+        } else if (keys.length > 0) {
+          try {
+            const raw = JSON.stringify(b);
+            responsePreview = raw.length > 240 ? `${raw.slice(0, 240)}...[truncated]` : raw;
+          } catch {
+            responsePreview = `keys=[${keys.slice(0, 8).join(',')}]`;
+          }
+        }
+      }
+    }
+
     for (const hook of this.hooks) {
       try {
-        hook({ method: upperMethod, url: targetUrl, status: reply.status, durationMs });
+        hook({
+          method: upperMethod,
+          url: targetUrl,
+          status: reply.status,
+          durationMs,
+          resultCode,
+          errorCode,
+          errorTxt,
+          responsePreview,
+        });
       } catch {
         // Isolate observer hook failures from game state
       }

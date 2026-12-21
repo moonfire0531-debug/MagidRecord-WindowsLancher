@@ -1,0 +1,367 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Shared Diagnostic Console Modal & Lightbox (used in both Game Shell and Launcher) */
+
+.diag-err-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: #e13b54;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.diag-err-badge.hidden {
+  display: none !important;
+}
+
+.diag-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  background: rgba(8, 5, 14, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  color: #f3ead7;
+}
+
+.diag-modal-backdrop.hidden {
+  display: none !important;
+}
+
+.diag-modal-card {
+  width: min(960px, 94vw);
+  height: min(640px, 88vh);
+  background: #1b1326;
+  border: 1px solid rgba(233, 197, 122, 0.52);
+  border-radius: 10px;
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.75);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: text;
+}
+
+.diag-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, #271b36 0%, #1d1429 100%);
+  border-bottom: 1px solid rgba(233, 197, 122, 0.25);
+  gap: 10px;
+}
+
+.diag-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f6d591;
+}
+
+.diag-stats-pill {
+  font-size: 11px;
+  font-weight: 400;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(58, 42, 79, 0.8);
+  border: 1px solid rgba(233, 197, 122, 0.28);
+  color: #dfd0eb;
+}
+
+.diag-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #21172f;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+}
+
+.diag-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #e6daef;
+  cursor: pointer;
+  user-select: none;
+}
+
+.diag-granularity-group {
+  display: inline-flex;
+  border: 1px solid rgba(233, 197, 122, 0.35);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.diag-granularity-group button {
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 0;
+  background: rgba(24, 17, 36, 0.9);
+  color: #cab9d8;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.diag-granularity-group button.active {
+  background: #7c4d9c;
+  color: #fff8e7;
+  font-weight: 700;
+}
+
+.diag-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: #191124;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+}
+
+.diag-view-tabs {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.diag-view-tabs button {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(233, 197, 122, 0.3);
+  background: rgba(45, 32, 62, 0.7);
+  color: #d8c7e6;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.diag-view-tabs button.active {
+  background: #b05688;
+  border-color: #ef9ec5;
+  color: #fff;
+  font-weight: 700;
+}
+
+.diag-filter-row select,
+.diag-filter-row input[type="search"] {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(233, 197, 122, 0.35);
+  background: #120c1b;
+  color: #f4ead5;
+  font-size: 12px;
+}
+
+.diag-filter-row input[type="search"] {
+  flex: 1 1 160px;
+  min-width: 140px;
+}
+
+.diag-log-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  background: #0e0a15;
+  padding: 8px 12px;
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #ded6e8;
+}
+
+.diag-log-line {
+  white-space: pre-wrap;
+  word-break: break-all;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.diag-log-line.lvl-error {
+  color: #ff98a8;
+  background: rgba(185, 32, 54, 0.22);
+}
+
+.diag-log-line.lvl-warn {
+  color: #ffd685;
+  background: rgba(168, 110, 22, 0.16);
+}
+
+.diag-log-line.lvl-capture {
+  color: #9ae8ff;
+  background: rgba(34, 108, 146, 0.2);
+  cursor: pointer;
+  text-decoration: underline dotted rgba(154, 232, 255, 0.5);
+}
+
+.diag-log-line.lvl-capture:hover {
+  background: rgba(45, 134, 178, 0.34);
+}
+
+.diag-log-empty {
+  color: #8f80a3;
+  text-align: center;
+  padding: 36px 12px;
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  font-size: 13px;
+}
+
+.diag-captures-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: #160f20;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  overflow-x: auto;
+  min-height: 54px;
+  flex: 0 0 auto;
+}
+
+.diag-captures-strip.hidden {
+  display: none !important;
+}
+
+.diag-thumb-item {
+  position: relative;
+  flex: 0 0 auto;
+  width: 76px;
+  height: 43px;
+  border-radius: 4px;
+  border: 1px solid rgba(233, 197, 122, 0.4);
+  overflow: hidden;
+  cursor: pointer;
+  background: #000;
+}
+
+.diag-thumb-item.auto-err {
+  border-color: #e8556d;
+}
+
+.diag-thumb-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.diag-thumb-tag {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 9px;
+}
+
+.diag-rec-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(132, 196, 255, 0.4);
+  background: rgba(31, 48, 76, 0.7);
+  color: #cde7ff;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.diag-rec-chip:hover {
+  background: rgba(45, 70, 110, 0.85);
+}
+
+.diag-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  background: #21172f;
+  border-top: 1px solid rgba(233, 197, 122, 0.25);
+  flex: 0 0 auto;
+}
+
+.diag-actions-bar button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(233, 197, 122, 0.42);
+  background: rgba(84, 56, 108, 0.7);
+  color: #f8f0df;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.diag-actions-bar button:hover {
+  background: rgba(118, 78, 150, 0.85);
+}
+
+.diag-actions-bar button.primary {
+  background: #b84a82;
+  border-color: #ee8cbe;
+  color: #fff;
+}
+
+.diag-actions-bar button.primary:hover {
+  background: #cf5994;
+}
+
+.diag-actions-bar .diag-action-status {
+  margin-left: auto;
+  font-size: 11px;
+  color: #bfb0d0;
+}
+
+/* Lightbox for screenshot preview */
+.diag-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 12500;
+  background: rgba(5, 3, 10, 0.88);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+}
+
+.diag-lightbox.hidden {
+  display: none !important;
+}
+
+.diag-lightbox img {
+  max-width: 90vw;
+  max-height: 78vh;
+  border-radius: 6px;
+  border: 1px solid rgba(233, 197, 122, 0.6);
+  box-shadow: 0 12px 44px rgba(0, 0, 0, 0.8);
+}
+
+.diag-lightbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: #f4ead6;
+}

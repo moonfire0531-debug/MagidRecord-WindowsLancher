@@ -6,6 +6,7 @@
   <title>MagiaRecordLauncher</title>
   <link rel="icon" type="image/png" href="/_stage/app-icon.png" />
   <link rel="stylesheet" href="desktop.css" />
+  <link rel="stylesheet" href="/_shell/diagnostic-modal.css" />
 </head>
 <body>
   <div id="desktopBar">
@@ -17,6 +18,7 @@
       <span id="reminderBadge" class="pill warn" hidden></span>
     </div>
     <div class="bar-right">
+      <button id="btnDiagLog" type="button" class="diag-bar-btn" title="诊断日志与调试控制台 (F8)">诊断日志<span id="diagErrBadge" class="diag-err-badge hidden">0</span></button>
       <button id="btnStoryStudio" type="button">映写台 · 剧情编辑器</button>
       <button id="btnDownloadWizard" type="button" class="primary">资源下载向导</button>
       <button id="btnImportPack" type="button">导入本地资源包 / 信封</button>
@@ -99,6 +101,8 @@
     </div>
   </div>
 
+  <script src="/_shell/diagnostic-recorder.js"></script>
+  <script src="/_shell/diagnostic-modal.js"></script>
   <script src="desktop.js"></script>
 </body>
 </html>

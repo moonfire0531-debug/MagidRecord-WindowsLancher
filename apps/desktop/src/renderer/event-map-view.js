@@ -224,6 +224,10 @@
       return this.engine.getSnapshot();
     }
 
+    getDiagnostics() {
+      return this.engine.getSnapshot();
+    }
+
     tick(deltaMs) {
       const out = this.engine.tick(deltaMs);
       this.render();

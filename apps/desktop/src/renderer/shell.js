@@ -30,7 +30,12 @@
   const applySessionBtn = document.getElementById('applySessionBtn');
   const advanceDayBtn = document.getElementById('advanceDayBtn');
   const devToolsBtn = document.getElementById('devToolsBtn');
-  const statusBadge = document.getElementById('statusBadge');
+  const diagLogBtn = document.getElementById('diagLogBtn');
+  const diagErrBadge = document.getElementById('diagErrBadge');
+  const diagShotBtn = document.getElementById('diagShotBtn');
+  const diagRecBtn = document.getElementById('diagRecBtn');
+  const diagReplayBtn = document.getElementById('diagReplayBtn');
+  const stageShotFlash = document.getElementById('stageShotFlash');
   const shellToast = document.getElementById('shellToast');
   const editBoxModal = document.getElementById('editBoxModal');
   const editBoxInput = document.getElementById('editBoxInput');
@@ -221,9 +226,31 @@
   }
 
   // Stage bridge invoked synchronously by same-origin gameFrame (/magica/index.html)
+  let lastWebViewVisible = true;
   window.__MAGIA_STAGE_BRIDGE__ = {
     setWebViewVisible(visible) {
-      gameFrame.classList.toggle('webview-hidden', !visible);
+      const next = Boolean(visible);
+      gameFrame.classList.toggle('webview-hidden', !next);
+      if (next !== lastWebViewVisible) {
+        lastWebViewVisible = next;
+        if (window.MagiaDesktop && window.MagiaDesktop.diagnostics) {
+          window.MagiaDesktop.diagnostics.reportEvent({
+            level: 'INFO',
+            source: 'NAV',
+            message: `webview visible=${next}`,
+          });
+        }
+      }
+    },
+    reportDiagnostic(level, source, message, detail) {
+      if (window.MagiaDesktop && window.MagiaDesktop.diagnostics) {
+        window.MagiaDesktop.diagnostics.reportEvent({ level, source, message, detail });
+      }
+    },
+    reportRouteChange(hash) {
+      if (window.MagiaDesktop && window.MagiaDesktop.diagnostics) {
+        window.MagiaDesktop.diagnostics.reportRouteChange(String(hash || ''));
+      }
     },
     changeBg(payload) {
       void stageRuntime.changeBg(payload);
@@ -404,7 +431,6 @@
     const st = await window.MagiaDesktop.getStatus();
     profileSelect.value = st.slotId || st.profileId;
     if (st.date) dateInput.value = st.date;
-    statusBadge.textContent = `${st.slotId || st.profileId} (${st.kind}) · ${st.date} · rev ${st.revision}`;
   }
 
   let splashAbortController = null;
@@ -634,13 +660,214 @@
     }
   });
 
-  // Boot gameFrame (play ANIPLEX -> f4samurai splash first when launched with splash=1)
+  // Parse shell URL query parameters early so diagnostic hooks can read initialRoute / isSmoke
   const params = new URLSearchParams(window.location.search);
   const initialRoute = params.get('route') || '#/MyPage';
   const showSplash = params.get('splash') === '1';
   const isSmoke = params.get('smoke') === '1';
   const bootStart = performance.now();
 
+  // ================= Diagnostic Suite (Log Modal, Screenshot, Window Recorder, Hotkeys) =================
+  window.addEventListener('error', (ev) => {
+    if (window.MagiaDesktop && window.MagiaDesktop.diagnostics) {
+      const msg = ev && ev.message ? String(ev.message) : 'shell window.onerror';
+      const loc = ev && ev.filename ? ` (${ev.filename}:${ev.lineno || 0})` : '';
+      window.MagiaDesktop.diagnostics.reportEvent({
+        level: 'ERROR',
+        source: 'GAME',
+        message: `[shell] ${msg}${loc}`,
+      });
+    }
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    if (window.MagiaDesktop && window.MagiaDesktop.diagnostics) {
+      const reason = ev && ev.reason;
+      const text = reason && reason.stack ? String(reason.stack) : String(reason || 'unhandledrejection');
+      window.MagiaDesktop.diagnostics.reportEvent({
+        level: 'ERROR',
+        source: 'GAME',
+        message: `[shell] UnhandledRejection: ${text}`,
+      });
+    }
+  });
+
+  function getActiveGameRoute() {
+    try {
+      const h = gameFrame && gameFrame.contentWindow && gameFrame.contentWindow.location && gameFrame.contentWindow.location.hash;
+      if (h) return String(h);
+    } catch (_) {}
+    return initialRoute || '#/MyPage';
+  }
+
+  function isEditableFocused() {
+    const checkDoc = (doc) => {
+      if (!doc || !doc.activeElement) return false;
+      const el = doc.activeElement;
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (el.isContentEditable) return true;
+      return false;
+    };
+    if (checkDoc(document)) return true;
+    try {
+      if (gameFrame && gameFrame.contentDocument && checkDoc(gameFrame.contentDocument)) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function collectAllStageDiagnostics() {
+    const safeCall = (fn) => {
+      try {
+        return fn();
+      } catch (err) {
+        return { error: String(err) };
+      }
+    };
+    return {
+      route: getActiveGameRoute(),
+      viewport: {
+        windowInnerWidth: window.innerWidth,
+        windowInnerHeight: window.innerHeight,
+        stageRect: stageRoot ? stageRoot.getBoundingClientRect().toJSON() : null,
+      },
+      mediaRuntime: safeCall(() => mediaRuntime.getDiagnostics()),
+      stageRuntime: safeCall(() => stageRuntime.getDiagnostics()),
+      emotionBoard: safeCall(() => emotionBoardView.getDiagnostics()),
+      eventMap: safeCall(() => eventMapView.getDiagnostics()),
+      storyPlayer: safeCall(() => storyPlayer.getDiagnostics()),
+      battleStage: safeCall(() => battleStage.getDiagnostics()),
+    };
+  }
+
+  let flashTimer = null;
+  function flashStageBorder() {
+    if (!stageShotFlash) return;
+    stageShotFlash.classList.remove('hidden');
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      stageShotFlash.classList.add('hidden');
+    }, 120);
+  }
+
+  async function triggerManualScreenshot() {
+    if (!window.MagiaDesktop || !window.MagiaDesktop.diagnostics) return null;
+    flashStageBorder();
+    const res = await window.MagiaDesktop.diagnostics.captureScreenshot({
+      fullWindow: false,
+      reason: 'manual',
+    });
+    if (res && res.ok) {
+      const kb = Math.max(1, Math.round((res.bytes || 0) / 1024));
+      showToast(`截图已保存：${res.fileName} (${kb} KiB)`);
+    } else {
+      showToast(`截图失败：${(res && res.error) || 'unknown'}`, true);
+    }
+    return res;
+  }
+
+  let latestDiagSettings = {
+    recordingEnabled: true,
+    granularity: 'summary',
+    autoScreenshotOnError: true,
+    replayBufferEnabled: false,
+    recordAudio: true,
+  };
+
+  const diagRecorder = new window.DesktopDiagnosticRecorder({
+    getRoute: () => getActiveGameRoute(),
+    onToast: (msg, isErr) => showToast(msg, Boolean(isErr)),
+    onStatusChange: (recState) => {
+      if (diagRecBtn) {
+        if (recState.recording) {
+          diagRecBtn.classList.add('recording');
+          diagRecBtn.innerHTML = `<span class="diag-rec-dot"></span>${recState.elapsedLabel}`;
+        } else {
+          diagRecBtn.classList.remove('recording');
+          diagRecBtn.textContent = '录屏';
+        }
+      }
+      if (diagReplayBtn) {
+        diagReplayBtn.disabled = Boolean(recState.replaySaving);
+      }
+    },
+  });
+  window.__MAGIA_DIAG_RECORDER__ = diagRecorder;
+
+  const diagModal = new window.DesktopDiagnosticModal({
+    collectStageSnapshot: () => collectAllStageDiagnostics(),
+    onToast: (msg, isErr) => showToast(msg, Boolean(isErr)),
+    onScreenshotTrigger: () => triggerManualScreenshot(),
+    onSettingsUpdated: (st) => applyDiagnosticTopbarState(st),
+  });
+  window.__MAGIA_DIAG_MODAL__ = diagModal;
+
+  function applyDiagnosticTopbarState(st) {
+    if (!st) return;
+    if (st.settings) {
+      latestDiagSettings = st.settings;
+      if (diagReplayBtn) {
+        diagReplayBtn.classList.toggle('hidden', !st.settings.replayBufferEnabled);
+      }
+      if (!isSmoke) {
+        void diagRecorder.syncReplayBuffer(Boolean(st.settings.replayBufferEnabled), {
+          recordAudio: Boolean(st.settings.recordAudio),
+        });
+      }
+    }
+    const errCount = Number(st.unreadErrorCount || 0);
+    if (diagErrBadge) {
+      if (errCount > 0) {
+        diagErrBadge.textContent = errCount > 99 ? '99+' : String(errCount);
+        diagErrBadge.classList.remove('hidden');
+      } else {
+        diagErrBadge.textContent = '0';
+        diagErrBadge.classList.add('hidden');
+      }
+    }
+    diagModal.applyState(st);
+  }
+
+  if (diagLogBtn) {
+    diagLogBtn.addEventListener('click', () => diagModal.toggle());
+  }
+  if (diagShotBtn) {
+    diagShotBtn.addEventListener('click', () => {
+      void triggerManualScreenshot();
+    });
+  }
+  if (diagRecBtn) {
+    diagRecBtn.addEventListener('click', () => {
+      void diagRecorder.toggleManualRecording({ recordAudio: Boolean(latestDiagSettings.recordAudio) });
+    });
+  }
+  if (diagReplayBtn) {
+    diagReplayBtn.addEventListener('click', () => {
+      void diagRecorder.saveReplayBuffer();
+    });
+  }
+
+  if (window.MagiaDesktop && window.MagiaDesktop.diagnostics) {
+    void window.MagiaDesktop.diagnostics.getState().then((st) => applyDiagnosticTopbarState(st));
+    window.MagiaDesktop.diagnostics.onState((st) => applyDiagnosticTopbarState(st));
+    window.MagiaDesktop.diagnostics.onHotkey((key) => {
+      if (isEditableFocused()) return;
+      if (key === 'F8') {
+        diagModal.toggle();
+      } else if (key === 'F9') {
+        void diagRecorder.toggleManualRecording({ recordAudio: Boolean(latestDiagSettings.recordAudio) });
+      } else if (key === 'F10') {
+        void diagRecorder.saveReplayBuffer();
+      } else if (key === 'F12') {
+        void triggerManualScreenshot();
+      }
+    });
+  }
+
+  window.addEventListener('beforeunload', () => {
+    diagRecorder.dispose();
+  });
+
+  // Boot gameFrame (play ANIPLEX -> f4samurai splash first when launched with splash=1)
   void refreshStatus();
   if (showSplash && !isSmoke) {
     runStartupSplashSequence(() => {
