@@ -51,9 +51,13 @@
   root.g_sns = 'win-offline-user';
   root.app_ver = '1.8.2';
 
-  // Bind CNOfflineHost synchronously to Electron's ipcRenderer.sendSync preload bridge in parent shell
+  // Bind CNOfflineHost synchronously to Electron's ipcRenderer.sendSync preload bridge in parent/top shell
   if (root.parent && root.parent !== root && root.parent.CNOfflineHost) {
     root.CNOfflineHost = root.parent.CNOfflineHost;
+  } else if (root.top && root.top !== root && root.top.CNOfflineHost) {
+    root.CNOfflineHost = root.top.CNOfflineHost;
+  } else if (!root.CNOfflineHost) {
+    console.warn('[GameBridge] CNOfflineHost unavailable at boot:', root.location && root.location.href, 'isTop=', root === root.top);
   }
 
   // Exact 8 jQuery DOM callback channels defined in base.js L128
@@ -537,11 +541,15 @@
       }
       return;
     }
-    if (codeNum === 271 || codeNum === 275 || codeNum === 1005) {
-      showToast('已捕获战斗指令 (' + codeNum + ')（M4 接入战斗引擎）。');
-      return;
-    }
-    if (codeNum === 272) {
+    if (codeNum === 271 || codeNum === 272 || codeNum === 275 || codeNum === 1005) {
+      if (parentStage && typeof parentStage.battleCommand === 'function') {
+        parentStage.battleCommand(codeNum, payloadRaw, payloadObj || {}, {
+          emitNoArg: emitNoArg,
+          emitWithArg: emitWithArg,
+        });
+      } else if (codeNum === 275) {
+        emitNoArg('nativeCallback');
+      }
       return;
     }
     if (codeNum === 280 || codeNum === 284) {
@@ -570,8 +578,15 @@
       return;
     }
     if (codeNum === 321) {
-      // No stored interrupted battle -> 0-arg callback on dynamic name (saveDataCallback)
-      emitNoArg(payloadRaw.trim() || 'nativeCallback');
+      if (parentStage && typeof parentStage.battleCommand === 'function') {
+        parentStage.battleCommand(321, payloadRaw, payloadObj, {
+          emitNoArg: emitNoArg,
+          emitWithArg: emitWithArg,
+        });
+      } else {
+        // Fallback when battle stage is absent -> 0-arg callback on dynamic name (saveDataCallback)
+        emitNoArg(payloadRaw.trim() || 'nativeCallback');
+      }
       return;
     }
     if (codeNum === 331) {
@@ -1609,6 +1624,12 @@
   // Escape key -> Android Back Key channel (#androidBackKey)
   root.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
+      try {
+        var pb = root.parent && root.parent !== root && root.parent.document && root.parent.document.body;
+        if (pb && (pb.classList.contains('battle-active') || pb.classList.contains('story-active'))) {
+          return;
+        }
+      } catch (_) {}
       emitNoArg('androidBackKey', 0);
     }
   });

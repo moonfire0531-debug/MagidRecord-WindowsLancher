@@ -1,0 +1,2677 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/**
+ * Desktop 3x3 Tactical Battle Stage (`apps/desktop/src/renderer/battle-stage.js`, M4.2):
+ * - Consumes the single authoritative `@magia/battle-engine` browser bundle (`window.MagiaBattleEngine`)
+ * - Mounted in `#battleStageLayer` (`z-index: 16`, above `#gameFrame: 2`, below `#storyStageLayer: 18`)
+ * - Full command bus lifecycle: 271 (startQuest/startArena), 272 (endQuest/endArena),
+ *   275 (startQuestReplay), 321 (checkQuestStored), 1005 (startMirrorBattle), and 331 (prologueBattle1..3)
+ * - Wall-clock `setTimeout` animation & Auto scheduler (never stalls in hidden/headless windows)
+ */
+(function (root) {
+  'use strict';
+
+  const ALIGN_META = {
+    0: { key: 'VOID', label: '无', color: '#6b7280' },
+    1: { key: 'FIRE', label: '火', color: '#d94134' },
+    2: { key: 'WATER', label: '水', color: '#2680e6' },
+    3: { key: 'TIMBER', label: '木', color: '#2aa352' },
+    4: { key: 'LIGHT', label: '光', color: '#d6a41c' },
+    5: { key: 'DARK', label: '暗', color: '#8344dc' },
+  };
+
+  const BUFF_LABEL_MAP = {
+    1: '攻击',
+    2: '防御',
+    3: '伤害',
+    4: 'Accele',
+    5: 'Blast',
+    6: 'Charge',
+    7: 'Magia',
+    8: '异常耐性',
+    9: 'MP获得',
+    10: 'Charge伤害',
+    11: 'MP100+获得',
+    12: 'Doppel',
+    13: 'Blast易伤',
+    14: 'Charge易伤',
+    15: '水易伤',
+    16: '火易伤',
+    17: '木易伤',
+    18: '光易伤',
+    19: '暗易伤',
+    20: '无易伤',
+    21: '火攻击',
+    22: '暗攻击',
+    23: '光攻击',
+    24: '水攻击',
+    25: '木攻击',
+    26: '固定伤害',
+  };
+
+  const CONDITION_LABEL_MAP = {
+    CHARM: '魅惑',
+    STUN: '眩晕',
+    RESTRAINT: '拘束',
+    POISON: '中毒',
+    BURN: '灼烧',
+    CURSE: '诅咒',
+    FOG: '幻惑',
+    DARKNESS: '黑暗',
+    BLINDNESS: '致盲',
+    BAN_SKILL: '封技',
+    BAN_MAGIA: '封必杀',
+    INVALID_HEAL_HP: '封疗',
+    INVALID_HEAL_MP: '封回蓝',
+    DAMAGE_UP: '伤害UP',
+    DAMAGE_DOWN: '减伤',
+    CRITICAL: '暴击',
+    DEFENSE_IGNORED: '无视防御',
+    AVOID: '回避',
+    COUNTER: '反击',
+    PURSUE: '追击',
+    GUTS: '根性',
+    PROVOKE: '挑衅',
+    AUTO_HEAL: '自动回复',
+    PROTECT: '援护',
+    SURVIVE: '存续',
+    BARRIER: '护盾',
+    REFLECT_DEBUFF: '弱体反射',
+    NO_COST_CHARGE: 'Charge不耗',
+    MP_PLUS_BLAST: 'Blast回蓝',
+    MP_PLUS_DAMAGED: '受击回蓝',
+    C_COMBO_PLUS: 'Charge+层',
+  };
+
+  function getBattleApi() {
+    const api = root.MagiaBattleEngine;
+    if (!api || !api.BattleEngine) {
+      throw new Error('[BattleStage] window.MagiaBattleEngine is not loaded');
+    }
+    return api;
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatNum(n) {
+    const v = Math.round(Number(n) || 0);
+    return v.toLocaleString('en-US');
+  }
+
+  function extractHashRoute(urlOrHash, fallback) {
+    const raw = String(urlOrHash || '').trim();
+    if (!raw) return fallback || '#/MyPage';
+    const idx = raw.indexOf('#');
+    if (idx >= 0) return raw.slice(idx);
+    if (raw.startsWith('/')) return '#' + raw;
+    return '#/' + raw.replace(/^\/+/, '');
+  }
+
+  function dispatchOfflineSync(method, url, body) {
+    if (!root.CNOfflineHost || typeof root.CNOfflineHost.dispatch !== 'function') {
+      return { status: 500, body: { resultCode: 'error', errorCode: 'offline_host_missing' } };
+    }
+    try {
+      const raw = root.CNOfflineHost.dispatch(method, url, body);
+      return JSON.parse(raw);
+    } catch (err) {
+      return {
+        status: 500,
+        body: { resultCode: 'error', errorCode: 'dispatch_parse_error', message: String(err) },
+      };
+    }
+  }
+
+  function discMeta(discType) {
+    const api = getBattleApi();
+    const DT = api.DiscType;
+    if (discType === DT.MPUP) {
+      return { cls: 'type-accele', label: 'Accele', dir: 'MP+', color: '#45a8ff' };
+    }
+    if (discType === DT.CHARGE) {
+      return { cls: 'type-charge', label: 'Charge', dir: '⚡+1', color: '#ff5d78' };
+    }
+    if (discType === DT.RANGE_H) {
+      return { cls: 'type-blast', label: 'Blast', dir: '↔ 横', color: '#ff9638' };
+    }
+    if (discType === DT.RANGE_V) {
+      return { cls: 'type-blast', label: 'Blast', dir: '↕ 纵', color: '#ff9638' };
+    }
+    if (discType === DT.RANGE_S) {
+      return { cls: 'type-blast', label: 'Blast', dir: '⤢ 斜', color: '#ff9638' };
+    }
+    if (discType === DT.RANGE_B) {
+      return { cls: 'type-blast', label: 'Blast', dir: '⤡ 反斜', color: '#ff9638' };
+    }
+    return { cls: 'type-blast', label: 'Attack', dir: '•', color: '#ff9638' };
+  }
+
+  class DesktopBattleStage {
+    constructor(options) {
+      this.rootEl = options.battleStageLayer;
+      this.gameFrame = options.gameFrame || null;
+      this.mediaRuntime = options.mediaRuntime || null;
+      this.storyPlayer = options.storyPlayer || null;
+      this.stageBridge = options.stageBridge || null;
+      this.showToast = options.showToast || (() => {});
+
+      this.active = false;
+      this.sessionSeq = 0;
+      this.mode = null; // 'quest' | 'arena' | 'prologue' | 'replay' | 'mirror'
+      this.engine = null;
+      this.sessionMeta = null;
+
+      this.autoEnabled = false;
+      this.speedLevel = 1; // 1 | 2 | 3
+      this.isAnimating = false;
+      this.isSettling = false;
+      this.skillDrawerOpen = false;
+      this.pauseModalOpen = false;
+      this.continueModalOpen = false;
+      this.resumeModalState = null;
+
+      // Shadow presentation state keyed by unit uniqueId
+      this.shadowByUid = new Map();
+      this.actingUid = null;
+      this.hitUids = new Set();
+      this.playedStoryIds = new Set();
+
+      // Resolved asset URLs for current wave (prevents 404 console errors)
+      this.bgUrl = null;
+      this.unitArtMap = new Map(); // "cardId:charId:miniCharId:kind" -> url | null
+
+      // Connect drag-and-drop state
+      this.connectDrag = null;
+      this.pendingTimers = new Set();
+
+      // Mirror scripted battle state (1005)
+      this.mirrorState = null;
+
+      this.diagnostics = {
+        active: false,
+        mode: null,
+        questId: null,
+        waveIndex: 0,
+        totalWaves: 0,
+        totalTurn: 0,
+        playerCount: 0,
+        enemyCount: 0,
+        bossMultiPartCount: 0,
+        autoEnabled: false,
+        speedLevel: 1,
+        isAnimating: false,
+        lastResult: null,
+        lastFailedType: null,
+        lastNavigatedHash: null,
+        resumeModalOpen: false,
+        continueModalOpen: false,
+        sessionsStarted: 0,
+        ticketsPlayed: 0,
+      };
+
+      this._buildDom();
+      this._bindGlobalEvents();
+    }
+
+    // =========================================================================
+    // DOM Scaffolding
+    // =========================================================================
+
+    _buildDom() {
+      if (!this.rootEl) return;
+      this.rootEl.innerHTML =
+        '<div class="battle-bg-layer">' +
+        '  <img id="battleBgImg" class="battle-bg-img hidden" alt="" />' +
+        '  <div class="battle-bg-vignette"></div>' +
+        '</div>' +
+        '<header class="battle-top-bar">' +
+        '  <div class="battle-top-left">' +
+        '    <span id="battleTitleEl" class="battle-title">战斗舞台</span>' +
+        '    <span id="battleWavePill" class="battle-pill wave">WAVE 1/1</span>' +
+        '    <span id="battleTurnPill" class="battle-pill">TURN 1</span>' +
+        '    <span id="battleChargePill" class="battle-pill charge">⚡ Charge ×0</span>' +
+        '    <span id="battleModePill" class="battle-pill mode hidden"></span>' +
+        '  </div>' +
+        '  <div class="battle-top-right">' +
+        '    <button id="battleSkipPrologueBtn" type="button" class="battle-ctrl-btn danger hidden">跳过序章战斗</button>' +
+        '    <button id="battleSkillDrawerBtn" type="button" class="battle-ctrl-btn">主动技能</button>' +
+        '    <button id="battleAutoBtn" type="button" class="battle-ctrl-btn" title="切换自动战斗 (A / Space)">AUTO</button>' +
+        '    <button id="battleSpeedBtn" type="button" class="battle-ctrl-btn" title="切换倍速 (S)">1x</button>' +
+        '    <button id="battlePauseBtn" type="button" class="battle-ctrl-btn" title="暂停 / 任务 / 撤退 (Esc)">暂停</button>' +
+        '  </div>' +
+        '</header>' +
+        '<section id="battleArenaEl" class="battle-arena">' +
+        '  <div class="battle-camp-panel">' +
+        '    <div class="battle-camp-header"><span class="camp-label enemy">ENEMY · 敌方九宫格</span><span id="battleEnemyCountLabel"></span></div>' +
+        '    <div id="battleEnemyGrid" class="battle-grid"></div>' +
+        '  </div>' +
+        '  <div class="battle-camp-panel">' +
+        '    <div class="battle-camp-header"><span class="camp-label player">PLAYER · 己方九宫格</span><span id="battlePlayerCountLabel"></span></div>' +
+        '    <div id="battlePlayerGrid" class="battle-grid"></div>' +
+        '  </div>' +
+        '</section>' +
+        '<section id="battleMirrorEl" class="battle-mirror-stage hidden"></section>' +
+        '<svg id="battleFxSvg" class="battle-fx-svg" viewBox="0 0 1024 576"></svg>' +
+        '<div id="battlePopupsLayer" class="battle-popups-layer"></div>' +
+        '<div id="battleBannerEl" class="battle-banner hidden"></div>' +
+        '<section id="battleBottomDeck" class="battle-bottom-deck">' +
+        '  <div class="battle-deck-top-row">' +
+        '    <div id="battleMagiaBar" class="battle-magia-bar"></div>' +
+        '    <div class="battle-deck-actions">' +
+        '      <span id="battleQueueIndicator" class="battle-queue-indicator">已选 0 / 3</span>' +
+        '      <button id="battleUndoBtn" type="button" class="battle-ctrl-btn" title="取消上一枚行动盘 (Backspace)">撤销</button>' +
+        '      <button id="battleCommitBtn" type="button" class="battle-ctrl-btn active hidden">执行回合</button>' +
+        '    </div>' +
+        '  </div>' +
+        '  <div id="battleDiscRow" class="battle-disc-row"></div>' +
+        '</section>' +
+        '<div id="battleSkillDrawer" class="battle-skill-drawer hidden">' +
+        '  <div class="battle-skill-drawer-head">' +
+        '    <span>主动技能（记忆结晶 / 精神强化，支持选盘中途释放）</span>' +
+        '    <button id="battleSkillDrawerCloseBtn" type="button" class="battle-ctrl-btn">关闭</button>' +
+        '  </div>' +
+        '  <div id="battleSkillDrawerBody" class="battle-skill-drawer-body"></div>' +
+        '</div>' +
+        '<div id="battleTooltip" class="battle-tooltip hidden"></div>' +
+        '<div id="battleModalBackdrop" class="battle-modal-backdrop hidden"></div>';
+
+      this.els = {
+        bgImg: this.rootEl.querySelector('#battleBgImg'),
+        title: this.rootEl.querySelector('#battleTitleEl'),
+        wavePill: this.rootEl.querySelector('#battleWavePill'),
+        turnPill: this.rootEl.querySelector('#battleTurnPill'),
+        chargePill: this.rootEl.querySelector('#battleChargePill'),
+        modePill: this.rootEl.querySelector('#battleModePill'),
+        skipPrologueBtn: this.rootEl.querySelector('#battleSkipPrologueBtn'),
+        skillDrawerBtn: this.rootEl.querySelector('#battleSkillDrawerBtn'),
+        autoBtn: this.rootEl.querySelector('#battleAutoBtn'),
+        speedBtn: this.rootEl.querySelector('#battleSpeedBtn'),
+        pauseBtn: this.rootEl.querySelector('#battlePauseBtn'),
+        arena: this.rootEl.querySelector('#battleArenaEl'),
+        enemyGrid: this.rootEl.querySelector('#battleEnemyGrid'),
+        playerGrid: this.rootEl.querySelector('#battlePlayerGrid'),
+        enemyCountLabel: this.rootEl.querySelector('#battleEnemyCountLabel'),
+        playerCountLabel: this.rootEl.querySelector('#battlePlayerCountLabel'),
+        mirrorEl: this.rootEl.querySelector('#battleMirrorEl'),
+        fxSvg: this.rootEl.querySelector('#battleFxSvg'),
+        popupsLayer: this.rootEl.querySelector('#battlePopupsLayer'),
+        banner: this.rootEl.querySelector('#battleBannerEl'),
+        bottomDeck: this.rootEl.querySelector('#battleBottomDeck'),
+        magiaBar: this.rootEl.querySelector('#battleMagiaBar'),
+        queueIndicator: this.rootEl.querySelector('#battleQueueIndicator'),
+        undoBtn: this.rootEl.querySelector('#battleUndoBtn'),
+        commitBtn: this.rootEl.querySelector('#battleCommitBtn'),
+        discRow: this.rootEl.querySelector('#battleDiscRow'),
+        skillDrawer: this.rootEl.querySelector('#battleSkillDrawer'),
+        skillDrawerCloseBtn: this.rootEl.querySelector('#battleSkillDrawerCloseBtn'),
+        skillDrawerBody: this.rootEl.querySelector('#battleSkillDrawerBody'),
+        tooltip: this.rootEl.querySelector('#battleTooltip'),
+        modalBackdrop: this.rootEl.querySelector('#battleModalBackdrop'),
+      };
+
+      this.els.autoBtn.addEventListener('click', () => this.toggleAuto());
+      this.els.speedBtn.addEventListener('click', () => this.cycleSpeed());
+      this.els.pauseBtn.addEventListener('click', () => this.togglePauseModal());
+      this.els.skillDrawerBtn.addEventListener('click', () => this.toggleSkillDrawer());
+      this.els.skillDrawerCloseBtn.addEventListener('click', () => this.closeSkillDrawer());
+      this.els.undoBtn.addEventListener('click', () => this.cancelLastDisc());
+      this.els.commitBtn.addEventListener('click', () => void this._commitManualTurn());
+      this.els.skipPrologueBtn.addEventListener('click', () => this.skipPrologueBattle());
+
+      // Right-click on disc row cancels last selected disc
+      this.els.discRow.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this.cancelLastDisc();
+      });
+
+      // Keep battle stage clicks physically isolated from underlying #gameFrame
+      this.rootEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+      this.rootEl.addEventListener('pointerup', (e) => e.stopPropagation());
+    }
+
+    _bindGlobalEvents() {
+      // Connect drag move / drop handlers
+      window.addEventListener('pointermove', (e) => {
+        if (!this.connectDrag) return;
+        this._updateConnectDrag(e);
+      });
+      window.addEventListener('pointerup', (e) => {
+        if (!this.connectDrag) return;
+        this._finishConnectDrag(e);
+      });
+
+      // Battle keyboard shortcuts (only active when battle stage is on top & no story/input active)
+      window.addEventListener('keydown', (e) => {
+        if (!this.active) return;
+        if (this.storyPlayer && this.storyPlayer.active) return;
+        const activeTag = document.activeElement && document.activeElement.tagName;
+        if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+        if (this.continueModalOpen || this.resumeModalState) return;
+
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (this.skillDrawerOpen) {
+            this.closeSkillDrawer();
+          } else {
+            this.togglePauseModal();
+          }
+          return;
+        }
+        if (this.pauseModalOpen) return;
+        if (this.mode === 'mirror') return;
+
+        if (e.key === 'a' || e.key === 'A' || e.key === ' ') {
+          e.preventDefault();
+          this.toggleAuto();
+          return;
+        }
+        if (e.key === 's' || e.key === 'S') {
+          e.preventDefault();
+          this.cycleSpeed();
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          this.cancelLastDisc();
+          return;
+        }
+        if (/^[1-5]$/.test(e.key)) {
+          e.preventDefault();
+          const idx = Number(e.key) - 1;
+          this.selectDiscByIndex(idx);
+        }
+      });
+    }
+
+    // =========================================================================
+    // Timer & Stage Helper Utilities
+    // =========================================================================
+
+    _sleep(ms) {
+      const scaled = Math.max(12, Math.round(ms / (this.speedLevel === 3 ? 3.5 : this.speedLevel === 2 ? 2.0 : 1.0)));
+      return new Promise((resolve) => {
+        const id = window.setTimeout(() => {
+          this.pendingTimers.delete(id);
+          resolve();
+        }, scaled);
+        this.pendingTimers.add(id);
+      });
+    }
+
+    _sleepRaw(ms) {
+      return new Promise((resolve) => {
+        const id = window.setTimeout(() => {
+          this.pendingTimers.delete(id);
+          resolve();
+        }, Math.max(1, ms));
+        this.pendingTimers.add(id);
+      });
+    }
+
+    _clearPendingTimers() {
+      for (const id of this.pendingTimers) {
+        window.clearTimeout(id);
+      }
+      this.pendingTimers.clear();
+    }
+
+    _setActive(isActive) {
+      this.active = Boolean(isActive);
+      this.diagnostics.active = this.active;
+      if (this.rootEl) {
+        this.rootEl.classList.toggle('hidden', !this.active);
+      }
+      document.body.classList.toggle('battle-active', this.active);
+      if (this.active) {
+        try {
+          if (this.gameFrame && typeof this.gameFrame.blur === 'function') this.gameFrame.blur();
+          if (typeof root.focus === 'function') root.focus();
+        } catch {}
+      } else {
+        this._hideTooltip();
+        this._clearFxSvg();
+      }
+    }
+
+    _setWebViewVisible(visible) {
+      if (this.stageBridge && typeof this.stageBridge.setWebViewVisible === 'function') {
+        this.stageBridge.setWebViewVisible(Boolean(visible));
+      } else if (this.gameFrame) {
+        this.gameFrame.classList.toggle('webview-hidden', !visible);
+      }
+    }
+
+    _navigateGameHash(urlOrHash) {
+      const hash = extractHashRoute(urlOrHash, '#/MyPage');
+      this.diagnostics.lastNavigatedHash = hash;
+      try {
+        const win = this.gameFrame && this.gameFrame.contentWindow;
+        if (win && win.__MAGIA_GAME_BRIDGE__ && typeof win.__MAGIA_GAME_BRIDGE__.navigateHash === 'function') {
+          win.__MAGIA_GAME_BRIDGE__.navigateHash(hash);
+          return;
+        }
+        if (win && win.location && win.location.pathname === '/magica/index.html') {
+          win.location.hash = hash;
+          return;
+        }
+      } catch {}
+      if (this.gameFrame) {
+        this.gameFrame.src = `/magica/index.html${hash}`;
+      }
+    }
+
+    _emitGameCallback(callbackName, hasArg, arg) {
+      try {
+        const win = this.gameFrame && this.gameFrame.contentWindow;
+        if (win && win.__MAGIA_GAME_BRIDGE__) {
+          if (hasArg) win.__MAGIA_GAME_BRIDGE__.emitWithArg(callbackName || 'nativeCallback', arg, 0);
+          else win.__MAGIA_GAME_BRIDGE__.emitNoArg(callbackName || 'nativeCallback', 0);
+          return true;
+        }
+      } catch {}
+      return false;
+    }
+
+    _triggerQuestRetireEvent() {
+      try {
+        const win = this.gameFrame && this.gameFrame.contentWindow;
+        if (win && win.__MAGIA_GAME_BRIDGE__ && typeof win.__MAGIA_GAME_BRIDGE__.triggerQuestRetire === 'function') {
+          win.__MAGIA_GAME_BRIDGE__.triggerQuestRetire();
+        }
+      } catch {}
+    }
+
+    async _waitForQuestBackground(timeoutMs = 5000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        try {
+          const win = this.gameFrame && this.gameFrame.contentWindow;
+          const hash = win && win.location ? String(win.location.hash || '') : '';
+          if (hash.indexOf('QuestBackground') >= 0) {
+            const $ = win.jQuery || win.$;
+            const cmdEl = win.document && win.document.getElementById('commandDiv');
+            const evs = $ && $._data && cmdEl ? $._data(cmdEl, 'events') : null;
+            if (evs && Array.isArray(evs.nativeCallback) && evs.nativeCallback.length > 0) {
+              return true;
+            }
+          }
+        } catch {}
+        await this._sleepRaw(30);
+      }
+      return false;
+    }
+
+    _playSeSafe(seKey) {
+      if (this.mediaRuntime && typeof this.mediaRuntime.playSe === 'function') {
+        void this.mediaRuntime.playSe(seKey);
+      }
+    }
+
+    _playBgmForCurrentWave() {
+      if (!this.engine || !this.mediaRuntime || typeof this.mediaRuntime.playBgm !== 'function') return;
+      const scenario = this.engine.model.rawInput.scenario || {};
+      const wave = this.engine.model.waves[this.engine.model.currentWaveIndex];
+      const track = (wave && wave.boss && scenario.bgmBoss) ? scenario.bgmBoss : (scenario.bgm || scenario.bgmBoss || '');
+      if (track) {
+        void this.mediaRuntime.playBgm(track);
+      }
+    }
+
+    // =========================================================================
+    // Save Persistence Wrappers (`start.json` & `send.json`)
+    // =========================================================================
+
+    _persistStartSave() {
+      if (!this.engine || !this.sessionMeta) return;
+      if (this.mode !== 'quest' && this.mode !== 'arena') return;
+      if (this.engine.isFinished()) return;
+      if (root.MagiaDesktop && typeof root.MagiaDesktop.writeBattleStartSave === 'function') {
+        root.MagiaDesktop.writeBattleStartSave({
+          version: 1,
+          questId: String(this.sessionMeta.questId),
+          resultUrl: this.sessionMeta.resultUrl,
+          retireUrl: this.sessionMeta.retireUrl,
+          isArena: Boolean(this.sessionMeta.isArena),
+          questLoop: Boolean(this.sessionMeta.questLoop),
+          snapshot: this.engine.serializeSaveSnapshot(),
+        });
+      }
+    }
+
+    _clearStartSave() {
+      if (root.MagiaDesktop && typeof root.MagiaDesktop.clearBattleStartSave === 'function') {
+        root.MagiaDesktop.clearBattleStartSave();
+      }
+    }
+
+    _writeSendSave(payload) {
+      if (!this.sessionMeta) return;
+      if (this.mode !== 'quest' && this.mode !== 'arena') return;
+      if (root.MagiaDesktop && typeof root.MagiaDesktop.writeBattleSendSave === 'function') {
+        root.MagiaDesktop.writeBattleSendSave({
+          version: 1,
+          questId: String(this.sessionMeta.questId),
+          resultUrl: this.sessionMeta.resultUrl,
+          retireUrl: this.sessionMeta.retireUrl,
+          isArena: Boolean(this.sessionMeta.isArena),
+          isRetire: payload && payload.failedType === 'RETIRE',
+          payload,
+        });
+      }
+    }
+
+    _clearSendSave() {
+      if (root.MagiaDesktop && typeof root.MagiaDesktop.clearBattleSendSave === 'function') {
+        root.MagiaDesktop.clearBattleSendSave();
+      }
+    }
+
+    // =========================================================================
+    // Command 271: startQuest / startArena
+    // =========================================================================
+
+    async startQuestOrArena(payload, callbacks) {
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const questId = String(data.questId || data.userQuestBattleResultId || '').trim();
+      const resultUrl = String(data.resultUrl || '/magica/index.html#/QuestResult');
+      const retireUrl = String(data.retireUrl || '/magica/index.html#/MainQuest');
+      const questLoop = Boolean(data.questLoop);
+
+      if (!questId) {
+        this.showToast('战斗启动失败：缺少 questId', true);
+        this._setWebViewVisible(true);
+        return false;
+      }
+
+      const reply = dispatchOfflineSync('POST', '/magica/api/quest/native/get', {
+        userQuestBattleResultId: questId,
+      });
+      const getResp = reply && reply.body ? reply.body : null;
+
+      if (!reply || reply.status !== 200 || !getResp || getResp.resultCode === 'error') {
+        const errCode = (getResp && getResp.errorCode) || 'quest_native_get_failed';
+        this.showToast(`战斗数据拉取失败 (${errCode})`, true);
+        this._setWebViewVisible(true);
+        this._navigateGameHash(retireUrl);
+        return false;
+      }
+
+      // Immediately deliver native/get response to WebView so FormationQuest/ArenaConfirmView
+      // writes webData into Backbone storage and navigates to #/QuestBackground.
+      if (callbacks && typeof callbacks.emitWithArg === 'function') {
+        callbacks.emitWithArg('nativeCallback', getResp, 0);
+      } else {
+        this._emitGameCallback('nativeCallback', true, getResp);
+      }
+
+      // Story-only fast path (Episode 6 / Scene0 / NONE nodes with empty waveList)
+      const isStoryOnly =
+        getResp.battleType === 'NONE' ||
+        !Array.isArray(getResp.waveList) ||
+        getResp.waveList.length === 0;
+      if (isStoryOnly) {
+        await this._waitForQuestBackground(3000);
+        const sendReply = dispatchOfflineSync('POST', '/magica/api/quest/native/result/send', {
+          userQuestBattleResultId: questId,
+          result: 'SUCCESSFUL',
+        });
+        const sendResp = sendReply && sendReply.body ? sendReply.body : { resultCode: 'success' };
+        this._emitGameCallback('nativeCallback', true, sendResp);
+        await this._sleepRaw(60);
+        this._setWebViewVisible(true);
+        this._navigateGameHash(resultUrl);
+        return true;
+      }
+
+      const api = getBattleApi();
+      const isArena =
+        getResp.battleType === 'ARENA' ||
+        getResp.battleType === 'ARENA_EVENT' ||
+        resultUrl.indexOf('ArenaResult') >= 0;
+
+      const engine = new api.BattleEngine(getResp, {
+        seed: (Date.now() ^ (Number.parseInt(questId.replace(/\D/g, '').slice(-8), 10) || 0x4d414749)) >>> 0,
+        userQuestBattleResultId: questId,
+      });
+      if (questLoop) {
+        engine.model.questLoop = true;
+      }
+
+      await this._mountBattleSession({
+        mode: isArena ? 'arena' : 'quest',
+        engine,
+        meta: {
+          questId,
+          resultUrl,
+          retireUrl,
+          isArena,
+          questLoop,
+        },
+        persistStart: true,
+      });
+      return true;
+    }
+
+    // =========================================================================
+    // Command 272: endQuest / endArena
+    // =========================================================================
+
+    endBattle() {
+      this._teardownBattle(true);
+    }
+
+    // =========================================================================
+    // Command 321: checkQuestStored (Interrupt Recovery & Pending Send Replay)
+    // =========================================================================
+
+    async checkStoredBattle(callbackName, callbacks) {
+      const cbName = (callbackName && String(callbackName).trim()) || 'saveDataCallback';
+      const emitZero = () => {
+        if (callbacks && typeof callbacks.emitNoArg === 'function') {
+          callbacks.emitNoArg(cbName, 0);
+        } else {
+          this._emitGameCallback(cbName, false, undefined);
+        }
+      };
+      const emitArg = (arg) => {
+        if (callbacks && typeof callbacks.emitWithArg === 'function') {
+          callbacks.emitWithArg(cbName, arg, 0);
+        } else {
+          this._emitGameCallback(cbName, true, arg);
+        }
+      };
+
+      // 1. Replay any pending send.json left behind by an unexpected mid-settlement exit
+      const pendingSend =
+        root.MagiaDesktop && typeof root.MagiaDesktop.getBattleSendSave === 'function'
+          ? root.MagiaDesktop.getBattleSendSave()
+          : null;
+      if (pendingSend && pendingSend.payload && pendingSend.payload.userQuestBattleResultId) {
+        const res = dispatchOfflineSync('POST', '/magica/api/quest/native/result/send', pendingSend.payload);
+        if (res && res.status === 200) {
+          this._clearSendSave();
+          this._clearStartSave();
+        }
+      }
+
+      // 2. Check start.json for an interrupted battle snapshot
+      const startJson =
+        root.MagiaDesktop && typeof root.MagiaDesktop.getBattleStartSave === 'function'
+          ? root.MagiaDesktop.getBattleStartSave()
+          : null;
+
+      if (!startJson || !startJson.questId || !startJson.snapshot) {
+        emitZero();
+        return false;
+      }
+
+      const questId = String(startJson.questId);
+      const checkReply = dispatchOfflineSync('POST', '/magica/api/quest/native/resume/check', {
+        userQuestBattleResultId: questId,
+      });
+      const resumeResp = checkReply && checkReply.body ? checkReply.body : null;
+
+      if (!checkReply || checkReply.status !== 200 || !resumeResp || resumeResp.resultCode === 'error') {
+        this._clearStartSave();
+        emitZero();
+        return false;
+      }
+
+      // Valid interrupted battle! Open Resume Confirmation Modal on #battleStageLayer
+      const snap = startJson.snapshot;
+      const title =
+        (snap && snap.input && snap.input.scenario && snap.input.scenario.title) ||
+        `战斗 #${questId}`;
+      const waveIdx = Number(snap.currentWaveIndex || 0) + 1;
+      const totalWaves = Array.isArray(snap.input && snap.input.waveList) ? snap.input.waveList.length : 1;
+      const turnNum = Number(snap.totalTurn || 0);
+
+      this._setActive(true);
+      this.els.arena.classList.add('hidden');
+      this.els.bottomDeck.classList.add('hidden');
+      this.els.mirrorEl.classList.add('hidden');
+      this.els.title.textContent = '检测到中断战斗存档';
+      this.els.wavePill.textContent = `WAVE ${waveIdx}/${totalWaves}`;
+      this.els.turnPill.textContent = `TURN ${turnNum}`;
+
+      this.diagnostics.resumeModalOpen = true;
+      const decision = await new Promise((resolve) => {
+        this.resumeModalState = { resolve };
+        this.els.modalBackdrop.innerHTML =
+          '<div class="battle-modal-card">' +
+          '  <div class="battle-modal-title">发现未完成的战斗记录</div>' +
+          '  <div class="battle-modal-body">' +
+          `    关卡：<strong>${escapeHtml(title)}</strong><br/>` +
+          `    进度：WAVE ${waveIdx}/${totalWaves} · 第 ${turnNum} 回合<br/>` +
+          '    是否从断点位置恢复继续战斗？' +
+          '  </div>' +
+          '  <div class="battle-modal-actions">' +
+          '    <button id="battleResumeAbandonBtn" type="button" class="battle-modal-btn danger">放弃战斗</button>' +
+          '    <button id="battleResumeContinueBtn" type="button" class="battle-modal-btn primary">继续战斗</button>' +
+          '  </div>' +
+          '</div>';
+        this.els.modalBackdrop.classList.remove('hidden');
+
+        this.els.modalBackdrop.querySelector('#battleResumeContinueBtn').onclick = () => {
+          this.chooseResume('continue');
+        };
+        this.els.modalBackdrop.querySelector('#battleResumeAbandonBtn').onclick = () => {
+          this.chooseResume('abandon');
+        };
+      });
+
+      this.diagnostics.resumeModalOpen = false;
+      this.els.modalBackdrop.classList.add('hidden');
+      this.els.modalBackdrop.innerHTML = '';
+
+      if (decision === 'continue') {
+        emitArg(resumeResp);
+        const api = getBattleApi();
+        const engine = api.BattleEngine.fromSaveSnapshot(snap, {
+          userQuestBattleResultId: questId,
+        });
+        const isArena = Boolean(startJson.isArena) || engine.model.isArena();
+        const resultUrl =
+          startJson.resultUrl ||
+          (isArena ? '/magica/index.html#/ArenaResult' : '/magica/index.html#/QuestResult');
+        const retireUrl =
+          startJson.retireUrl ||
+          (isArena ? '/magica/index.html#/ArenaFreeRank' : '/magica/index.html#/MainQuest');
+
+        await this._mountBattleSession({
+          mode: isArena ? 'arena' : 'quest',
+          engine,
+          meta: {
+            questId,
+            resultUrl,
+            retireUrl,
+            isArena,
+            questLoop: Boolean(startJson.questLoop),
+            resumed: true,
+          },
+          persistStart: true,
+        });
+        return true;
+      }
+
+      // Abandon path: handle heart/group battle recoveryEpoch vs normal/arena abandon
+      const isHeart =
+        questId.startsWith('offline-heart-') ||
+        (snap && snap.input && snap.input.battleType === 'GROUP_BATTLE_EVENT');
+      const abandonBody = { userQuestBattleResultId: questId, confirm: true };
+      if (isHeart) {
+        const rc = dispatchOfflineSync('POST', '/magica/api/quest/native/recovery/check', {});
+        const epoch = rc && rc.body && rc.body.pendingBattle && rc.body.pendingBattle.recoveryEpoch;
+        if (typeof epoch === 'number' && epoch >= 1) {
+          abandonBody.recoveryEpoch = epoch;
+        }
+      }
+      dispatchOfflineSync('POST', '/magica/api/quest/native/recovery/abandon', abandonBody);
+      this._clearStartSave();
+      this._teardownBattle(true);
+      emitZero();
+      return false;
+    }
+
+    chooseResume(action) {
+      if (!this.resumeModalState) return false;
+      const fn = this.resumeModalState.resolve;
+      this.resumeModalState = null;
+      fn(action === 'continue' ? 'continue' : 'abandon');
+      return true;
+    }
+
+    // =========================================================================
+    // Command 275: startQuestReplay
+    // =========================================================================
+
+    async startReplay(payload, callbacks) {
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const replayId = String(data.replayId || data.userQuestBattleReplayId || '').trim();
+      const resultUrl = data.resultUrl ? String(data.resultUrl) : '';
+
+      const finishReplay = () => {
+        this._teardownBattle(true);
+        if (callbacks && typeof callbacks.emitNoArg === 'function') {
+          callbacks.emitNoArg('nativeCallback', 0);
+        } else {
+          this._emitGameCallback('nativeCallback', false, undefined);
+        }
+        this._setWebViewVisible(true);
+        if (resultUrl) {
+          this._navigateGameHash(resultUrl);
+        }
+      };
+
+      if (!replayId) {
+        this.showToast('回放数据为空，已返回上一页。');
+        finishReplay();
+        return false;
+      }
+
+      const reply = dispatchOfflineSync('POST', '/magica/api/quest/getReplayData', { replayId });
+      const body = reply && reply.body ? reply.body : null;
+      const replayNative =
+        body && body.waveList && Array.isArray(body.waveList) && body.waveList.length > 0
+          ? body
+          : body && body.replayData && Array.isArray(body.replayData.waveList)
+            ? body.replayData
+            : null;
+
+      if (!replayNative) {
+        this.showToast('未找到可播放的战斗回放数据，已安全退出。');
+        finishReplay();
+        return false;
+      }
+
+      const api = getBattleApi();
+      const engine = new api.BattleEngine(replayNative, {
+        seed: 275275,
+        userQuestBattleResultId: replayId,
+      });
+
+      await this._mountBattleSession({
+        mode: 'replay',
+        engine,
+        meta: {
+          questId: replayId,
+          resultUrl,
+          retireUrl: resultUrl,
+          isArena: engine.model.isArena(),
+          onCustomFinish: finishReplay,
+        },
+        persistStart: false,
+      });
+      this.setAuto(true);
+      return true;
+    }
+
+    // =========================================================================
+    // Command 1005: startMirrorBattle (Act 2 Mirror Story Replay, no result/send)
+    // =========================================================================
+
+    async startMirrorBattle(payload, callbacks) {
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const resultUrl = String(data.resultUrl || '/magica/index.html#/StoryCollection');
+      const retireUrl = String(data.retireUrl || resultUrl);
+
+      let mirrorCfg = {
+        game_clear: 6,
+        game_over: 6,
+        voice_list: [],
+        bgm: 'bgm22_battle01',
+      };
+      try {
+        const res = await fetch('/_battle/api/prologue?index=mirror', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && json.ok && json.data) {
+            mirrorCfg = Object.assign(mirrorCfg, json.data);
+          }
+        }
+      } catch {}
+
+      this._teardownBattle(false);
+      this.sessionSeq += 1;
+      this.mode = 'mirror';
+      this.diagnostics.mode = 'mirror';
+      this.diagnostics.questId = 'chapter2_mirror_battle';
+      this.diagnostics.sessionsStarted += 1;
+
+      const targetHits = Math.max(1, Number(mirrorCfg.game_clear) || 6);
+      this.mirrorState = {
+        hits: 0,
+        targetHits,
+        voices: Array.isArray(mirrorCfg.voice_list) ? mirrorCfg.voice_list : [],
+        resultUrl,
+        retireUrl,
+        callbacks,
+      };
+
+      this._setActive(true);
+      this.els.arena.classList.add('hidden');
+      this.els.bottomDeck.classList.add('hidden');
+      this.els.mirrorEl.classList.remove('hidden');
+      this.els.skipPrologueBtn.classList.add('hidden');
+      this.els.skillDrawerBtn.classList.add('hidden');
+      this.els.autoBtn.classList.add('hidden');
+      this.els.speedBtn.classList.add('hidden');
+      this.els.title.textContent = '第二部 · 镜界决战回放';
+      this.els.wavePill.textContent = 'MIRROR BATTLE';
+      this.els.turnPill.textContent = `0 / ${targetHits}`;
+      this.els.chargePill.classList.add('hidden');
+      this.els.modePill.textContent = '剧情回放';
+      this.els.modePill.classList.remove('hidden');
+
+      if (mirrorCfg.bgm && this.mediaRuntime && typeof this.mediaRuntime.playBgm === 'function') {
+        void this.mediaRuntime.playBgm(mirrorCfg.bgm);
+      }
+
+      this._renderMirrorStage();
+      return true;
+    }
+
+    _renderMirrorStage() {
+      const st = this.mirrorState;
+      if (!st || !this.els.mirrorEl) return;
+      this.els.turnPill.textContent = `${st.hits} / ${st.targetHits}`;
+      const pct = Math.min(100, Math.round((st.hits / st.targetHits) * 100));
+      const done = st.hits >= st.targetHits;
+
+      this.els.mirrorEl.innerHTML =
+        '<div class="battle-mirror-emblem">✦</div>' +
+        '<div style="font-size:20px;font-weight:700;color:#ffe49f;">无限镜界 · 第二部终局战斗回放</div>' +
+        `<div style="font-size:13px;color:#d6c8eb;">击破进度：${st.hits} / ${st.targetHits} (${pct}%)</div>` +
+        '<div style="width:420px;height:10px;border-radius:5px;background:rgba(255,255,255,0.12);overflow:hidden;border:1px solid rgba(255,255,255,0.28);">' +
+        `  <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#68c7ff,#f69cff);transition:width 0.2s;"></div>` +
+        '</div>' +
+        '<div class="battle-modal-actions">' +
+        (done
+          ? '<button id="battleMirrorDoneBtn" type="button" class="battle-modal-btn primary">完成并返回</button>'
+          : '<button id="battleMirrorHitBtn" type="button" class="battle-modal-btn primary">发动连携攻击</button>') +
+        '  <button id="battleMirrorSkipBtn" type="button" class="battle-modal-btn secondary">跳过 / 退出</button>' +
+        '</div>';
+
+      const finishTo = (url) => {
+        this._teardownBattle(true);
+        this._setWebViewVisible(true);
+        this._navigateGameHash(url);
+      };
+
+      const hitBtn = this.els.mirrorEl.querySelector('#battleMirrorHitBtn');
+      if (hitBtn) {
+        hitBtn.onclick = () => {
+          st.hits += 1;
+          this._playSeSafe('1004');
+          const voice = st.voices[(st.hits - 1) % Math.max(1, st.voices.length)];
+          if (voice && this.mediaRuntime && typeof this.mediaRuntime.playVoice === 'function') {
+            void this.mediaRuntime.playVoice(voice);
+          }
+          if (st.hits >= st.targetHits) {
+            this._renderMirrorStage();
+            this._showBanner('MIRROR CLEAR!', 'combo-PUELLA', 900);
+          } else {
+            this._renderMirrorStage();
+          }
+        };
+      }
+      const doneBtn = this.els.mirrorEl.querySelector('#battleMirrorDoneBtn');
+      if (doneBtn) doneBtn.onclick = () => finishTo(st.resultUrl);
+      const skipBtn = this.els.mirrorEl.querySelector('#battleMirrorSkipBtn');
+      if (skipBtn) skipBtn.onclick = () => finishTo(st.retireUrl);
+    }
+
+    // =========================================================================
+    // Command 331: Real Prologue Battle (`prologueBattle1..3.json`)
+    // =========================================================================
+
+    async startPrologueBattle(index, opts) {
+      const idx = Number(index) || 1;
+      const onComplete = (opts && opts.onComplete) || (() => {});
+
+      let rawBattle = null;
+      try {
+        const res = await fetch(`/_battle/api/prologue?index=${encodeURIComponent(String(idx))}`, {
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && json.ok && json.data) {
+            rawBattle = json.data;
+          }
+        }
+      } catch {}
+
+      if (!rawBattle || !Array.isArray(rawBattle.waveList) || rawBattle.waveList.length === 0) {
+        onComplete({ skipped: true, reason: 'missing_prologue_battle' });
+        return false;
+      }
+
+      const api = getBattleApi();
+      const engine = new api.BattleEngine(rawBattle, {
+        seed: 331000 + idx,
+        userQuestBattleResultId: `prologue-${idx}`,
+      });
+
+      await this._mountBattleSession({
+        mode: 'prologue',
+        engine,
+        meta: {
+          questId: `prologue-${idx}`,
+          prologueIndex: idx,
+          resultUrl: '',
+          retireUrl: '',
+          isArena: false,
+          onCustomFinish: (res) => {
+            this._teardownBattle(true);
+            onComplete(res || { skipped: false });
+          },
+        },
+        persistStart: false,
+      });
+      return true;
+    }
+
+    skipPrologueBattle() {
+      if (!this.active || this.mode !== 'prologue') return false;
+      const cb = this.sessionMeta && this.sessionMeta.onCustomFinish;
+      this._teardownBattle(true);
+      if (typeof cb === 'function') cb({ skipped: true });
+      return true;
+    }
+
+    // =========================================================================
+    // Mount & Teardown Battle Session
+    // =========================================================================
+
+    async _mountBattleSession({ mode, engine, meta, persistStart }) {
+      this._teardownBattle(false);
+      const seq = ++this.sessionSeq;
+
+      this.mode = mode;
+      this.engine = engine;
+      this.sessionMeta = meta;
+      this.autoEnabled = false;
+      this.isAnimating = false;
+      this.isSettling = false;
+      this.skillDrawerOpen = false;
+      this.pauseModalOpen = false;
+      this.continueModalOpen = false;
+      this.playedStoryIds.clear();
+      this.actingUid = null;
+      this.hitUids.clear();
+
+      this.diagnostics.mode = mode;
+      this.diagnostics.questId = meta.questId || null;
+      this.diagnostics.lastResult = null;
+      this.diagnostics.lastFailedType = null;
+      this.diagnostics.sessionsStarted += 1;
+
+      this._setActive(true);
+      this.els.arena.classList.remove('hidden');
+      this.els.bottomDeck.classList.remove('hidden');
+      this.els.mirrorEl.classList.add('hidden');
+      this.els.chargePill.classList.remove('hidden');
+      this.els.skillDrawerBtn.classList.remove('hidden');
+      this.els.autoBtn.classList.remove('hidden');
+      this.els.speedBtn.classList.remove('hidden');
+      this.els.skipPrologueBtn.classList.toggle('hidden', mode !== 'prologue');
+
+      if (mode === 'prologue') {
+        this.els.modePill.textContent = `序章战斗 ${meta.prologueIndex || 1}/3`;
+        this.els.modePill.classList.remove('hidden');
+      } else if (mode === 'arena') {
+        this.els.modePill.textContent = '镜层 ARENA';
+        this.els.modePill.classList.remove('hidden');
+      } else if (mode === 'replay') {
+        this.els.modePill.textContent = '战斗回放';
+        this.els.modePill.classList.remove('hidden');
+      } else {
+        this.els.modePill.classList.add('hidden');
+      }
+
+      this._syncShadowsFromLiveModel();
+      if (persistStart) {
+        this._persistStartSave();
+      }
+      await this._resolveCurrentWaveAssets();
+      if (seq !== this.sessionSeq) return;
+
+      this._playBgmForCurrentWave();
+      this._renderAll();
+
+      // Play initial wave story if configured (not on resumed turn > 0)
+      const wave = this.engine.model.waves[this.engine.model.currentWaveIndex];
+      if (wave && wave.storyId && !meta.resumed && mode !== 'replay') {
+        await this._playMidBattleStories([wave.storyId], seq);
+      }
+
+      if (this.engine.isFinished() && seq === this.sessionSeq) {
+        await this._handleBattleFinished(seq);
+      }
+    }
+
+    _teardownBattle(hideLayer) {
+      this.sessionSeq += 1;
+      this._clearPendingTimers();
+      this.connectDrag = null;
+      this.mirrorState = null;
+      this.autoEnabled = false;
+      this.isAnimating = false;
+      this.isSettling = false;
+      this.skillDrawerOpen = false;
+      this.pauseModalOpen = false;
+      this.continueModalOpen = false;
+      if (this.resumeModalState) {
+        this.resumeModalState = null;
+      }
+      this.diagnostics.autoEnabled = false;
+      this.diagnostics.isAnimating = false;
+      this.diagnostics.resumeModalOpen = false;
+      this.diagnostics.continueModalOpen = false;
+      this.engine = null;
+      this.sessionMeta = null;
+      this.mode = null;
+      this.shadowByUid.clear();
+      this.actingUid = null;
+      this.hitUids.clear();
+
+      if (this.els) {
+        this.els.skillDrawer.classList.add('hidden');
+        this.els.modalBackdrop.classList.add('hidden');
+        this.els.modalBackdrop.innerHTML = '';
+        this.els.banner.classList.add('hidden');
+        this.els.popupsLayer.innerHTML = '';
+        this._clearFxSvg();
+      }
+      if (hideLayer) {
+        this._setActive(false);
+      }
+    }
+
+    // =========================================================================
+    // Asset Probing (Zero 404 Console Errors)
+    // =========================================================================
+
+    _unitArtKey(unit, kind) {
+      return `${unit.cardId || ''}:${unit.charId || ''}:${unit.miniCharId || ''}:${kind}`;
+    }
+
+    async _resolveCurrentWaveAssets() {
+      if (!this.engine) return;
+      const wave = this.engine.model.waves[this.engine.model.currentWaveIndex];
+      const fieldId = wave && wave.field ? String(wave.field) : '';
+      const tokens = [];
+      for (const u of this.engine.model.playerCamp.getBodyUnits()) {
+        tokens.push(this._unitArtKey(u, 'face'));
+      }
+      for (const u of this.engine.model.enemyCamp.getBodyUnits()) {
+        tokens.push(this._unitArtKey(u, 'enemy'));
+      }
+      const qp = new URLSearchParams();
+      if (fieldId) qp.set('bg', fieldId);
+      if (tokens.length > 0) qp.set('units', tokens.join(','));
+
+      try {
+        const res = await fetch(`/_battle/api/resolve-assets?${qp.toString()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          this.bgUrl = json.bgUrl || null;
+          if (json.units && typeof json.units === 'object') {
+            for (const [k, v] of Object.entries(json.units)) {
+              this.unitArtMap.set(k, v || null);
+            }
+          }
+        }
+      } catch {
+        this.bgUrl = null;
+      }
+
+      if (this.bgUrl) {
+        this.els.bgImg.src = this.bgUrl;
+        this.els.bgImg.classList.remove('hidden');
+      } else {
+        this.els.bgImg.removeAttribute('src');
+        this.els.bgImg.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // Shadow State Management
+    // =========================================================================
+
+    _syncShadowsFromLiveModel() {
+      if (!this.engine) return;
+      this.shadowByUid.clear();
+      for (const u of this.engine.model.playerCamp.getBodyUnits()) {
+        this.shadowByUid.set(u.uniqueId, u.toShadowSnapshot());
+      }
+      for (const u of this.engine.model.enemyCamp.getBodyUnits()) {
+        this.shadowByUid.set(u.uniqueId, u.toShadowSnapshot());
+      }
+    }
+
+    _applySnapshotsToShadow(snapshots) {
+      if (!Array.isArray(snapshots)) return;
+      for (const snap of snapshots) {
+        if (snap && snap.isBody) {
+          this.shadowByUid.set(snap.uniqueId, snap);
+        }
+      }
+    }
+
+    // =========================================================================
+    // Rendering (Header, 3x3 Enemy & Player Grids, Disc Hand, Magia, Skill Drawer)
+    // =========================================================================
+
+    _renderAll() {
+      if (!this.engine) return;
+      const st = this.engine.getBattleState();
+      const scenario = this.engine.model.rawInput.scenario || {};
+      const titleText =
+        [scenario.title, scenario.titleExtend].filter(Boolean).join(' · ') ||
+        (this.mode === 'arena' ? '镜层对战' : '战术战斗');
+
+      this.els.title.textContent = titleText;
+      this.els.wavePill.textContent = `WAVE ${st.waveIndex + 1}/${st.totalWaves}`;
+      const limitStr = this.engine.model.limitTurn > 0 ? `/${this.engine.model.limitTurn}` : '';
+      this.els.turnPill.textContent = `TURN ${st.totalTurn + (this.isAnimating ? 0 : 1)}${limitStr}`;
+      this.els.chargePill.textContent = `⚡ Charge ×${st.playerChargeCount}`;
+
+      this.els.autoBtn.classList.toggle('active', this.autoEnabled);
+      this.els.autoBtn.textContent = this.autoEnabled ? 'AUTO ON' : 'AUTO';
+      this.els.speedBtn.textContent = `${this.speedLevel}x`;
+
+      this.diagnostics.waveIndex = st.waveIndex;
+      this.diagnostics.totalWaves = st.totalWaves;
+      this.diagnostics.totalTurn = st.totalTurn;
+      this.diagnostics.autoEnabled = this.autoEnabled;
+      this.diagnostics.speedLevel = this.speedLevel;
+      this.diagnostics.isAnimating = this.isAnimating;
+
+      this._renderEnemyGrid();
+      this._renderPlayerGrid();
+      this._renderMagiaBar();
+      this._renderDiscHand();
+
+      if (this.skillDrawerOpen) {
+        this._renderSkillDrawer();
+      }
+    }
+
+    _renderEnemyGrid() {
+      const grid = this.els.enemyGrid;
+      if (!grid || !this.engine) return;
+      grid.innerHTML = '';
+
+      const enemyCamp = this.engine.model.enemyCamp;
+      const lockedPos = this.engine.getLockedTargetPos();
+      const bodies = enemyCamp.getBodyUnits();
+      const occupiedPositions = new Set();
+
+      let livingCount = 0;
+      let multiBossCount = 0;
+
+      for (const body of bodies) {
+        const snap = this.shadowByUid.get(body.uniqueId) || body.toShadowSnapshot();
+        if (!snap.isDead) livingCount += 1;
+
+        const allCells = [body, ...(body.partUnits || [])];
+        let minR = 2;
+        let maxR = 0;
+        let minC = 2;
+        let maxC = 0;
+        const posList = [];
+        for (const cell of allCells) {
+          const r = Math.floor((cell.pos - 1) / 3);
+          const c = (cell.pos - 1) % 3;
+          if (r < minR) minR = r;
+          if (r > maxR) maxR = r;
+          if (c < minC) minC = c;
+          if (c > maxC) maxC = c;
+          occupiedPositions.add(cell.pos);
+          posList.push(cell.pos);
+        }
+        const isMultiPart = posList.length > 1;
+        if (isMultiPart) multiBossCount += 1;
+        const isLocked = lockedPos !== null && posList.includes(lockedPos);
+
+        const card = this._createUnitCardEl(body, snap, {
+          side: 'enemy',
+          isLocked,
+          isMultiPart,
+          posList,
+          minR,
+          maxR,
+          minC,
+          maxC,
+          lockedPos,
+        });
+        card.style.gridRow = `${minR + 1} / ${maxR + 2}`;
+        card.style.gridColumn = `${minC + 1} / ${maxC + 2}`;
+        grid.appendChild(card);
+      }
+
+      // Fill unoccupied enemy cells with subtle 3x3 tactical placeholders
+      for (let pos = 1; pos <= 9; pos++) {
+        if (occupiedPositions.has(pos)) continue;
+        const r = Math.floor((pos - 1) / 3);
+        const c = (pos - 1) % 3;
+        const empty = document.createElement('div');
+        empty.className = 'battle-cell-empty';
+        empty.style.gridRow = String(r + 1);
+        empty.style.gridColumn = String(c + 1);
+        empty.textContent = String(pos);
+        grid.appendChild(empty);
+      }
+
+      this.els.enemyCountLabel.textContent = `存活 ${livingCount} / ${bodies.length}`;
+      this.diagnostics.enemyCount = livingCount;
+      this.diagnostics.bossMultiPartCount = multiBossCount;
+    }
+
+    _renderPlayerGrid() {
+      const grid = this.els.playerGrid;
+      if (!grid || !this.engine) return;
+      grid.innerHTML = '';
+
+      const playerCamp = this.engine.model.playerCamp;
+      const bodies = playerCamp.getBodyUnits();
+      const occupiedPositions = new Set();
+      let livingCount = 0;
+
+      for (const body of bodies) {
+        const snap = this.shadowByUid.get(body.uniqueId) || body.toShadowSnapshot();
+        if (!snap.isDead) livingCount += 1;
+        occupiedPositions.add(body.pos);
+
+        const r = Math.floor((body.pos - 1) / 3);
+        const c = (body.pos - 1) % 3;
+        const card = this._createUnitCardEl(body, snap, {
+          side: 'player',
+          isLocked: false,
+          isMultiPart: false,
+          posList: [body.pos],
+          minR: r,
+          maxR: r,
+          minC: c,
+          maxC: c,
+          lockedPos: null,
+        });
+        card.style.gridRow = String(r + 1);
+        card.style.gridColumn = String(c + 1);
+        grid.appendChild(card);
+      }
+
+      for (let pos = 1; pos <= 9; pos++) {
+        if (occupiedPositions.has(pos)) continue;
+        const r = Math.floor((pos - 1) / 3);
+        const c = (pos - 1) % 3;
+        const empty = document.createElement('div');
+        empty.className = 'battle-cell-empty';
+        empty.style.gridRow = String(r + 1);
+        empty.style.gridColumn = String(c + 1);
+        empty.textContent = String(pos);
+        grid.appendChild(empty);
+      }
+
+      this.els.playerCountLabel.textContent = `存活 ${livingCount} / ${bodies.length}`;
+      this.diagnostics.playerCount = livingCount;
+    }
+
+    _createUnitCardEl(unit, snap, opts) {
+      const align = ALIGN_META[snap.align] || ALIGN_META[0];
+      const hpPct = snap.maxHp > 0 ? Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100)) : 0;
+      const barrierPct =
+        snap.maxHp > 0 && snap.barrierHp > 0
+          ? Math.max(4, Math.min(100, (snap.barrierHp / snap.maxHp) * 100))
+          : 0;
+      const mpMax = snap.maxMp > 0 ? snap.maxMp : 1000;
+      const isDoppelTier = snap.mp >= 1000;
+      const mpPct = isDoppelTier
+        ? Math.min(100, ((snap.mp - 1000) / Math.max(1000, mpMax - 1000)) * 100 || 100)
+        : Math.min(100, (snap.mp / 1000) * 100);
+
+      const card = document.createElement('div');
+      card.className = `battle-unit-card side-${opts.side}`;
+      card.dataset.uid = String(unit.uniqueId);
+      card.dataset.pos = String(unit.pos);
+      card.dataset.side = opts.side;
+      if (opts.isLocked) card.classList.add('is-locked');
+      if (opts.isMultiPart) card.classList.add('boss-multi');
+      if (snap.isDead) card.classList.add('is-dead');
+      if (this.actingUid === unit.uniqueId) card.classList.add('is-acting');
+      if (this.hitUids.has(unit.uniqueId)) card.classList.add('is-hit');
+
+      const artKind = opts.side === 'enemy' ? 'enemy' : 'face';
+      const artUrl = this.unitArtMap.get(this._unitArtKey(unit, artKind)) || null;
+      const shortInitial = (unit.name || '?').slice(0, 2);
+
+      const roleTags = [];
+      if (opts.side === 'player' && unit.leader) roleTags.push('<span class="battle-role-tag">队长</span>');
+      if (opts.side === 'player' && unit.helper) roleTags.push('<span class="battle-role-tag helper">助战</span>');
+      if (opts.side === 'enemy' && (unit.bossType > 0 || opts.isMultiPart)) {
+        const spanW = opts.maxC - opts.minC + 1;
+        const spanH = opts.maxR - opts.minR + 1;
+        const tag = opts.isMultiPart ? `BOSS ${spanW}×${spanH}` : 'BOSS';
+        roleTags.push(`<span class="battle-role-tag boss">${tag}</span>`);
+      }
+
+      // Collect status badges from active ArtActs / barrier / buffs
+      const chips = this._buildUnitStatusChips(unit, snap);
+
+      const cpHtml =
+        opts.side === 'player'
+          ? `<div class="battle-cp-pips ${snap.cp >= 3 ? 'full' : ''}" title="Connect 充能 ${snap.cp}/3">` +
+            [1, 2, 3]
+              .map((i) => `<span class="battle-cp-pip ${snap.cp >= i ? 'on' : ''}"></span>`)
+              .join('') +
+            '</div>'
+          : '';
+
+      const mpDisplay =
+        snap.maxMp > 0
+          ? `<div class="battle-bar-row">` +
+            `  <div class="battle-bar-track"><div class="battle-bar-fill mp ${isDoppelTier ? 'doppel' : ''}" style="width:${mpPct.toFixed(1)}%"></div></div>` +
+            `  <span class="battle-bar-val">MP ${Math.floor(snap.mp / 10)}</span>` +
+            `</div>`
+          : '';
+
+      card.innerHTML =
+        (opts.isLocked ? '<div class="battle-lock-reticle">TARGET</div>' : '') +
+        '<div class="battle-unit-top">' +
+        `  <div class="battle-unit-avatar" style="background:${align.color}33;border-color:${align.color};">` +
+        (artUrl ? `<img src="${escapeHtml(artUrl)}" alt="" />` : `<span>${escapeHtml(shortInitial)}</span>`) +
+        `    <span class="battle-align-badge align-${align.key}">${align.label}</span>` +
+        '  </div>' +
+        '  <div class="battle-unit-meta">' +
+        '    <div class="battle-unit-name-row">' +
+        `      <span class="battle-unit-name">${escapeHtml(unit.name || `Unit ${unit.cardId}`)}</span>` +
+        roleTags.join('') +
+        '    </div>' +
+        '    <div class="battle-gauges">' +
+        '      <div class="battle-bar-row">' +
+        '        <div class="battle-bar-track">' +
+        `          <div class="battle-bar-fill hp ${opts.side === 'enemy' ? 'enemy' : ''} ${hpPct <= 25 ? 'low' : ''}" style="width:${hpPct.toFixed(1)}%"></div>` +
+        (barrierPct > 0 ? `<div class="battle-bar-fill barrier" style="width:${barrierPct.toFixed(1)}%"></div>` : '') +
+        '        </div>' +
+        `        <span class="battle-bar-val">${formatNum(snap.hp)} (${Math.round(hpPct)}%)</span>` +
+        '      </div>' +
+        mpDisplay +
+        '    </div>' +
+        '  </div>' +
+        '</div>' +
+        '<div class="battle-unit-bottom">' +
+        cpHtml +
+        `<div class="battle-status-row">${chips.join('')}</div>` +
+        '</div>';
+
+      // Multi-part Boss sub-cell hit zones so players can lock any occupied Blast cell
+      if (opts.isMultiPart) {
+        const spanW = opts.maxC - opts.minC + 1;
+        const spanH = opts.maxR - opts.minR + 1;
+        const overlay = document.createElement('div');
+        overlay.className = 'battle-boss-cells';
+        overlay.style.gridTemplateColumns = `repeat(${spanW}, 1fr)`;
+        overlay.style.gridTemplateRows = `repeat(${spanH}, 1fr)`;
+        for (let r = opts.minR; r <= opts.maxR; r++) {
+          for (let c = opts.minC; c <= opts.maxC; c++) {
+            const p = r * 3 + c + 1;
+            const sub = document.createElement('div');
+            sub.className = 'battle-boss-subcell';
+            if (opts.posList.includes(p)) {
+              sub.dataset.hitPos = String(p);
+              if (opts.lockedPos === p) sub.classList.add('is-locked-cell');
+              sub.innerHTML = `<span class="battle-boss-subcell-tag">#${p}</span>`;
+              sub.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (!this.engine || this.isAnimating || snap.isDead) return;
+                this.engine.setLockedTarget(p);
+                this._playSeSafe('1002');
+                this._renderEnemyGrid();
+              });
+            }
+            overlay.appendChild(sub);
+          }
+        }
+        card.appendChild(overlay);
+      }
+
+      // Click handlers: lock enemy target OR open player active skills
+      card.addEventListener('click', () => {
+        if (!this.engine || this.isAnimating || snap.isDead) return;
+        if (opts.side === 'enemy') {
+          this.engine.setLockedTarget(unit.pos);
+          this._playSeSafe('1002');
+          this._renderEnemyGrid();
+        } else if (unit.getActiveMemorias().length > 0) {
+          this.openSkillDrawer(unit.pos);
+        }
+      });
+
+      // Rich Hover Tooltip
+      card.addEventListener('mouseenter', (e) => this._showUnitTooltip(unit, snap, e));
+      card.addEventListener('mousemove', (e) => this._positionTooltip(e));
+      card.addEventListener('mouseleave', () => this._hideTooltip());
+
+      return card;
+    }
+
+    _buildUnitStatusChips(unit, snap) {
+      const chips = [];
+      if (snap.barrierHp > 0) {
+        chips.push(`<span class="battle-status-chip barrier">盾${formatNum(snap.barrierHp)}</span>`);
+      }
+      const seen = new Set();
+      for (const act of unit.artActs || []) {
+        if (act.isRemoved || act.isInvalid) continue;
+        const b = act.artBase;
+        let label = '';
+        let cls = 'buff';
+        if (b.condition && b.condition.name && b.condition.name !== 'NONE') {
+          label = CONDITION_LABEL_MAP[b.condition.name] || b.condition.name;
+          cls = b.condition.kind === 1 ? 'bad' : 'buff';
+        } else if (b.buffObject > 0) {
+          label = `${BUFF_LABEL_MAP[b.buffObject] || 'Buff'}↑`;
+          cls = 'buff';
+        } else if (b.debuffObject > 0) {
+          label = `${BUFF_LABEL_MAP[b.debuffObject] || 'Debuff'}↓`;
+          cls = 'debuff';
+        }
+        if (!label || seen.has(`${cls}:${label}`)) continue;
+        seen.add(`${cls}:${label}`);
+        chips.push(`<span class="battle-status-chip ${cls}">${escapeHtml(label)}</span>`);
+        if (chips.length >= 4) break;
+      }
+      if (seen.size > 4) {
+        chips.push(`<span class="battle-status-chip buff">+${seen.size - 4}</span>`);
+      }
+      return chips;
+    }
+
+    _renderMagiaBar() {
+      const bar = this.els.magiaBar;
+      if (!bar || !this.engine) return;
+      bar.innerHTML = '';
+
+      const selected = this.engine.getSelectedCommands();
+      const consumeDoppelMp = this.engine.model.consumeDoppelMp || 1500;
+      let anyReady = false;
+
+      for (const u of this.engine.model.playerCamp.getBodyUnits()) {
+        if (u.isDead) continue;
+        const canDoppel = u.canCastDoppel(consumeDoppelMp);
+        const canMagia = u.canCastMagia();
+        if (!canDoppel && !canMagia) continue;
+        anyReady = true;
+
+        const isSelected = selected.some(
+          (c) => (c.kind === 'MAGIA' || c.kind === 'DOPPEL') && c.casterPos === u.pos
+        );
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `battle-magia-btn ${canDoppel ? 'doppel' : ''} ${isSelected ? 'selected' : ''}`;
+        const skillName = canDoppel
+          ? (u.doppelSkill && u.doppelSkill.name) || 'Doppel'
+          : (u.magiaSkill && u.magiaSkill.name) || 'Magia';
+        btn.textContent = `${canDoppel ? '✦ DOPPEL' : '★ MAGIA'} · ${u.name} (${skillName})`;
+        btn.onclick = () => {
+          if (this.isAnimating || this.autoEnabled) return;
+          if (isSelected) {
+            const idx = selected.findIndex(
+              (c) => (c.kind === 'MAGIA' || c.kind === 'DOPPEL') && c.casterPos === u.pos
+            );
+            if (idx >= 0) this.engine.cancelDisc(idx);
+            this._renderAll();
+            return;
+          }
+          const ok = canDoppel
+            ? this.engine.selectDoppel(u.pos, this.engine.getLockedTargetPos() ?? undefined)
+            : this.engine.selectMagia(u.pos, this.engine.getLockedTargetPos() ?? undefined);
+          if (ok) {
+            this._playSeSafe('1004');
+            this._afterCommandSelected();
+          }
+        };
+        bar.appendChild(btn);
+      }
+
+      if (!anyReady) {
+        const hint = document.createElement('span');
+        hint.style.cssText = 'font-size:11px;color:#b8a7cc;';
+        hint.textContent = '提示：点选 3 枚行动盘出击 · 满 3 格 CP 可拖拽连携 Connect · 按 1-5 快捷选盘';
+        bar.appendChild(hint);
+      }
+    }
+
+    _renderDiscHand() {
+      const row = this.els.discRow;
+      if (!row || !this.engine) return;
+      row.innerHTML = '';
+
+      const hand = this.engine.getHand();
+      const selected = this.engine.getSelectedCommands();
+      const playerCamp = this.engine.model.playerCamp;
+      const readyDonors = playerCamp.getBodyUnits().filter((u) => u.canConnect());
+
+      this.els.queueIndicator.textContent = `已选 ${selected.length} / 3`;
+      const maxSelectable = Math.min(
+        3,
+        hand.filter((d) => {
+          const owner = playerCamp.getUnitById(d.ownerUniqueId);
+          return owner && owner.isEnabledArt();
+        }).length +
+          playerCamp
+            .getBodyUnits()
+            .filter((u) => u.canCastMagia() || u.canCastDoppel(this.engine.model.consumeDoppelMp || 1500))
+            .length
+      );
+      this.els.commitBtn.classList.toggle('hidden', !(selected.length > 0 && selected.length < 3 && selected.length >= maxSelectable));
+
+      hand.forEach((disc, idx) => {
+        const owner = playerCamp.getUnitById(disc.ownerUniqueId);
+        const meta = discMeta(disc.discType);
+        const selIdx = selected.findIndex((c) => c.kind === 'DISC' && c.discId === disc.discId);
+        const selCmd = selIdx >= 0 ? selected[selIdx] : null;
+        const isDonorOwner = Boolean(owner && owner.canConnect());
+        const canReceiveConnect =
+          Boolean(owner && owner.isEnabledArt()) &&
+          readyDonors.some((d) => d.uniqueId !== owner.uniqueId);
+
+        const card = document.createElement('div');
+        card.className = `battle-disc-card ${meta.cls}`;
+        card.dataset.discId = String(disc.discId);
+        card.dataset.discIdx = String(idx);
+        if (selIdx >= 0) card.classList.add('is-selected');
+        if ((isDonorOwner || canReceiveConnect) && selIdx < 0) card.classList.add('can-connect');
+
+        const artUrl = owner ? this.unitArtMap.get(this._unitArtKey(owner, 'face')) || null : null;
+        const align = owner ? ALIGN_META[owner.align] || ALIGN_META[0] : ALIGN_META[0];
+        const shortInitial = owner ? (owner.name || '?').slice(0, 2) : '?';
+
+        let connectPill = '';
+        if (selCmd && selCmd.connectDonorPos !== undefined) {
+          const donor = playerCamp.getUnitByPos(selCmd.connectDonorPos);
+          connectPill = `<div class="battle-disc-connect-pill">🔗 Connect ← ${escapeHtml(donor ? donor.name : '')}</div>`;
+        } else if (isDonorOwner && readyDonors.length > 0 && playerCamp.getLivingBodies().length > 1) {
+          connectPill = '<div class="battle-disc-connect-pill">✦ 拖向队友 Connect</div>';
+        } else if (canReceiveConnect) {
+          connectPill = '<div class="battle-disc-connect-pill">✦ 可受 Connect</div>';
+        }
+
+        card.innerHTML =
+          (selIdx >= 0 ? `<div class="battle-disc-order-badge">${selIdx + 1}</div>` : '') +
+          '<div class="battle-disc-head">' +
+          `  <span class="battle-disc-type-label">${meta.label}</span>` +
+          `  <span class="battle-disc-dir">${meta.dir}</span>` +
+          '</div>' +
+          '<div class="battle-disc-owner">' +
+          `  <div class="battle-disc-avatar" style="background:${align.color}44;">` +
+          (artUrl ? `<img src="${escapeHtml(artUrl)}" alt="" />` : `<span>${escapeHtml(shortInitial)}</span>`) +
+          '  </div>' +
+          `  <div class="battle-disc-owner-name">${escapeHtml(owner ? owner.name : 'Unknown')}</div>` +
+          '</div>' +
+          connectPill +
+          `<span class="battle-disc-keyhint">[${idx + 1}]</span>`;
+
+        // Pointer down initiates potential Connect drag if donor is ready
+        card.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || this.isAnimating || this.autoEnabled || selIdx >= 0) return;
+          if (!isDonorOwner && !canReceiveConnect) return;
+          const stageRect = this.rootEl.getBoundingClientRect();
+          const scaleX = 1024 / (stageRect.width || 1024);
+          const scaleY = 576 / (stageRect.height || 576);
+          this.connectDrag = {
+            disc,
+            owner,
+            isDonorOwner,
+            startX: (e.clientX - stageRect.left) * scaleX,
+            startY: (e.clientY - stageRect.top) * scaleY,
+            curX: (e.clientX - stageRect.left) * scaleX,
+            curY: (e.clientY - stageRect.top) * scaleY,
+            moved: false,
+            hoveredPos: null,
+          };
+        });
+
+        card.addEventListener('click', () => {
+          if (this.isAnimating || this.autoEnabled) return;
+          if (this.connectDrag && this.connectDrag.moved) return;
+          this.selectDiscById(disc.discId);
+        });
+
+        row.appendChild(card);
+      });
+    }
+
+    // =========================================================================
+    // Connect Drag-and-Drop Line Rendering & Execution
+    // =========================================================================
+
+    _updateConnectDrag(e) {
+      const drag = this.connectDrag;
+      if (!drag || !this.engine) return;
+      const stageRect = this.rootEl.getBoundingClientRect();
+      const scaleX = 1024 / (stageRect.width || 1024);
+      const scaleY = 576 / (stageRect.height || 576);
+      drag.curX = (e.clientX - stageRect.left) * scaleX;
+      drag.curY = (e.clientY - stageRect.top) * scaleY;
+      const dist = Math.hypot(drag.curX - drag.startX, drag.curY - drag.startY);
+      if (dist > 14) {
+        drag.moved = true;
+      }
+      if (!drag.moved) return;
+
+      // Highlight valid ally drop targets
+      const playerCards = this.els.playerGrid.querySelectorAll('.battle-unit-card.side-player');
+      let hoveredPos = null;
+      playerCards.forEach((el) => {
+        const pos = Number(el.dataset.pos);
+        const unit = this.engine.model.playerCamp.getUnitByPos(pos);
+        const valid =
+          unit &&
+          !unit.isDead &&
+          drag.owner &&
+          unit.uniqueId !== drag.owner.uniqueId &&
+          (drag.isDonorOwner ? true : unit.canConnect());
+        el.classList.toggle('connect-drop-ready', Boolean(valid));
+        const r = el.getBoundingClientRect();
+        const over =
+          valid &&
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom;
+        el.classList.toggle('connect-drop-hover', Boolean(over));
+        if (over) hoveredPos = pos;
+      });
+      drag.hoveredPos = hoveredPos;
+
+      // Draw glowing SVG Bezier Connect line
+      const midX = (drag.startX + drag.curX) / 2;
+      const midY = Math.min(drag.startY, drag.curY) - 42;
+      const color = hoveredPos !== null ? '#7df9ff' : '#ffe066';
+      this.els.fxSvg.innerHTML =
+        `<path d="M ${drag.startX} ${drag.startY} Q ${midX} ${midY} ${drag.curX} ${drag.curY}" ` +
+        `stroke="${color}" stroke-width="5" stroke-linecap="round" fill="none" opacity="0.92" />` +
+        `<circle cx="${drag.curX}" cy="${drag.curY}" r="9" fill="${color}" opacity="0.95" />`;
+    }
+
+    _finishConnectDrag(e) {
+      const drag = this.connectDrag;
+      this.connectDrag = null;
+      this._clearFxSvg();
+
+      const playerCards = this.els.playerGrid.querySelectorAll('.battle-unit-card.side-player');
+      playerCards.forEach((el) => {
+        el.classList.remove('connect-drop-ready', 'connect-drop-hover');
+      });
+
+      if (!drag || !drag.moved || drag.hoveredPos === null || !this.engine) return;
+      if (e) e.stopPropagation();
+
+      const targetUnit = this.engine.model.playerCamp.getUnitByPos(drag.hoveredPos);
+      if (!targetUnit || targetUnit.isDead || !drag.owner) return;
+
+      let ok = false;
+      if (drag.isDonorOwner) {
+        // Dragged FROM cp=3 donor's disc TO ally recipient -> find an unselected disc of recipient in hand
+        const selected = this.engine.getSelectedCommands();
+        const hand = this.engine.getHand();
+        const recipientDisc = hand.find(
+          (d) =>
+            d.ownerUniqueId === targetUnit.uniqueId &&
+            !selected.some((c) => c.kind === 'DISC' && c.discId === d.discId)
+        );
+        if (recipientDisc) {
+          ok = this.engine.connectDisc(
+            recipientDisc.discId,
+            drag.owner.pos,
+            this.engine.getLockedTargetPos() ?? undefined
+          );
+        } else {
+          this.showToast(`${targetUnit.name} 当前手牌暂无可用行动盘可承接 Connect。`);
+        }
+      } else if (targetUnit.canConnect()) {
+        // Dragged FROM recipient's disc TO cp=3 donor -> directly connect!
+        ok = this.engine.connectDisc(
+          drag.disc.discId,
+          targetUnit.pos,
+          this.engine.getLockedTargetPos() ?? undefined
+        );
+      }
+
+      if (ok) {
+        this._playSeSafe('1004');
+        this._showBanner('CONNECT LINKED!', 'combo-PUELLA', 550);
+        this._afterCommandSelected();
+      }
+    }
+
+    // =========================================================================
+    // Disc Selection, Active Skill Drawer, Auto & Speed Controls
+    // =========================================================================
+
+    selectDiscByIndex(handIndex) {
+      if (!this.engine || this.isAnimating || this.autoEnabled) return false;
+      const hand = this.engine.getHand();
+      const disc = hand[handIndex];
+      if (!disc) return false;
+      return this.selectDiscById(disc.discId);
+    }
+
+    selectDiscById(discId) {
+      if (!this.engine || this.isAnimating || this.autoEnabled) return false;
+      const selected = this.engine.getSelectedCommands();
+      const existingIdx = selected.findIndex((c) => c.kind === 'DISC' && c.discId === discId);
+      if (existingIdx >= 0) {
+        this.engine.cancelDisc(existingIdx);
+        this._playSeSafe('1003');
+        this._renderAll();
+        return true;
+      }
+      const ok = this.engine.selectDisc(discId, this.engine.getLockedTargetPos() ?? undefined);
+      if (ok) {
+        this._playSeSafe('1002');
+        this._afterCommandSelected();
+      }
+      return ok;
+    }
+
+    cancelLastDisc() {
+      if (!this.engine || this.isAnimating || this.autoEnabled) return false;
+      if (this.engine.cancelDisc()) {
+        this._playSeSafe('1003');
+        this._renderAll();
+        return true;
+      }
+      return false;
+    }
+
+    _afterCommandSelected() {
+      if (!this.engine) return;
+      this._renderAll();
+      if (this.engine.getSelectedCommands().length >= 3) {
+        void this._commitManualTurn();
+      }
+    }
+
+    toggleSkillDrawer() {
+      if (this.skillDrawerOpen) this.closeSkillDrawer();
+      else this.openSkillDrawer();
+    }
+
+    openSkillDrawer(focusPos) {
+      if (!this.engine || this.isAnimating) return;
+      this.skillDrawerOpen = true;
+      this.els.skillDrawer.classList.remove('hidden');
+      this._renderSkillDrawer(focusPos);
+    }
+
+    closeSkillDrawer() {
+      this.skillDrawerOpen = false;
+      this.els.skillDrawer.classList.add('hidden');
+    }
+
+    _renderSkillDrawer(focusPos) {
+      const body = this.els.skillDrawerBody;
+      if (!body || !this.engine) return;
+      body.innerHTML = '';
+
+      const units = this.engine.model.playerCamp.getBodyUnits().filter((u) => !u.isDead);
+      let totalSkills = 0;
+
+      for (const u of units) {
+        const actives = u.getActiveMemorias();
+        if (actives.length === 0) continue;
+        totalSkills += actives.length;
+
+        const grp = document.createElement('div');
+        grp.className = 'battle-skill-unit-group';
+        if (focusPos && focusPos === u.pos) {
+          grp.style.borderColor = '#ffe082';
+        }
+        grp.innerHTML = `<div class="battle-skill-unit-title">${escapeHtml(u.name)} (格位 #${u.pos})</div>`;
+
+        actives.forEach((sk, idx) => {
+          const canCast = u.canCastActiveSkill(idx);
+          const item = document.createElement('div');
+          item.className = 'battle-skill-item';
+          item.innerHTML =
+            '<div class="battle-skill-info">' +
+            `  <div class="battle-skill-name">${escapeHtml(sk.name || `主动技能 #${sk.id}`)}</div>` +
+            `  <div class="battle-skill-desc">${escapeHtml(sk.description || `冷却 ${sk.cost} 回合`)}</div>` +
+            '</div>';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `battle-ctrl-btn ${canCast ? 'active' : ''}`;
+          btn.disabled = !canCast || this.isAnimating;
+          btn.textContent = canCast ? '发动' : `CD ${sk.cooldown}`;
+          btn.onclick = () => void this.castSkillByPos(u.pos, idx);
+          item.appendChild(btn);
+          grp.appendChild(item);
+        });
+        body.appendChild(grp);
+      }
+
+      if (totalSkills === 0) {
+        body.innerHTML =
+          '<div style="padding:18px;text-align:center;color:#bfb0d4;font-size:12px;">当前存活角色暂无可发动的主动技能。</div>';
+      }
+    }
+
+    async castSkillByPos(casterPos, skillIndex) {
+      if (!this.engine || this.isAnimating) return [];
+      const seq = this.sessionSeq;
+      const tickets = this.engine.castActiveSkill(
+        casterPos,
+        skillIndex,
+        this.engine.getLockedTargetPos() ?? undefined
+      );
+      if (!tickets || tickets.length === 0) return [];
+
+      this.closeSkillDrawer();
+      this.isAnimating = true;
+      this.diagnostics.isAnimating = true;
+      this._playSeSafe('1004');
+      await this._playTickets(tickets, seq);
+      if (seq !== this.sessionSeq) return tickets;
+
+      this._syncShadowsFromLiveModel();
+      this.isAnimating = false;
+      this.diagnostics.isAnimating = false;
+      this._renderAll();
+
+      if (this.engine.isFinished()) {
+        await this._handleBattleFinished(seq);
+      }
+      return tickets;
+    }
+
+    toggleAuto() {
+      this.setAuto(!this.autoEnabled);
+    }
+
+    setAuto(enabled) {
+      this.autoEnabled = Boolean(enabled);
+      this.diagnostics.autoEnabled = this.autoEnabled;
+      if (this.els && this.els.autoBtn) {
+        this.els.autoBtn.classList.toggle('active', this.autoEnabled);
+        this.els.autoBtn.textContent = this.autoEnabled ? 'AUTO ON' : 'AUTO';
+      }
+      if (this.autoEnabled && this.active && this.engine && !this.isAnimating && !this.isSettling && !this.pauseModalOpen) {
+        void this._runAutoLoop();
+      }
+    }
+
+    cycleSpeed() {
+      const next = this.speedLevel === 1 ? 2 : this.speedLevel === 2 ? 3 : 1;
+      this.setSpeed(next);
+    }
+
+    setSpeed(level) {
+      this.speedLevel = level === 3 ? 3 : level === 2 ? 2 : 1;
+      this.diagnostics.speedLevel = this.speedLevel;
+      if (this.els && this.els.speedBtn) {
+        this.els.speedBtn.textContent = `${this.speedLevel}x`;
+      }
+    }
+
+    // =========================================================================
+    // Turn Execution & Compute-First Animate-Later Playback
+    // =========================================================================
+
+    async _commitManualTurn() {
+      if (!this.engine || this.isAnimating || this.isSettling) return;
+      const seq = this.sessionSeq;
+      this.closeSkillDrawer();
+      this.isAnimating = true;
+      this.diagnostics.isAnimating = true;
+
+      const waveBefore = this.engine.model.currentWaveIndex;
+      const reports = this.engine.commitPlayerActions();
+      await this._playTurnReports(reports, waveBefore, seq);
+    }
+
+    async _runAutoLoop() {
+      const seq = this.sessionSeq;
+      while (
+        this.active &&
+        this.autoEnabled &&
+        this.engine &&
+        !this.engine.isFinished() &&
+        !this.isAnimating &&
+        !this.isSettling &&
+        !this.pauseModalOpen &&
+        seq === this.sessionSeq
+      ) {
+        this.closeSkillDrawer();
+        this.isAnimating = true;
+        this.diagnostics.isAnimating = true;
+        const waveBefore = this.engine.model.currentWaveIndex;
+        const reports = this.engine.stepAutoTurn();
+        await this._playTurnReports(reports, waveBefore, seq);
+        if (seq !== this.sessionSeq || !this.active || !this.engine || this.engine.isFinished()) {
+          break;
+        }
+        await this._sleep(140);
+      }
+    }
+
+    async _playTurnReports(reports, waveBefore, seq) {
+      if (!this.engine || seq !== this.sessionSeq) return;
+
+      for (const report of reports || []) {
+        if (seq !== this.sessionSeq) return;
+
+        // 1. Combo Banner
+        if (report.combo && (report.combo.sameColor !== 'NONE' || report.combo.isPuella)) {
+          const parts = [];
+          if (report.combo.isPuella) parts.push('PUELLA COMBO');
+          if (report.combo.sameColor !== 'NONE') parts.push(`${report.combo.sameColor} COMBO`);
+          const cls = report.combo.sameColor !== 'NONE' ? `combo-${report.combo.sameColor}` : 'combo-PUELLA';
+          this._showBanner(parts.join(' · '), cls, 520);
+          this._playSeSafe('1004');
+          await this._sleep(260);
+          if (seq !== this.sessionSeq) return;
+        }
+
+        // 2. Main action tickets
+        await this._playTickets(report.tickets, seq);
+        if (seq !== this.sessionSeq) return;
+
+        // 3. Mid-battle triggered Boss HP stories
+        if (Array.isArray(report.triggeredStories) && report.triggeredStories.length > 0) {
+          await this._playMidBattleStories(report.triggeredStories, seq);
+          if (seq !== this.sessionSeq) return;
+        }
+
+        // 4. Turn-end tickets (DOT / Auto-Heal / Survive)
+        if (Array.isArray(report.turnEndTickets) && report.turnEndTickets.length > 0) {
+          await this._playTickets(report.turnEndTickets, seq);
+          if (seq !== this.sessionSeq) return;
+        }
+
+        // 5. Wave transition if wave cleared and battle continues
+        if (report.waveCleared && !report.battleFinished) {
+          const nextWave = this.engine.model.currentWaveIndex;
+          if (nextWave !== waveBefore) {
+            this._showBanner(`WAVE ${nextWave + 1} / ${this.engine.model.waves.length}`, '', 760);
+            this._playSeSafe('1005');
+            this._syncShadowsFromLiveModel();
+            await this._resolveCurrentWaveAssets();
+            if (seq !== this.sessionSeq) return;
+            this._playBgmForCurrentWave();
+            this._renderAll();
+            await this._sleep(360);
+            const waveObj = this.engine.model.waves[nextWave];
+            if (waveObj && waveObj.storyId && this.mode !== 'replay') {
+              await this._playMidBattleStories([waveObj.storyId], seq);
+              if (seq !== this.sessionSeq) return;
+            }
+          }
+        }
+      }
+
+      if (seq !== this.sessionSeq || !this.engine) return;
+      this._syncShadowsFromLiveModel();
+      this.actingUid = null;
+      this.hitUids.clear();
+      this.isAnimating = false;
+      this.diagnostics.isAnimating = false;
+
+      // Persist start.json checkpoint at the end of every non-terminal turn
+      if (!this.engine.isFinished()) {
+        this._persistStartSave();
+      }
+      this._renderAll();
+
+      if (this.engine.isFinished()) {
+        await this._handleBattleFinished(seq);
+      } else if (this.autoEnabled && !this.pauseModalOpen) {
+        // Trigger next auto turn if triggered from manual 3rd disc while auto is toggled
+        void this._runAutoLoop();
+      }
+    }
+
+    async _playTickets(tickets, seq) {
+      if (!Array.isArray(tickets) || tickets.length === 0) return;
+      const api = getBattleApi();
+      const TT = api.TicketType;
+
+      for (const ticket of tickets) {
+        if (seq !== this.sessionSeq || !this.active) return;
+        this.diagnostics.ticketsPlayed += 1;
+        const ar = ticket.actionResult;
+
+        this._applySnapshotsToShadow(ticket.beforeSnapshots);
+        this.actingUid = ar && ar.actorUniqueId > 0 ? ar.actorUniqueId : null;
+        this.hitUids.clear();
+        this._renderEnemyGrid();
+        this._renderPlayerGrid();
+
+        // Announce Magia / Doppel / Skill / Counter / Pursue
+        if (ticket.ticketType === TT.MAGIA || ticket.ticketType === TT.DOPPEL) {
+          this._showBanner(
+            `${ticket.ticketType === TT.DOPPEL ? '✦ DOPPEL' : '★ MAGIA'} · ${ticket.artUnitName || ''}`,
+            'combo-PUELLA',
+            620
+          );
+          this._playSeSafe('1006');
+        } else if (ticket.ticketType === TT.SKILL && ticket.artUnitName) {
+          this._showBanner(`SKILL · ${ticket.artUnitName}`, 'combo-ACCELE', 440);
+          this._playSeSafe('1004');
+        } else if (ticket.ticketType === TT.COUNTER) {
+          this._spawnUnitPopup(ar.actorUniqueId, 'COUNTER!', 'tag');
+        } else if (ticket.ticketType === TT.PURSUE) {
+          this._spawnUnitPopup(ar.actorUniqueId, 'PURSUE!', 'tag');
+        }
+
+        // Draw trajectory from actor -> hit targets & show impact popups
+        const hits = (ar && ar.results) || [];
+        const trajectoryPairs = [];
+        for (const hit of hits) {
+          if (hit.targetUniqueId > 0) {
+            this.hitUids.add(hit.targetUniqueId);
+            if (ar.actorUniqueId > 0 && ar.actorUniqueId !== hit.targetUniqueId) {
+              trajectoryPairs.push([ar.actorUniqueId, hit.targetUniqueId]);
+            }
+          }
+        }
+        if (trajectoryPairs.length > 0) {
+          const dMeta = discMeta(ar.discType);
+          this._drawTrajectories(trajectoryPairs, dMeta.color);
+          this._playSeSafe('1002');
+        }
+
+        // Apply post-ticket shadow state and float hit numbers
+        this._applySnapshotsToShadow(ticket.afterSnapshots);
+        this._renderEnemyGrid();
+        this._renderPlayerGrid();
+
+        for (const hit of hits) {
+          this._emitHitPopups(hit);
+        }
+
+        await this._sleep(230);
+        this._clearFxSvg();
+      }
+      this.actingUid = null;
+      this.hitUids.clear();
+    }
+
+    _emitHitPopups(hit) {
+      if (!hit || hit.targetUniqueId <= 0) return;
+      if (hit.isMiss) {
+        this._spawnUnitPopup(hit.targetUniqueId, 'MISS', 'miss');
+        return;
+      }
+      if (hit.isEvade) {
+        this._spawnUnitPopup(hit.targetUniqueId, 'EVADE', 'miss');
+        return;
+      }
+      if (hit.isBarrierBlocked && hit.damage <= 0) {
+        this._spawnUnitPopup(hit.targetUniqueId, 'BARRIER', 'tag');
+        return;
+      }
+      if (hit.isHeal && hit.damage > 0) {
+        this._spawnUnitPopup(hit.targetUniqueId, `+${formatNum(hit.damage)}`, 'heal');
+      } else if (!hit.isHeal && hit.damage > 0) {
+        let cls = 'dmg';
+        let prefix = '';
+        if (hit.isCritical) {
+          cls = 'crit';
+          prefix = 'CRIT ';
+        } else if (hit.alignmentRate > 1.05) {
+          cls = 'weak';
+          prefix = 'WEAK ';
+        } else if (hit.alignmentRate < 0.95) {
+          cls = 'resist';
+          prefix = 'RESIST ';
+        }
+        this._spawnUnitPopup(hit.targetUniqueId, `${prefix}-${formatNum(hit.damage)}`, cls);
+      }
+
+      if (hit.isGuts) this._spawnUnitPopup(hit.targetUniqueId, 'GUTS!', 'tag', 18);
+      if (hit.isSurvive) this._spawnUnitPopup(hit.targetUniqueId, 'SURVIVE!', 'tag', 18);
+      if (hit.isProtected) this._spawnUnitPopup(hit.targetUniqueId, 'PROTECT', 'tag', -18);
+      if (hit.isReflected) this._spawnUnitPopup(hit.targetUniqueId, 'REFLECT', 'tag', -18);
+      if (hit.isResisted) this._spawnUnitPopup(hit.targetUniqueId, 'RESIST', 'miss', -18);
+      if (hit.healMp > 0) {
+        this._spawnUnitPopup(hit.targetUniqueId, `+${Math.round(hit.healMp / 10)} MP`, 'tag', 22);
+      }
+    }
+
+    _getUnitCenterLogical(uniqueId) {
+      const card = this.rootEl.querySelector(`.battle-unit-card[data-uid="${uniqueId}"]`);
+      if (!card) return null;
+      const stageRect = this.rootEl.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const scaleX = 1024 / (stageRect.width || 1024);
+      const scaleY = 576 / (stageRect.height || 576);
+      return {
+        x: (cardRect.left + cardRect.width / 2 - stageRect.left) * scaleX,
+        y: (cardRect.top + cardRect.height / 2 - stageRect.top) * scaleY,
+      };
+    }
+
+    _drawTrajectories(pairs, color) {
+      const lines = [];
+      for (const [srcUid, dstUid] of pairs) {
+        const a = this._getUnitCenterLogical(srcUid);
+        const b = this._getUnitCenterLogical(dstUid);
+        if (!a || !b) continue;
+        const midX = (a.x + b.x) / 2;
+        const midY = Math.min(a.y, b.y) - 26;
+        lines.push(
+          `<path d="M ${a.x} ${a.y} Q ${midX} ${midY} ${b.x} ${b.y}" stroke="${color}" stroke-width="4" stroke-linecap="round" fill="none" opacity="0.88" />`,
+          `<circle cx="${b.x}" cy="${b.y}" r="14" stroke="${color}" stroke-width="3" fill="${color}" fill-opacity="0.24" />`
+        );
+      }
+      this.els.fxSvg.innerHTML = lines.join('');
+    }
+
+    _clearFxSvg() {
+      if (this.els && this.els.fxSvg) {
+        this.els.fxSvg.innerHTML = '';
+      }
+    }
+
+    _spawnUnitPopup(uniqueId, text, cls, offsetY = 0) {
+      const center = this._getUnitCenterLogical(uniqueId);
+      if (!center || !this.els.popupsLayer) return;
+      const el = document.createElement('div');
+      el.className = `battle-float-text ${cls || 'dmg'}`;
+      el.textContent = text;
+      el.style.left = `${center.x + (Math.random() * 16 - 8)}px`;
+      el.style.top = `${center.y + offsetY}px`;
+      this.els.popupsLayer.appendChild(el);
+      const tid = window.setTimeout(() => {
+        this.pendingTimers.delete(tid);
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 720);
+      this.pendingTimers.add(tid);
+    }
+
+    _showBanner(text, extraCls, durationMs = 680) {
+      if (!this.els.banner) return;
+      this.els.banner.className = `battle-banner ${extraCls || ''}`;
+      this.els.banner.textContent = text;
+      const tid = window.setTimeout(() => {
+        this.pendingTimers.delete(tid);
+        if (this.els && this.els.banner && this.els.banner.textContent === text) {
+          this.els.banner.classList.add('hidden');
+        }
+      }, durationMs);
+      this.pendingTimers.add(tid);
+    }
+
+    async _playMidBattleStories(storyIds, seq) {
+      if (!this.storyPlayer || !Array.isArray(storyIds)) return;
+      for (const sid of storyIds) {
+        if (seq !== this.sessionSeq || !this.active) return;
+        const cleanId = String(sid || '').trim();
+        if (!cleanId || this.playedStoryIds.has(cleanId)) continue;
+        this.playedStoryIds.add(cleanId);
+        await new Promise((resolve) => {
+          void this.storyPlayer.startAdvStory(
+            {
+              storyId: cleanId,
+              userName: (this.engine && this.engine.model.rawInput.userName) || '',
+              canSkip: true,
+              canAuto: true,
+              canOpenLog: true,
+              canSave: false,
+            },
+            null,
+            { isQuest: true, onComplete: () => resolve() }
+          );
+        });
+      }
+    }
+
+    // =========================================================================
+    // Hover Tooltip (Exact Unit Stats + All Active ArtActs)
+    // =========================================================================
+
+    _showUnitTooltip(unit, snap, e) {
+      const tip = this.els.tooltip;
+      if (!tip) return;
+      const align = ALIGN_META[snap.align] || ALIGN_META[0];
+      const activeArts = (unit.artActs || []).filter((a) => !a.isRemoved && !a.isInvalid);
+      const artRows = activeArts.map((a) => {
+        const b = a.artBase;
+        let name = b.rawCode;
+        if (b.condition && b.condition.name && b.condition.name !== 'NONE') {
+          name = CONDITION_LABEL_MAP[b.condition.name] || b.condition.name;
+        } else if (b.buffObject > 0) {
+          name = `${BUFF_LABEL_MAP[b.buffObject] || b.rawSub} UP`;
+        } else if (b.debuffObject > 0) {
+          name = `${BUFF_LABEL_MAP[b.debuffObject] || b.rawSub} DOWN`;
+        }
+        const valStr = b.effect ? `${(b.effect / 10).toFixed(1)}%` : '';
+        const remTurn = b.turn > 0 ? `${Math.max(0, b.turn - a.elapsedTurn)}T` : '常驻';
+        const usesStr = a.useCount > 0 ? ` (${a.useCount}次)` : '';
+        return (
+          '<div class="battle-tooltip-art-row">' +
+          `  <span>${escapeHtml(name)}</span>` +
+          `  <span>${escapeHtml([valStr, remTurn + usesStr].filter(Boolean).join(' · '))}</span>` +
+          '</div>'
+        );
+      });
+
+      tip.innerHTML =
+        `<div class="battle-tooltip-head">${escapeHtml(unit.name)} [${align.label}] Lv.${unit.level || 1} · 格位 #${unit.pos}</div>` +
+        '<div class="battle-tooltip-stats">' +
+        `  <div>HP: ${formatNum(snap.hp)} / ${formatNum(snap.maxHp)}</div>` +
+        `  <div>护盾: ${formatNum(snap.barrierHp)}</div>` +
+        `  <div>ATK: ${formatNum(unit.effectiveAttack)} (${formatNum(unit.baseAttack)})</div>` +
+        `  <div>DEF: ${formatNum(unit.effectiveDefense)} (${formatNum(unit.baseDefense)})</div>` +
+        `  <div>MP: ${snap.mp} / ${snap.maxMp}</div>` +
+        `  <div>CP: ${snap.cp} / 3</div>` +
+        '</div>' +
+        '<div class="battle-tooltip-arts">' +
+        (artRows.length > 0
+          ? artRows.join('')
+          : '<div style="color:#a999be;font-size:10px;">当前无生效中的 Buff / Debuff / 异常状态</div>') +
+        '</div>';
+
+      tip.classList.remove('hidden');
+      this._positionTooltip(e);
+    }
+
+    _positionTooltip(e) {
+      const tip = this.els.tooltip;
+      if (!tip || tip.classList.contains('hidden')) return;
+      const stageRect = this.rootEl.getBoundingClientRect();
+      const scaleX = 1024 / (stageRect.width || 1024);
+      const scaleY = 576 / (stageRect.height || 576);
+      let x = (e.clientX - stageRect.left) * scaleX + 14;
+      let y = (e.clientY - stageRect.top) * scaleY + 14;
+      if (x + 286 > 1020) x = Math.max(8, x - 306);
+      if (y + 220 > 570) y = Math.max(8, 570 - 220);
+      tip.style.left = `${x}px`;
+      tip.style.top = `${y}px`;
+    }
+
+    _hideTooltip() {
+      if (this.els && this.els.tooltip) {
+        this.els.tooltip.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // Pause / Missions (252 JP->CN fallback) / Retire Modal
+    // =========================================================================
+
+    togglePauseModal() {
+      if (!this.active || !this.engine || this.continueModalOpen || this.resumeModalState) return;
+      if (this.pauseModalOpen) {
+        this.closePauseModal();
+      } else {
+        this.openPauseModal();
+      }
+    }
+
+    openPauseModal() {
+      if (!this.engine) return;
+      this.pauseModalOpen = true;
+      const api = getBattleApi();
+      const scenario = this.engine.model.rawInput.scenario || {};
+      const missions = Array.isArray(scenario.missionList) ? scenario.missionList : [];
+
+      const missionHtml =
+        missions.length > 0
+          ? '<div class="battle-mission-list">' +
+            missions
+              .map((m) => {
+                const rawDesc = (m && m.description) || '';
+                const translated = api.translateBattleMissionDescription(rawDesc);
+                return (
+                  '<div class="battle-mission-item">' +
+                  `  <span class="battle-mission-star">${m && m.clear ? '★' : '☆'}</span>` +
+                  `  <span>${escapeHtml(translated || rawDesc || '完成战斗')}</span>` +
+                  '</div>'
+                );
+              })
+              .join('') +
+            '</div>'
+          : '';
+
+      const retireLabel =
+        this.mode === 'prologue'
+          ? '跳过序章战斗'
+          : this.mode === 'replay'
+            ? '结束回放'
+            : '撤退 (RETIRE)';
+
+      this.els.modalBackdrop.innerHTML =
+        '<div class="battle-modal-card">' +
+        `  <div class="battle-modal-title">暂停菜单 · ${escapeHtml(scenario.title || '战斗中')}</div>` +
+        missionHtml +
+        '  <div class="battle-modal-actions">' +
+        '    <button id="battlePauseResumeBtn" type="button" class="battle-modal-btn primary">继续战斗</button>' +
+        `    <button id="battlePauseRetireBtn" type="button" class="battle-modal-btn danger">${retireLabel}</button>` +
+        '  </div>' +
+        '</div>';
+      this.els.modalBackdrop.classList.remove('hidden');
+
+      this.els.modalBackdrop.querySelector('#battlePauseResumeBtn').onclick = () => this.closePauseModal();
+      this.els.modalBackdrop.querySelector('#battlePauseRetireBtn').onclick = () => {
+        this.closePauseModal();
+        if (this.mode === 'prologue') {
+          this.skipPrologueBattle();
+        } else if (this.mode === 'replay') {
+          const cb = this.sessionMeta && this.sessionMeta.onCustomFinish;
+          if (typeof cb === 'function') cb();
+        } else {
+          void this.triggerRetire();
+        }
+      };
+    }
+
+    closePauseModal() {
+      this.pauseModalOpen = false;
+      this.els.modalBackdrop.classList.add('hidden');
+      this.els.modalBackdrop.innerHTML = '';
+      if (this.autoEnabled && this.active && this.engine && !this.isAnimating && !this.isSettling) {
+        void this._runAutoLoop();
+      }
+    }
+
+    async triggerRetire() {
+      if (!this.engine || this.isSettling) return false;
+      this.autoEnabled = false;
+      this.pauseModalOpen = false;
+      this.els.modalBackdrop.classList.add('hidden');
+      const seq = this.sessionSeq;
+      this.engine.retire();
+      await this._handleBattleFinished(seq);
+      return true;
+    }
+
+    // =========================================================================
+    // Battle Finish, Paid Continue (/magica/api/money/process), and Settlement
+    // =========================================================================
+
+    async _handleBattleFinished(seq) {
+      if (!this.engine || this.isSettling || seq !== this.sessionSeq) return;
+      const api = getBattleApi();
+      const st = this.engine.getBattleState();
+
+      // Custom local modes (Prologue / Replay)
+      if (this.mode === 'prologue' || this.mode === 'replay') {
+        this.isSettling = true;
+        this.diagnostics.lastResult = st.result;
+        this.diagnostics.lastFailedType = st.failedType;
+        if (st.result === 'SUCCESSFUL') {
+          this._showBanner('BATTLE CLEAR!', 'combo-ACCELE', 700);
+          await this._sleep(360);
+        } else if (this.mode === 'prologue') {
+          // Allow prologue retry or skip gracefully without softlock
+          this._showBanner('序章战斗结束', '', 500);
+          await this._sleep(260);
+        }
+        if (seq !== this.sessionSeq) return;
+        const cb = this.sessionMeta && this.sessionMeta.onCustomFinish;
+        this._teardownBattle(true);
+        if (typeof cb === 'function') cb({ skipped: false, result: st.result });
+        return;
+      }
+
+      // Paid Continue flow: strictly obey offline-core two-phase form protocol!
+      if (
+        st.result === 'FAILED' &&
+        st.failedType === api.FailedType.GAMEOVER &&
+        this.engine.model.continuable === true &&
+        this.mode === 'quest'
+      ) {
+        const continued = await this._runPaidContinueFlow(seq);
+        if (seq !== this.sessionSeq) return;
+        if (continued) {
+          this._syncShadowsFromLiveModel();
+          this._persistStartSave();
+          this._renderAll();
+          if (this.autoEnabled) void this._runAutoLoop();
+          return;
+        }
+      }
+
+      // Final Settlement
+      this.isSettling = true;
+      this.autoEnabled = false;
+      const payload = this.engine.getResultPayload();
+      const isRetire = payload.failedType === 'RETIRE';
+      const isArena = Boolean(this.sessionMeta && this.sessionMeta.isArena);
+      this.diagnostics.lastResult = payload.result;
+      this.diagnostics.lastFailedType = payload.failedType || null;
+
+      if (payload.result === 'SUCCESSFUL') {
+        this._showBanner('BATTLE CLEAR!', 'combo-ACCELE', 650);
+        this._playSeSafe('1006');
+      } else if (isRetire) {
+        this._showBanner('RETIRE', 'combo-CHARGE', 450);
+      } else {
+        this._showBanner('GAME OVER', 'combo-CHARGE', 650);
+      }
+      await this._sleep(260);
+      if (seq !== this.sessionSeq) return;
+
+      // 1. Persist send.json BEFORE posting result/send (crash safety)
+      this._writeSendSave(payload);
+
+      // 2. Dispatch POST /magica/api/quest/native/result/send
+      const sendReply = dispatchOfflineSync('POST', '/magica/api/quest/native/result/send', payload);
+      const sendResp = sendReply && sendReply.body ? sendReply.body : null;
+
+      if (sendReply && sendReply.status === 200 && sendResp && sendResp.resultCode !== 'error') {
+        this._clearStartSave();
+        this._clearSendSave();
+      } else {
+        this.showToast(`战斗结算提交异常 (${(sendResp && sendResp.errorCode) || sendReply?.status})`, true);
+      }
+
+      // 3. Ensure #/QuestBackground is mounted before emitting nativeCallback(sendResp)
+      await this._waitForQuestBackground(3500);
+      if (seq !== this.sessionSeq) return;
+
+      if (sendResp) {
+        this._emitGameCallback('nativeCallback', true, sendResp);
+      }
+      if (isRetire) {
+        this._triggerQuestRetireEvent();
+      }
+      await this._sleepRaw(80);
+      if (seq !== this.sessionSeq) return;
+
+      // 4. Determine destination route (Win or Arena natural end -> resultUrl; Retire or Quest defeat -> retireUrl)
+      const targetUrl =
+        payload.result === 'SUCCESSFUL' || (isArena && !isRetire)
+          ? this.sessionMeta.resultUrl
+          : this.sessionMeta.retireUrl;
+
+      this._teardownBattle(true);
+      this._setWebViewVisible(true);
+      this._navigateGameHash(targetUrl);
+    }
+
+    async _runPaidContinueFlow(seq) {
+      // Phase 1: Quote balance via raw form string "COMMAND_TYPE=1" (NOT JSON!)
+      const quoteReply = dispatchOfflineSync('POST', '/magica/api/money/process', 'COMMAND_TYPE=1');
+      const quoteBody = quoteReply && quoteReply.body ? quoteReply.body : null;
+      let freeStones = 0;
+      if (quoteBody && Array.isArray(quoteBody.userItemList)) {
+        const row = quoteBody.userItemList.find(
+          (r) => r && r.itemId === 'PRESENTED_MONEY' && (!r.environmentId || r.environmentId === 'COMMON')
+        );
+        if (row && typeof row.quantity === 'number') freeStones = row.quantity;
+      }
+      const canAfford = quoteReply && quoteReply.status === 200 && freeStones >= 5;
+
+      this.continueModalOpen = true;
+      this.diagnostics.continueModalOpen = true;
+
+      const choice = await new Promise((resolve) => {
+        this.els.modalBackdrop.innerHTML =
+          '<div class="battle-modal-card">' +
+          '  <div class="battle-modal-title">全灭 · 是否消耗魔法石续关？</div>' +
+          '  <div class="battle-modal-body">' +
+          `    当前免费魔法石余额：<strong>${freeStones}</strong>（续关需消耗 <strong>5</strong> 魔法石）<br/>` +
+          (canAfford
+            ? '    续关后全员满血复活，并保留当前敌方进度继续战斗。'
+            : '    <span style="color:#ff9aa5;">免费魔法石不足，无法续关。</span>') +
+          '  </div>' +
+          '  <div class="battle-modal-actions">' +
+          '    <button id="battleContinueGiveUpBtn" type="button" class="battle-modal-btn secondary">放弃续关</button>' +
+          `    <button id="battleContinueConfirmBtn" type="button" class="battle-modal-btn primary" ${canAfford ? '' : 'disabled'}>消耗 5 石续关</button>` +
+          '  </div>' +
+          '</div>';
+        this.els.modalBackdrop.classList.remove('hidden');
+
+        this.els.modalBackdrop.querySelector('#battleContinueGiveUpBtn').onclick = () => resolve(false);
+        const confirmBtn = this.els.modalBackdrop.querySelector('#battleContinueConfirmBtn');
+        if (confirmBtn && canAfford) {
+          confirmBtn.onclick = () => resolve(true);
+        }
+      });
+
+      this.continueModalOpen = false;
+      this.diagnostics.continueModalOpen = false;
+      this.els.modalBackdrop.classList.add('hidden');
+      this.els.modalBackdrop.innerHTML = '';
+
+      if (!choice || seq !== this.sessionSeq) return false;
+
+      // Phase 2: Charge via raw form string "COMMAND_TYPE=2&ITEM_TYPE=3&ITEM_NUMBER=1"
+      const chargeReply = dispatchOfflineSync(
+        'POST',
+        '/magica/api/money/process',
+        'COMMAND_TYPE=2&ITEM_TYPE=3&ITEM_NUMBER=1'
+      );
+      const chargeBody = chargeReply && chargeReply.body ? chargeReply.body : null;
+      if (!chargeReply || chargeReply.status !== 200 || !chargeBody || chargeBody.resultCode === 'error') {
+        this.showToast('续关扣石失败，将进入战败结算。', true);
+        return false;
+      }
+
+      // Sync updated stone balance to #/QuestBackground
+      await this._waitForQuestBackground(1500);
+      this._emitGameCallback('nativeCallback', true, chargeBody);
+      this.engine.applyPaidContinue();
+      this._showBanner('CONTINUE · FULL REVIVE!', 'combo-ACCELE', 700);
+      this._playSeSafe('1006');
+      return true;
+    }
+
+    // =========================================================================
+    // Diagnostics (for automated smoke tests & DevTools)
+    // =========================================================================
+
+    getDiagnostics() {
+      const st = this.engine ? this.engine.getBattleState() : null;
+      return Object.assign({}, this.diagnostics, {
+        active: this.active,
+        mode: this.mode,
+        waveIndex: st ? st.waveIndex : this.diagnostics.waveIndex,
+        totalWaves: st ? st.totalWaves : this.diagnostics.totalWaves,
+        totalTurn: st ? st.totalTurn : this.diagnostics.totalTurn,
+        battleFinished: st ? st.battleFinished : false,
+        result: st ? st.result : this.diagnostics.lastResult,
+        handCount: st ? st.hand.length : 0,
+        selectedCount: st ? st.selectedCommands.length : 0,
+        lockedTargetPos: st ? st.lockedTargetPos : null,
+        hasBgUrl: Boolean(this.bgUrl),
+        renderedEnemyCards: this.els ? this.els.enemyGrid.querySelectorAll('.battle-unit-card').length : 0,
+        renderedPlayerCards: this.els ? this.els.playerGrid.querySelectorAll('.battle-unit-card').length : 0,
+        renderedDiscCards: this.els ? this.els.discRow.querySelectorAll('.battle-disc-card').length : 0,
+      });
+    }
+  }
+
+  root.DesktopBattleStage = DesktopBattleStage;
+})(window);

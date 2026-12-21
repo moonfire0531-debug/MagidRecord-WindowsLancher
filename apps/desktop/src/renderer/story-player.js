@@ -788,13 +788,35 @@
     }
 
     _showPrologueBattleCard(pro, step) {
-      this._setActive(true);
       this.diagnostics.mode = 'prologue-quest';
       this.diagnostics.storyId = step.target;
       const battleNum = step.step === 2 ? 1 : step.step === 4 ? 2 : 3;
+      const battleStage = root.__MAGIA_BATTLE_STAGE__;
+
+      if (battleStage && typeof battleStage.startPrologueBattle === 'function') {
+        // Hide story overlay so #battleStageLayer (z:16) renders live playable prologue battle
+        this._teardownSession(true);
+        this.diagnostics.mode = 'prologue-quest';
+        this.diagnostics.storyId = step.target;
+        void battleStage.startPrologueBattle(battleNum, {
+          onComplete: () => {
+            if (!this.activePrologue || this.activePrologue !== pro || pro.finished) return;
+            pro.machine.completeCurrentStep();
+            if (pro.machine.isComplete) {
+              this._finishPrologueUi();
+            } else {
+              void this._runCurrentPrologueStep();
+            }
+          },
+        });
+        return;
+      }
+
+      // Fallback modal if battleStage is unavailable
+      this._setActive(true);
       this._openCustomModal({
         title: `序章教学战斗 ${battleNum} / 3`,
-        body: `正在衔接序章战斗场景（${step.target.split('/').pop()}）。M4 战斗内核落地前可直接推进下一幕剧情或跳过全部序章。`,
+        body: `正在衔接序章战斗场景（${step.target.split('/').pop()}）。`,
         primaryText: '完成本场战斗，进入下一幕 ▸',
         secondaryText: '跳过全部序章',
         onConfirm: () => {
@@ -818,6 +840,9 @@
       const pro = this.activePrologue;
       if (!pro || pro.finished) return false;
       pro.finished = true;
+      if (root.__MAGIA_BATTLE_STAGE__ && root.__MAGIA_BATTLE_STAGE__.mode === 'prologue') {
+        root.__MAGIA_BATTLE_STAGE__.endBattle();
+      }
       this._teardownSession(false);
       pro.machine.skipAll();
       this._finishPrologueUi();

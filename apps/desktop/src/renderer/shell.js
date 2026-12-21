@@ -39,6 +39,7 @@
   const movieFreezeCanvas = document.getElementById('movieFreezeCanvas');
   const movieTouchPrompt = document.getElementById('movieTouchPrompt');
   const topIntroSkipCatcher = document.getElementById('topIntroSkipCatcher');
+  const battleStageLayer = document.getElementById('battleStageLayer');
   const storyStageLayer = document.getElementById('storyStageLayer');
   const startupSplashOverlay = document.getElementById('startupSplashOverlay');
   const startupSplashCard = document.getElementById('startupSplashCard');
@@ -98,6 +99,16 @@
     validateEditBoxText: (text) => validateEditBoxText(text),
   });
   window.__MAGIA_STORY_PLAYER__ = storyPlayer;
+
+  const battleStage = new window.DesktopBattleStage({
+    battleStageLayer,
+    gameFrame,
+    mediaRuntime,
+    storyPlayer,
+    stageBridge: null,
+    showToast: (text, isError) => showToast(text, isError),
+  });
+  window.__MAGIA_BATTLE_STAGE__ = battleStage;
 
   let toastTimer = null;
   let fontCharSet = null;
@@ -333,7 +344,21 @@
         void storyPlayer.startPrologue(payloadObj, callbacks);
       }
     },
+    battleCommand(code, payloadRaw, payloadObj, callbacks) {
+      if (code === 271) {
+        void battleStage.startQuestOrArena(payloadObj || {}, callbacks);
+      } else if (code === 272) {
+        battleStage.endBattle();
+      } else if (code === 275) {
+        void battleStage.startReplay(payloadObj || {}, callbacks);
+      } else if (code === 321) {
+        void battleStage.checkStoredBattle(payloadRaw, callbacks);
+      } else if (code === 1005) {
+        void battleStage.startMirrorBattle(payloadObj || {}, callbacks);
+      }
+    },
   };
+  battleStage.stageBridge = window.__MAGIA_STAGE_BRIDGE__;
 
   async function refreshStatus() {
     if (!window.MagiaDesktop) return;

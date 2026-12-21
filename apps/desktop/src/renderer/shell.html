@@ -78,6 +78,9 @@
       <!-- Tap-to-skip catcher while TopScene night intro is playing (WebView hidden) -->
       <div id="topIntroSkipCatcher" class="top-intro-skip hidden" aria-label="跳过标题入场动画"></div>
 
+      <!-- Full-screen 3x3 Desktop Tactical Battle Stage (271/272/275/321/1005/Prologue, z:16 above gameFrame, below storyStageLayer) -->
+      <div id="battleStageLayer" class="battle-stage-layer hidden"></div>
+
       <!-- Full-screen 21-layer ADV Story Stage (261/262/263/264/331, above gameFrame, below movieOverlay) -->
       <div id="storyStageLayer" class="story-stage-layer hidden"></div>
 
@@ -119,9 +122,11 @@
   </div>
 
   <script src="/_story/story-engine.bundle.js"></script>
+  <script src="/_battle/battle-engine.bundle.js"></script>
   <script src="/_shell/media-player.js"></script>
   <script src="/_shell/stage-runtime.js"></script>
   <script src="/_shell/story-player.js"></script>
+  <script src="/_shell/battle-stage.js"></script>
   <script src="/_shell/emotion-board-view.js"></script>
   <script src="/_shell/shell.js"></script>
 </body>

@@ -127,6 +127,26 @@ const desktopHostApi = {
       return null;
     }
   },
+  getBattleStartSave: () => {
+    try {
+      const raw = syncCall('getBattleStartSave');
+      return raw ? JSON.parse(String(raw)) : null;
+    } catch {
+      return null;
+    }
+  },
+  writeBattleStartSave: (data: unknown) => Boolean(syncCall('writeBattleStartSave', { data })),
+  clearBattleStartSave: () => Boolean(syncCall('clearBattleStartSave')),
+  getBattleSendSave: () => {
+    try {
+      const raw = syncCall('getBattleSendSave');
+      return raw ? JSON.parse(String(raw)) : null;
+    } catch {
+      return null;
+    }
+  },
+  writeBattleSendSave: (data: unknown) => Boolean(syncCall('writeBattleSendSave', { data })),
+  clearBattleSendSave: () => Boolean(syncCall('clearBattleSendSave')),
   hasVoice: (voiceName: string) => Boolean(syncCall('hasVoice', { voiceName: String(voiceName || '') })),
   logCommand: (rawCmd: string) => ipcRenderer.send('magia:logCommand', rawCmd),
   notifySmokeResult: (result: unknown) => ipcRenderer.send('magia:smokeResult', result),

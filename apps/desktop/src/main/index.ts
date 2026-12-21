@@ -10,6 +10,7 @@ import { SaveEditorHost } from '@magia/save-editor';
 import { SlotLibrary, type SlotWriterLease } from '@magia/slot-store';
 import { FileStorySaveStore, validateStorySaveData } from '@magia/story-engine';
 import { createAssetResolver } from '@magia/web-middleware';
+import { BattleSaveFileStore } from './battle-api';
 import { startDesktopAssetServer, type RunningDesktopServer } from './server';
 import { createStorySpriteAtlas } from './story-sprite-atlas';
 import { createStoryStudioHandler } from './story-studio';
@@ -24,6 +25,7 @@ interface CliOptions {
   smokeM1: boolean;
   smokeM2: boolean;
   smokeM3: boolean;
+  smokeM4a: boolean;
   direct: boolean;
 }
 
@@ -38,6 +40,7 @@ function parseCli(argv: string[]): CliOptions {
     smokeM1: false,
     smokeM2: false,
     smokeM3: false,
+    smokeM4a: false,
     direct: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -63,6 +66,8 @@ function parseCli(argv: string[]): CliOptions {
       opts.smokeM2 = true;
     } else if (a === '--smoke-m3') {
       opts.smokeM3 = true;
+    } else if (a === '--smoke-m4a') {
+      opts.smokeM4a = true;
     } else if (a === '--direct') {
       opts.direct = true;
     }
@@ -85,7 +90,8 @@ let runningServer: RunningDesktopServer | null = null;
 
 async function bootstrap(): Promise<void> {
   const opts = parseCli(process.argv.slice(1));
-  const isAutomatedSmoke = opts.smokeTest || opts.smokeM1 || opts.smokeM2 || opts.smokeM3;
+  const isAutomatedSmoke =
+    opts.smokeTest || opts.smokeM1 || opts.smokeM2 || opts.smokeM3 || opts.smokeM4a;
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
   const userDataDir = path.join(repoRoot, 'user-data');
@@ -647,6 +653,62 @@ async function bootstrap(): Promise<void> {
         event.returnValue = data ? JSON.stringify(data) : '';
         return;
       }
+      if (op === 'getBattleStartSave') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = '';
+          return;
+        }
+        const store = new BattleSaveFileStore(activeLease.nativeDir);
+        const data = store.readStartSave();
+        event.returnValue = data ? JSON.stringify(data) : '';
+        return;
+      }
+      if (op === 'writeBattleStartSave') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = false;
+          return;
+        }
+        const store = new BattleSaveFileStore(activeLease.nativeDir);
+        event.returnValue = store.writeStartSave(msg.payload?.data);
+        return;
+      }
+      if (op === 'clearBattleStartSave') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = false;
+          return;
+        }
+        const store = new BattleSaveFileStore(activeLease.nativeDir);
+        event.returnValue = store.clearStartSave();
+        return;
+      }
+      if (op === 'getBattleSendSave') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = '';
+          return;
+        }
+        const store = new BattleSaveFileStore(activeLease.nativeDir);
+        const data = store.readSendSave();
+        event.returnValue = data ? JSON.stringify(data) : '';
+        return;
+      }
+      if (op === 'writeBattleSendSave') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = false;
+          return;
+        }
+        const store = new BattleSaveFileStore(activeLease.nativeDir);
+        event.returnValue = store.writeSendSave(msg.payload?.data);
+        return;
+      }
+      if (op === 'clearBattleSendSave') {
+        if (!activeLease?.nativeDir) {
+          event.returnValue = false;
+          return;
+        }
+        const store = new BattleSaveFileStore(activeLease.nativeDir);
+        event.returnValue = store.clearSendSave();
+        return;
+      }
       if (op === 'hasVoice') {
         const voiceName = typeof msg.payload?.voiceName === 'string' ? msg.payload.voiceName : '';
         event.returnValue = voiceName ? mediaDecoder.hasVoice(voiceName) : false;
@@ -984,6 +1046,18 @@ async function bootstrap(): Promise<void> {
     });
   } else if (opts.smokeM3) {
     void runM3StorySmoke({
+      mainWindow,
+      runningServer,
+      runtime,
+      slotLibrary,
+      getActiveLease: () => activeLease,
+      launchSlotIntoGame,
+      releaseActiveSession,
+      pageErrors,
+      consoleLogs,
+    });
+  } else if (opts.smokeM4a) {
+    void runM4aBattleSmoke({
       mainWindow,
       runningServer,
       runtime,
@@ -2777,6 +2851,702 @@ async function runM3StorySmoke(ctx: {
 }
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
+async function runM4aBattleSmoke(ctx: {
+  mainWindow: BrowserWindow;
+  runningServer: RunningDesktopServer;
+  runtime: OfflineRuntimeManager;
+  slotLibrary: SlotLibrary;
+  getActiveLease: () => SlotWriterLease | null;
+  launchSlotIntoGame: (
+    req: LaunchRequest,
+    route?: string,
+    launchOpts?: { showSplash?: boolean }
+  ) => Promise<void>;
+  releaseActiveSession: () => void;
+  pageErrors: string[];
+  consoleLogs: string[];
+}): Promise<void> {
+  const t0 = Date.now();
+  const checks: Record<string, unknown> = {};
+  try {
+    // Helper: boot full slot into MyPage with soloQuestSupport: true
+    const fullClock = buildContentClock('historical', '2024-07-20');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: fullClock,
+        draftTime: '2024/07/20 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: true,
+      },
+      '#/MyPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          return Boolean(d && d.getElementById('MyPage'));
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'full slot MyPage ready'
+    );
+
+    // -------------------------------------------------------------------------
+    // 1. Main Story Quest 1011011: 271 -> BattleStage (manual disc + skill drawer
+    //    + pause mission i18n + Auto 3x) -> result/send -> #/QuestResult (3-star) -> 272
+    // -------------------------------------------------------------------------
+    const mainStart = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const common = w.require('backboneCommon');
+
+      const startRaw = window.CNOfflineHost.dispatch('POST', '/magica/api/quest/start', {
+        questBattleId: 1011011,
+        deckType: 11,
+      });
+      const startReply = JSON.parse(startRaw);
+      const questId = startReply?.body?.userQuestBattleResultList?.[0]?.id;
+      if (!questId) throw new Error('Failed to start quest 1011011: ' + startRaw);
+
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, resp) {
+        if (resp && resp.webData) common.responseSetStorage(resp.webData);
+        w.location.hash = '#/QuestBackground';
+      });
+      w.androidCommand.jsCallback('400,false');
+      w.androidCommand.jsCallback('271,' + JSON.stringify({
+        questId,
+        resultUrl: '/magica/index.html#/QuestResult',
+        retireUrl: '/magica/index.html#/MainQuest',
+        questLoop: false,
+      }));
+      return { questId };
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && d.renderedEnemyCards > 0 && d.renderedPlayerCards > 0 && d.renderedDiscCards >= 5);
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'Main Quest 1011011 BattleStage mounted'
+    );
+
+    const mainInteract = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const stageEl = document.getElementById('battleStageLayer');
+      const rect = stageEl.getBoundingClientRect();
+      const hitEl = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      const clickBlocked = Boolean(hitEl && stageEl.contains(hitEl));
+      const bodyLocked = document.body.classList.contains('battle-active');
+
+      // Manual disc select + undo check
+      const disc0 = document.querySelector('#battleDiscRow .battle-disc-card[data-disc-idx="0"]');
+      const disc1 = document.querySelector('#battleDiscRow .battle-disc-card[data-disc-idx="1"]');
+      disc0.click();
+      disc1.click();
+      const selectedAfter2 = bs.getDiagnostics().selectedCount;
+      document.getElementById('battleUndoBtn').click();
+      const selectedAfterUndo = bs.getDiagnostics().selectedCount;
+
+      // Open skill drawer mid-selection (while 1 disc is already selected!)
+      document.getElementById('battleSkillDrawerBtn').click();
+      const skillDrawerVisible = !document.getElementById('battleSkillDrawer').classList.contains('hidden');
+      document.getElementById('battleSkillDrawerCloseBtn').click();
+
+      // Open Pause modal and check mission list renders
+      document.getElementById('battlePauseBtn').click();
+      const missionItems = Array.from(document.querySelectorAll('#battleModalBackdrop .battle-mission-item')).map((el) => el.textContent.trim());
+      document.getElementById('battlePauseResumeBtn').click();
+
+      // Finish battle at 3x Auto
+      bs.setSpeed(3);
+      bs.setAuto(true);
+
+      return {
+        initialDiag: bs.getDiagnostics(),
+        clickBlocked,
+        bodyLocked,
+        selectedAfter2,
+        selectedAfterUndo,
+        skillDrawerVisible,
+        missionCount: missionItems.length,
+        missions: missionItems,
+      };
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const w = f && f.contentWindow;
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const hash = w && w.location ? w.location.hash : '';
+          return Boolean(
+            bs && !bs.getDiagnostics().active &&
+            hash.includes('QuestResult') &&
+            !f.classList.contains('webview-hidden')
+          );
+        })()`);
+        return Boolean(ok);
+      },
+      25000,
+      'Main Quest 1011011 settled into #/QuestResult'
+    );
+
+    const mainResultCheck = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const common = w.require('backboneCommon');
+      const resp = common.questNativeResponse;
+      const row = resp && resp.userQuestBattleResultList && resp.userQuestBattleResultList[0];
+      const qb = (resp && resp.userQuestBattleList || []).find((x) => x.questBattleId === 1011011);
+      // Also exercise 272 endQuest explicitly
+      w.androidCommand.jsCallback('272');
+      return {
+        hash: w.location.hash,
+        hasQuestNativeResponse: Boolean(resp),
+        status: row ? row.questBattleStatus : null,
+        cleared: qb ? qb.cleared : null,
+        stars: qb ? [qb.missionStatus1, qb.missionStatus2, qb.missionStatus3].filter((s) => s === 'CLEARED').length : 0,
+        bodyUnlockedAfter: !document.body.classList.contains('battle-active'),
+      };
+    })()`);
+
+    const lease1 = ctx.getActiveLease();
+    const startExistsAfterMain = Boolean(lease1?.nativeDir && fs.existsSync(path.join(lease1.nativeDir, 'start.json')));
+    const sendExistsAfterMain = Boolean(lease1?.nativeDir && fs.existsSync(path.join(lease1.nativeDir, 'send.json')));
+    if (
+      !mainInteract.clickBlocked ||
+      !mainInteract.bodyLocked ||
+      mainInteract.selectedAfter2 !== 2 ||
+      mainInteract.selectedAfterUndo !== 1 ||
+      !mainInteract.skillDrawerVisible ||
+      !mainResultCheck.hasQuestNativeResponse ||
+      mainResultCheck.status !== 'SUCCESSFUL' ||
+      mainResultCheck.stars < 3 ||
+      !mainResultCheck.bodyUnlockedAfter ||
+      startExistsAfterMain ||
+      sendExistsAfterMain
+    ) {
+      throw new Error(`Main Quest 1011011 check failed: ${JSON.stringify({ mainStart, mainInteract, mainResultCheck, startExistsAfterMain, sendExistsAfterMain })}`);
+    }
+    checks.mainQuest1011011 = {
+      questId: mainStart.questId,
+      stars: mainResultCheck.stars,
+      missionCount: mainInteract.missionCount,
+      hash: mainResultCheck.hash,
+    };
+
+    // -------------------------------------------------------------------------
+    // 2. Mirrors Arena FREE_RANK: match -> arena/start -> 271 -> #/ArenaResult
+    // -------------------------------------------------------------------------
+    const arenaStart = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const common = w.require('backboneCommon');
+
+      const pageReply = JSON.parse(window.CNOfflineHost.dispatch('GET', '/magica/api/page/ArenaFreeRank', {}));
+      const oppId = pageReply?.body?.userArenaBattleMatch?.opponentUserId1;
+      if (!oppId) throw new Error('Missing Arena opponent: ' + JSON.stringify(pageReply));
+
+      const startReply = JSON.parse(window.CNOfflineHost.dispatch('POST', '/magica/api/arena/start', {
+        arenaBattleType: 'FREE_RANK',
+        opponentUserId: oppId,
+        arenaBattleOpponentTeamType: 'A',
+      }));
+      const questId = startReply?.body?.userQuestBattleResultList?.[0]?.id;
+      if (!questId) throw new Error('arena/start failed: ' + JSON.stringify(startReply));
+
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, resp) {
+        if (resp && resp.webData) common.responseSetStorage(resp.webData);
+        w.location.hash = '#/QuestBackground';
+      });
+      w.androidCommand.jsCallback('400,false');
+      w.androidCommand.jsCallback('271,' + JSON.stringify({
+        questId,
+        resultUrl: '/magica/index.html#/ArenaResult',
+        retireUrl: '/magica/index.html#/ArenaFreeRank',
+      }));
+      return { questId, oppId };
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          if (d && d.active && d.mode === 'arena') {
+            bs.setSpeed(3);
+            bs.setAuto(true);
+            return true;
+          }
+          return false;
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'Arena FREE_RANK BattleStage mounted'
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const w = f && f.contentWindow;
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          return Boolean(
+            bs && !bs.getDiagnostics().active &&
+            w && w.location && w.location.hash.includes('ArenaResult') &&
+            !f.classList.contains('webview-hidden')
+          );
+        })()`);
+        return Boolean(ok);
+      },
+      25000,
+      'Arena FREE_RANK settled into #/ArenaResult'
+    );
+
+    const arenaCheck = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const common = w.require('backboneCommon');
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      return {
+        hash: w.location.hash,
+        hasQuestNativeResponse: Boolean(common.questNativeResponse),
+        lastResult: bs.getDiagnostics().lastResult,
+      };
+    })()`);
+    if (!arenaCheck.hasQuestNativeResponse || !arenaCheck.hash.includes('ArenaResult')) {
+      throw new Error(`Arena FREE_RANK check failed: ${JSON.stringify({ arenaStart, arenaCheck })}`);
+    }
+    checks.arenaFreeRank = { ...arenaStart, ...arenaCheck };
+
+    // -------------------------------------------------------------------------
+    // 3. Battle RETIRE: start quest -> Pause -> Retire -> back to retireUrl & start.json deleted
+    // -------------------------------------------------------------------------
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const common = w.require('backboneCommon');
+      const startReply = JSON.parse(window.CNOfflineHost.dispatch('POST', '/magica/api/quest/start', {
+        questBattleId: 1011011,
+        deckType: 11,
+      }));
+      const questId = startReply?.body?.userQuestBattleResultList?.[0]?.id;
+      if (!questId) throw new Error('Retire quest/start failed');
+
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, resp) {
+        if (resp && resp.webData) common.responseSetStorage(resp.webData);
+        w.location.hash = '#/QuestBackground';
+      });
+      w.androidCommand.jsCallback('400,false');
+      w.androidCommand.jsCallback('271,' + JSON.stringify({
+        questId,
+        resultUrl: '/magica/index.html#/QuestResult',
+        retireUrl: '/magica/index.html#/MainQuest',
+      }));
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && d.mode === 'quest' && d.renderedDiscCards >= 5);
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'Retire quest BattleStage mounted'
+    );
+
+    const startExistsBeforeRetire = Boolean(lease1?.nativeDir && fs.existsSync(path.join(lease1.nativeDir, 'start.json')));
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById('battlePauseBtn').click();
+      document.getElementById('battlePauseRetireBtn').click();
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const w = f && f.contentWindow;
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          return Boolean(
+            bs && !bs.getDiagnostics().active &&
+            w && w.location && w.location.hash.includes('MainQuest') &&
+            !f.classList.contains('webview-hidden')
+          );
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'Retire settled back to #/MainQuest'
+    );
+
+    const startExistsAfterRetire = Boolean(lease1?.nativeDir && fs.existsSync(path.join(lease1.nativeDir, 'start.json')));
+    const retireDiag = await ctx.mainWindow.webContents.executeJavaScript(
+      `window.__MAGIA_BATTLE_STAGE__.getDiagnostics()`
+    );
+    if (!startExistsBeforeRetire || startExistsAfterRetire || retireDiag.lastFailedType !== 'RETIRE') {
+      throw new Error(`Retire check failed: ${JSON.stringify({ startExistsBeforeRetire, startExistsAfterRetire, retireDiag })}`);
+    }
+    checks.retireLoop = {
+      startExistsBeforeRetire,
+      startExistsAfterRetire,
+      lastFailedType: retireDiag.lastFailedType,
+      hash: retireDiag.lastNavigatedHash,
+    };
+
+    // -------------------------------------------------------------------------
+    // 4. Mid-Battle Interrupt & 321 Resume Recovery:
+    //    Play Turn 1 -> verify start.json -> simulate restart to #/TopPage (321) ->
+    //    resume modal -> Continue -> finish to #/QuestResult -> start.json cleaned
+    // -------------------------------------------------------------------------
+    const resumeQuestStart = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const common = w.require('backboneCommon');
+      const startReply = JSON.parse(window.CNOfflineHost.dispatch('POST', '/magica/api/quest/start', {
+        questBattleId: 1011011,
+        deckType: 11,
+      }));
+      const questId = startReply?.body?.userQuestBattleResultList?.[0]?.id;
+      if (!questId) throw new Error('Resume quest/start failed');
+
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, resp) {
+        if (resp && resp.webData) common.responseSetStorage(resp.webData);
+        w.location.hash = '#/QuestBackground';
+      });
+      w.androidCommand.jsCallback('400,false');
+      w.androidCommand.jsCallback('271,' + JSON.stringify({
+        questId,
+        resultUrl: '/magica/index.html#/QuestResult',
+        retireUrl: '/magica/index.html#/MainQuest',
+      }));
+      return { questId };
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && d.renderedDiscCards >= 5);
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'Resume quest BattleStage mounted'
+    );
+
+    // Execute Turn 1 manually (3 discs at 3x speed) so start.json persists totalTurn >= 1
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      bs.setSpeed(3);
+      bs.selectDiscByIndex(0);
+      bs.selectDiscByIndex(1);
+      bs.selectDiscByIndex(2);
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && d.totalTurn >= 1 && !d.isAnimating);
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'Turn 1 completed for interrupt save'
+    );
+
+    const startJsonPath = path.join(lease1!.nativeDir, 'start.json');
+    if (!fs.existsSync(startJsonPath)) {
+      throw new Error('Expected start.json to be written after Turn 1');
+    }
+    const savedStart = JSON.parse(fs.readFileSync(startJsonPath, 'utf8'));
+    if (!savedStart || savedStart.questId !== resumeQuestStart.questId || savedStart.snapshot?.totalTurn < 1) {
+      throw new Error(`Invalid start.json snapshot: ${JSON.stringify(savedStart).slice(0, 300)}`);
+    }
+
+    // Simulate real cold restart by closing battle stage and relaunching the same slot at #/TopPage (triggers TopPage.js -> 321!)
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      if (bs) bs.endBattle();
+    })()`);
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: fullClock,
+        draftTime: '2024/07/20 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: true,
+      },
+      '#/TopPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const btn = document.getElementById('battleResumeContinueBtn');
+          return Boolean(bs && bs.getDiagnostics().resumeModalOpen && btn);
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'TopPage 321 Resume Confirmation Modal shown'
+    );
+
+    // Click Continue -> restores from BattleEngine.fromSaveSnapshot -> Auto 3x -> #/QuestResult
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById('battleResumeContinueBtn').click();
+    })()`);
+
+    let resumedTurnObserved = 0;
+    await waitForCondition(
+      async () => {
+        const res = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          if (d && d.active && !d.resumeModalOpen && d.totalTurn >= 1 && d.renderedPlayerCards > 0) {
+            bs.setSpeed(3);
+            bs.setAuto(true);
+            return d.totalTurn;
+          }
+          return 0;
+        })()`);
+        if (Number(res) > 0) {
+          resumedTurnObserved = Number(res);
+          return true;
+        }
+        return false;
+      },
+      12000,
+      'Resumed battle restored from snapshot'
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const w = f && f.contentWindow;
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          return Boolean(
+            bs && !bs.getDiagnostics().active &&
+            w && w.location && w.location.hash.includes('QuestResult') &&
+            !f.classList.contains('webview-hidden')
+          );
+        })()`);
+        return Boolean(ok);
+      },
+      25000,
+      'Resumed battle settled into #/QuestResult'
+    );
+
+    const startExistsAfterResume = fs.existsSync(startJsonPath);
+    if (startExistsAfterResume || resumedTurnObserved < 1) {
+      throw new Error(`Resume 321 check failed: ${JSON.stringify({ resumedTurnObserved, startExistsAfterResume })}`);
+    }
+    checks.resume321Loop = {
+      questId: resumeQuestStart.questId,
+      savedTurn: savedStart.snapshot.totalTurn,
+      resumedTurnObserved,
+      startCleanedAfterResume: !startExistsAfterResume,
+    };
+
+    // -------------------------------------------------------------------------
+    // 5. Prologue 331 Real Battle Stage (prologueBattle1.json live 3x3 board)
+    // -------------------------------------------------------------------------
+    const newClock = buildContentClock('historical', '2024-06-08');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'new',
+        template: 'new',
+        contentClock: newClock,
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/TopPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          const sr = window.__MAGIA_STAGE_RUNTIME__;
+          if (sr && sr.getDiagnostics().topIntroActive) sr.skipTopIntro();
+          return Boolean(d && d.getElementById('TopPage') && d.getElementById('touchScreen') && !f.classList.contains('webview-hidden'));
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'new slot TopPage ready for prologue 331'
+    );
+
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const t = f.contentWindow.document.getElementById('touchScreen');
+      if (t) t.click();
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          const sp = window.__MAGIA_STORY_PLAYER__;
+          const diag = sp && sp.getDiagnostics();
+          if (diag && diag.active && diag.prologueActive && diag.storyId === '000001-1') {
+            sp.skipActiveStory();
+            return true;
+          }
+          const startBtn = d && d.getElementById('gameStartBtn');
+          if (startBtn && !startBtn.__m4aClicked) {
+            startBtn.__m4aClicked = true;
+            startBtn.click();
+          }
+          return false;
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'Prologue 331 -> 000001-1 skipped into prologueBattle1'
+    );
+
+    const prologueHolder: {
+      data: {
+        questId?: string;
+        renderedEnemyCards?: number;
+        renderedPlayerCards?: number;
+        renderedDiscCards?: number;
+        skipBtnVisible?: boolean;
+      } | null;
+    } = { data: null };
+    await waitForCondition(
+      async () => {
+        const res = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          const skipBtn = document.getElementById('battleSkipPrologueBtn');
+          if (d && d.active && d.mode === 'prologue' && d.renderedEnemyCards > 0 && d.renderedPlayerCards > 0 && d.renderedDiscCards >= 5) {
+            return {
+              ...d,
+              skipBtnVisible: Boolean(skipBtn && !skipBtn.classList.contains('hidden')),
+            };
+          }
+          return null;
+        })()`)) as typeof prologueHolder.data;
+        if (res) {
+          prologueHolder.data = res;
+          return true;
+        }
+        return false;
+      },
+      12000,
+      'Prologue 331 real prologueBattle1 rendered on BattleStage'
+    );
+
+    // Click Skip Prologue Battle -> advances to 000002-1 -> skipPrologueAll -> emits "prologue"
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById('battleSkipPrologueBtn').click();
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const sp = window.__MAGIA_STORY_PLAYER__;
+          const d = sp && sp.getDiagnostics();
+          if (d && d.active && d.storyId === '000002-1') {
+            sp.skipPrologueAll();
+          }
+          return Boolean(d && d.prologueSignals.includes('prologue') && !d.active);
+        })()`);
+        return Boolean(ok);
+      },
+      12000,
+      'Prologue advanced after battle skip and terminated cleanly'
+    );
+
+    checks.prologue331RealBattle = {
+      questId: prologueHolder.data?.questId,
+      renderedEnemyCards: prologueHolder.data?.renderedEnemyCards,
+      renderedPlayerCards: prologueHolder.data?.renderedPlayerCards,
+      renderedDiscCards: prologueHolder.data?.renderedDiscCards,
+      skipBtnVisible: prologueHolder.data?.skipBtnVisible,
+    };
+
+    const ok = ctx.pageErrors.length === 0;
+    console.log(
+      JSON.stringify(
+        {
+          tag: ok ? 'M4A_SMOKE_PASS' : 'M4A_SMOKE_FAIL',
+          wallElapsedMs: Date.now() - t0,
+          checks,
+          consoleErrors: ctx.pageErrors,
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(ok ? 0 : 1);
+  } catch (err) {
+    let debugState: unknown = null;
+    try {
+      debugState = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const f = document.getElementById('gameFrame');
+        const w = f && f.contentWindow;
+        return {
+          hash: w ? w.location.hash : null,
+          webviewHidden: f ? f.classList.contains('webview-hidden') : null,
+          battleDiag: window.__MAGIA_BATTLE_STAGE__ ? window.__MAGIA_BATTLE_STAGE__.getDiagnostics() : null,
+          storyDiag: window.__MAGIA_STORY_PLAYER__ ? window.__MAGIA_STORY_PLAYER__.getDiagnostics() : null,
+          recentCmds: w && w.__MAGIA_COMMAND_LOG__ ? w.__MAGIA_COMMAND_LOG__.slice(-12) : [],
+        };
+      })()`);
+    } catch {}
+    console.error(
+      JSON.stringify(
+        {
+          tag: 'M4A_SMOKE_FAIL',
+          error: err instanceof Error ? err.message : String(err),
+          debugState,
+          checks,
+          consoleErrors: ctx.pageErrors,
+          consoleLogs: ctx.consoleLogs.slice(-30),
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(1);
+  }
+}
 
 app.whenReady().then(() => {
   bootstrap().catch((err) => {

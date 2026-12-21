@@ -16,6 +16,7 @@ import {
   parseCocosPlist,
 } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
+import { createBattleApiHandler } from './battle-api';
 import { createStoryApiHandler } from './story-api';
 import { createStorySpriteAtlas, type StorySpriteAtlas } from './story-sprite-atlas';
 import { createStoryStudioHandler, type StoryStudioHandler } from './story-studio';
@@ -112,6 +113,10 @@ export async function startDesktopAssetServer(
     rendererDir,
     resolver: options.resolver,
     spriteAtlas,
+  });
+  const battleApi = createBattleApiHandler({
+    rendererDir,
+    resolver: options.resolver,
   });
   const storyStudio =
     options.storyStudio ||
@@ -559,6 +564,18 @@ export async function startDesktopAssetServer(
           'Cache-Control': storyApiOut.cacheControl || 'no-store',
         });
         res.end(req.method === 'HEAD' ? undefined : storyApiOut.body);
+        return;
+      }
+
+      // Battle Stage routes: isomorphic bundle + /_battle/api/*
+      const battleApiOut = battleApi.handle(pathname, parsed.searchParams);
+      if (battleApiOut) {
+        res.writeHead(battleApiOut.status, {
+          'Content-Type': battleApiOut.mime,
+          'Content-Length': req.method === 'HEAD' ? 0 : battleApiOut.body.length,
+          'Cache-Control': battleApiOut.cacheControl || 'no-store',
+        });
+        res.end(req.method === 'HEAD' ? undefined : battleApiOut.body);
         return;
       }
 

@@ -175,6 +175,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@magia/battle-engine':
+        specifier: workspace:*
+        version: link:../../packages/battle-engine
       '@magia/command-bus':
         specifier: workspace:*
         version: link:../../packages/command-bus
@@ -212,6 +215,8 @@ importers:
       electron:
         specifier: ^35.2.0
         version: 35.7.5
+
+  packages/battle-engine: {}
 
   packages/command-bus: {}
 
