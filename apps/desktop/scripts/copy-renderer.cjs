@@ -174,5 +174,88 @@ function buildBattleEngineBrowserBundle() {
   fs.writeFileSync(path.join(dstDir, 'battle-engine.bundle.js'), bundleSource, 'utf8');
 }
 
+/**
+ * Zero-dependency CJS-to-browser IIFE wrapper for `@magia/event-map-engine`,
+ * exposing `window.MagiaEventMapEngine`, with build-time VM export verification.
+ */
+function buildEventMapEngineBrowserBundle() {
+  const eventMapDist = path.join(repoRoot, 'packages', 'event-map-engine', 'dist');
+
+  const modules = [
+    { id: './constants', file: path.join(eventMapDist, 'constants.js') },
+    { id: './types', file: path.join(eventMapDist, 'types.js') },
+    { id: './layer-stack', file: path.join(eventMapDist, 'layer-stack.js') },
+    { id: './coordinate-transform', file: path.join(eventMapDist, 'coordinate-transform.js') },
+    { id: './viewport', file: path.join(eventMapDist, 'viewport.js') },
+    { id: './edge-layout', file: path.join(eventMapDist, 'edge-layout.js') },
+    { id: './hit-tester', file: path.join(eventMapDist, 'hit-tester.js') },
+    { id: './family-controllers', file: path.join(eventMapDist, 'family-controllers.js') },
+    { id: './engine', file: path.join(eventMapDist, 'engine.js') },
+    { id: './index', file: path.join(eventMapDist, 'index.js') },
+  ];
+
+  const parts = [];
+  parts.push('/* SPDX-License-Identifier: GPL-3.0-only */');
+  parts.push('/* Auto-generated browser IIFE bundle for @magia/event-map-engine (zero third-party bundler) */');
+  parts.push('(function (root) {');
+  parts.push('  "use strict";');
+  parts.push('  var __factories = Object.create(null);');
+  parts.push('  var __cache = Object.create(null);');
+  parts.push('  function __require(id) {');
+  parts.push('    if (Object.prototype.hasOwnProperty.call(__cache, id)) return __cache[id].exports;');
+  parts.push('    var factory = __factories[id];');
+  parts.push('    if (!factory) throw new Error("[MagiaEventMapEngine] Unknown module: " + id);');
+  parts.push('    var mod = { exports: {} };');
+  parts.push('    __cache[id] = mod;');
+  parts.push('    factory(mod, mod.exports, __require);');
+  parts.push('    return mod.exports;');
+  parts.push('  }');
+
+  for (const mod of modules) {
+    if (!fs.existsSync(mod.file)) {
+      throw new Error(`Missing compiled module for event-map-engine bundle: ${mod.file}. Run pnpm build from repo root.`);
+    }
+    const raw = fs.readFileSync(mod.file, 'utf8').replace(/^\/\/# sourceMappingURL=.*$/gm, '');
+    parts.push(`  __factories[${JSON.stringify(mod.id)}] = function (module, exports, require) {`);
+    parts.push(raw);
+    parts.push('  };');
+  }
+
+  parts.push('  var api = __require("./index");');
+  parts.push('  root.MagiaEventMapEngine = api;');
+  parts.push('})(typeof window !== "undefined" ? window : globalThis);');
+
+  const bundleSource = parts.join('\n');
+
+  const sandbox = {};
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(bundleSource, sandbox, { filename: 'event-map-engine.bundle.js' });
+  const api = sandbox.MagiaEventMapEngine;
+  const requiredExports = [
+    'EventMapEngine',
+    'SceneLayerStack',
+    'MapViewportController',
+    'EVENT_MAP_COMMAND_CODES',
+    'EVENT_MAP_COMMAND_LIST',
+    'SCENE_LAYER_IDS',
+    'isEventMapCommandCode',
+    'normalizeMapStatus',
+    'projectSingleRaidPoint',
+    'projectDungeonPoint',
+    'projectBranchGridPoint',
+    'buildBranchOrthogonalEdges',
+    'buildStraightEdges',
+    'ANOTHER_QUEST_PART1_EXPORT_JSON',
+  ];
+  const missing = requiredExports.filter((k) => !api || api[k] === undefined);
+  if (missing.length > 0) {
+    throw new Error(`[buildEventMapEngineBrowserBundle] Missing core exports: ${missing.join(', ')}`);
+  }
+
+  fs.writeFileSync(path.join(dstDir, 'event-map-engine.bundle.js'), bundleSource, 'utf8');
+}
+
 buildStoryEngineBrowserBundle();
 buildBattleEngineBrowserBundle();
+buildEventMapEngineBrowserBundle();

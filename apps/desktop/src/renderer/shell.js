@@ -21,6 +21,9 @@
   const stageEmotionLayer = document.getElementById('stageEmotionLayer');
   const emotionBoardCanvas = document.getElementById('emotionBoardCanvas');
   const emotionCutinOverlay = document.getElementById('emotionCutinOverlay');
+  const stageEventMapLayer = document.getElementById('stageEventMapLayer');
+  const eventMapCanvas = document.getElementById('eventMapCanvas');
+  const eventMapTopOverlay = document.getElementById('eventMapTopOverlay');
   const openLauncherBtn = document.getElementById('openLauncherBtn');
   const profileSelect = document.getElementById('profileSelect');
   const dateInput = document.getElementById('dateInput');
@@ -91,6 +94,14 @@
     mediaRuntime,
   });
   window.__MAGIA_EMOTION_BOARD__ = emotionBoardView;
+
+  const eventMapView = new window.DesktopEventMapView({
+    layerEl: stageEventMapLayer,
+    canvas: eventMapCanvas,
+    topOverlayEl: eventMapTopOverlay,
+    stageBridge: null,
+  });
+  window.__MAGIA_EVENT_MAP_VIEW__ = eventMapView;
 
   const storyPlayer = new window.DesktopStoryPlayer({
     storyStageLayer,
@@ -241,8 +252,23 @@
     emotionBoardCommand(code, payloadObj, callbacks) {
       void emotionBoardView.handleCommand(code, payloadObj, callbacks);
     },
+    eventMapCommand(code, payloadRaw, payloadObj, callbacks) {
+      return eventMapView.handleCommand(code, payloadRaw, payloadObj, callbacks);
+    },
+    eventMapWheel(deltaY, x, y) {
+      return eventMapView.handleWheel(deltaY, x, y);
+    },
+    isEventMapLayerActive(layerId) {
+      return eventMapView.isLayerActive(layerId);
+    },
     handleTouches(code, touches) {
-      emotionBoardView.handleTouches(code, touches);
+      if (emotionBoardView.mounted) {
+        emotionBoardView.handleTouches(code, touches);
+        return;
+      }
+      if (eventMapView.hasActiveInteractiveLayer()) {
+        eventMapView.handleTouches(code, touches);
+      }
     },
     toast(text, isError) {
       showToast(text, Boolean(isError));
@@ -359,6 +385,7 @@
     },
   };
   battleStage.stageBridge = window.__MAGIA_STAGE_BRIDGE__;
+  eventMapView.stageBridge = window.__MAGIA_STAGE_BRIDGE__;
 
   async function refreshStatus() {
     if (!window.MagiaDesktop) return;

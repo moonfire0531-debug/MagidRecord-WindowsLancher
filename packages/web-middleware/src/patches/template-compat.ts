@@ -1185,6 +1185,19 @@ export function witchMapScript(script: string): string {
   return script.split(anchor).join(anchor.replace('已通关', 'CLEAR'));
 }
 
+export function puellaHistoriaLastBattleModelScript(script: string): string {
+  const statusAnchor = 'var b="NEW";a.cleared&&(b="已通关");return b';
+  const missionAnchor = 'a["missionStatus"+d]&&"CLEARED"==a["missionStatus"+d]&&(b[c]="已通关")';
+  let out = script;
+  if (occursOnce(out, statusAnchor)) {
+    out = out.split(statusAnchor).join(statusAnchor.replace('已通关', 'CLEAR'));
+  }
+  if (occursOnce(out, missionAnchor)) {
+    out = out.split(missionAnchor).join(missionAnchor.replace('已通关', 'CLEAR'));
+  }
+  return out;
+}
+
 export function gachaTopScript(script: string): string {
   return script
     .split('this.gachaScheduleList=c;if(b.gachaDisp)')

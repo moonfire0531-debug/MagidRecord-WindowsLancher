@@ -242,6 +242,91 @@ button.secondary {
   background: #140f1f;
 }
 
+.stage-event-map-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  background: #120e1e;
+}
+
+#eventMapCanvas {
+  position: absolute;
+  inset: 0;
+  width: 1024px;
+  height: 576px;
+  display: block;
+}
+
+.event-map-top-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, rgba(64, 30, 96, 0.94) 0%, rgba(16, 10, 28, 0.97) 75%);
+  cursor: pointer;
+}
+
+.event-map-top-overlay.hidden {
+  display: none;
+}
+
+.majo-memoria-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  user-select: none;
+}
+
+.majo-memoria-badge {
+  padding: 4px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 130, 0.7);
+  background: rgba(34, 18, 52, 0.85);
+  color: #ffe394;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.majo-memoria-art {
+  max-height: 360px;
+  max-width: 520px;
+  border-radius: 12px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65), 0 0 28px rgba(212, 152, 255, 0.35);
+}
+
+.majo-memoria-fallback {
+  width: 260px;
+  height: 330px;
+  border-radius: 14px;
+  border: 2px solid #e6c278;
+  background: linear-gradient(160deg, #3c225c 0%, #1c122e 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #fcefd2;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+}
+
+.majo-memoria-fallback strong {
+  font-size: 32px;
+  color: #ffd86b;
+}
+
+.majo-memoria-touch {
+  color: #fff6db;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+}
+
 #emotionBoardCanvas {
   position: absolute;
   inset: 0;

@@ -17,6 +17,7 @@ import {
 } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 import { createBattleApiHandler } from './battle-api';
+import { createEventMapApiHandler } from './event-map-api';
 import { createStoryApiHandler } from './story-api';
 import { createStorySpriteAtlas, type StorySpriteAtlas } from './story-sprite-atlas';
 import { createStoryStudioHandler, type StoryStudioHandler } from './story-studio';
@@ -115,6 +116,10 @@ export async function startDesktopAssetServer(
     spriteAtlas,
   });
   const battleApi = createBattleApiHandler({
+    rendererDir,
+    resolver: options.resolver,
+  });
+  const eventMapApi = createEventMapApiHandler({
     rendererDir,
     resolver: options.resolver,
   });
@@ -425,6 +430,18 @@ export async function startDesktopAssetServer(
           }
         }
         sendJson(res, 404, { ok: false, errorCode: 'startup_logo_not_found', pathname });
+        return;
+      }
+
+      // Unified Event Map Engine bundle & /_stage/api/event-map/*
+      const eventMapOut = eventMapApi.handle(pathname, parsed.searchParams);
+      if (eventMapOut) {
+        res.writeHead(eventMapOut.status, {
+          'Content-Type': eventMapOut.mime,
+          'Content-Length': req.method === 'HEAD' ? 0 : eventMapOut.body.length,
+          'Cache-Control': eventMapOut.cacheControl || 'no-store',
+        });
+        res.end(req.method === 'HEAD' ? undefined : eventMapOut.body);
         return;
       }
 

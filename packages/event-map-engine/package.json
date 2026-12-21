@@ -1,0 +1,14 @@
+{
+  "name": "@magia/event-map-engine",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "Pure TypeScript zero-DOM unified activity node-map engine (40 commands, 9 independent SceneLayer slots, 8 families)",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test tests/event-map-engine.test.cjs"
+  }
+}

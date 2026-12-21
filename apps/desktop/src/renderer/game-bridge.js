@@ -622,8 +622,41 @@
       }
       return;
     }
-    if (codeNum === 1025) {
-      emitNoArg('nativeCallback');
+
+    // ================= Unified Event Map Engine (40 commands / 9 SceneLayers / 8 Families) =================
+    var isEventMapCode =
+      (codeNum >= 341 && codeNum <= 345) ||
+      (codeNum >= 363 && codeNum <= 369) ||
+      (codeNum >= 371 && codeNum <= 373) ||
+      (codeNum >= 381 && codeNum <= 386) ||
+      (codeNum >= 391 && codeNum <= 398) ||
+      (codeNum >= 1006 && codeNum <= 1009) ||
+      (codeNum >= 1020 && codeNum <= 1026);
+    if (isEventMapCode) {
+      if (parentStage && typeof parentStage.eventMapCommand === 'function') {
+        parentStage.eventMapCommand(codeNum, payloadRaw, payloadObj, {
+          emitNoArg: emitNoArg,
+          emitWithArg: emitWithArg,
+        });
+      } else {
+        // Standalone fallback without shell host
+        if (codeNum === 363) emitWithArg('nativeCallback', 'SCENE_PUSH_EVENT_RAID');
+        else if (codeNum === 365) emitWithArg('nativeCallback', 'SCENE_SHOW_REWARD_EVENT_RAID');
+        else if (codeNum === 366) emitWithArg('nativeCallback', 'SCENE_APP_BOSS_EVENT_RAID');
+        else if (codeNum === 397) emitWithArg('nativeCallback', 'SCENE_APP_ENEMY_EVENT_RAID');
+        else if (
+          codeNum === 371 ||
+          codeNum === 381 ||
+          codeNum === 391 ||
+          codeNum === 393 ||
+          codeNum === 395 ||
+          codeNum === 398 ||
+          codeNum === 1008 ||
+          codeNum === 1025
+        ) {
+          emitNoArg('nativeCallback');
+        }
+      }
       return;
     }
   }
@@ -671,9 +704,13 @@
     }
   }, 30);
 
-  // Desktop mouse pointer adapter for #touchWrap (Emotion Board / Single Raid)
-  // Per T2 §6.1: #touchWrap only binds mobile touchstart/move/end. Convert desktop mouse pointer events to 5/6/7/8.
+  // Desktop mouse pointer & wheel adapter for native scene touch wrappers (DEFECT-04)
+  // Covers Emotion Board (#touchWrap) and all activity maps (#mapWrap, #chartWrap, #nativeTouchWrap).
   var activeMousePointerId = null;
+  var activeMouseWrapId = null;
+  var activeMouseDownX = 0;
+  var activeMouseDownY = 0;
+  var activeMouseDragged = false;
 
   function toLogicalTouchPoint(e) {
     var doc = root.document;
@@ -687,15 +724,14 @@
 
   function closeEmotionDetailIfOpen() {
     var doc = root.document;
-    if (!doc) return;
+    if (!doc) return false;
     var pointData = doc.getElementById('pointData');
     if (pointData && pointData.classList.contains('show')) {
-      // Replicate CharaEnhancementTree.js touchStart -> this.closeDetail() UI cleanup
       var getListData = doc.getElementById('getListData');
       if (getListData && getListData.classList.contains('show')) {
         var moreDetail = doc.getElementById('moreDetail');
         if (moreDetail) moreDetail.click();
-        return;
+        return true;
       }
       pointData.classList.remove('show');
       pointData.classList.add('hide');
@@ -705,31 +741,104 @@
         var el = doc.getElementById(id);
         if (el) el.classList.remove('hide');
       });
+      return true;
     }
+    return false;
   }
 
-  function isEmotionBoardTouchWrap(target) {
+  function closeNativeMapDrawerIfOpen(wrapId) {
+    var doc = root.document;
+    if (!doc) return false;
+
+    // 1. EventBranch (#chartWrap): close #questDetail.open and resume branch (372)
+    if (wrapId === 'chartWrap') {
+      var questDetail = doc.getElementById('questDetail');
+      if (questDetail && (questDetail.classList.contains('open') || questDetail.classList.contains('show'))) {
+        var closeBtn = questDetail.querySelector('.closeBtn, .btnClose, #detailClose');
+        if (closeBtn && typeof closeBtn.click === 'function') {
+          closeBtn.click();
+        } else {
+          questDetail.classList.remove('open');
+          questDetail.classList.remove('show');
+        }
+        handleNativeCommand('372');
+        return true;
+      }
+    }
+
+    // 2. EventWitch / PuellaHistoria (#nativeTouchWrap): close #battleInfoSec.show
+    if (wrapId === 'nativeTouchWrap' || wrapId === 'mapWrap') {
+      var battleInfoSec = doc.getElementById('battleInfoSec');
+      if (battleInfoSec && battleInfoSec.classList.contains('show')) {
+        var bClose = battleInfoSec.querySelector('.closeBtn, .btnClose, #battleInfoClose');
+        if (bClose && typeof bClose.click === 'function') {
+          bClose.click();
+        } else {
+          battleInfoSec.classList.remove('show');
+        }
+        if (parentStage && typeof parentStage.isEventMapLayerActive === 'function' && parentStage.isEventMapLayerActive(14)) {
+          handleNativeCommand('385,{"enable":true}');
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isInteractiveHudElement(target, wrapEl) {
+    if (!target || target === wrapEl) return false;
+    if (typeof target.closest !== 'function') return false;
     return Boolean(
-      target &&
-        target.id === 'touchWrap' &&
-        root.document &&
-        root.document.getElementById('scaleChangePlus')
+      target.closest(
+        'button, a, input, select, textarea, .TE, .se_decide, .se_cancel, .se_tabs, .linkBtn, .popupArea, #questDetail, #battleInfoSec, #pointData, #scaleChangePlus, #scaleChangeMinus, #resetPosition'
+      )
     );
+  }
+
+  function isNativeSceneTouchWrap(target) {
+    if (!target || typeof target.closest !== 'function') return null;
+    var wrap = target.closest('#touchWrap,#mapWrap,#chartWrap,#nativeTouchWrap');
+    if (!wrap) return null;
+    if (isInteractiveHudElement(target, wrap)) return null;
+    // On #touchWrap ensure either Emotion Board or an active Event Map layer is mounted
+    if (wrap.id === 'touchWrap') {
+      var hasEmotion = Boolean(root.document && root.document.getElementById('scaleChangePlus'));
+      var hasEventMap = Boolean(
+        parentStage &&
+          typeof parentStage.isEventMapLayerActive === 'function' &&
+          (parentStage.isEventMapLayerActive(14) ||
+            parentStage.isEventMapLayerActive(15) ||
+            parentStage.isEventMapLayerActive(13) ||
+            parentStage.isEventMapLayerActive(16) ||
+            parentStage.isEventMapLayerActive(12) ||
+            parentStage.isEventMapLayerActive(17) ||
+            parentStage.isEventMapLayerActive(36))
+      );
+      if (!hasEmotion && !hasEventMap) return null;
+    }
+    return wrap;
   }
 
   root.addEventListener(
     'pointerdown',
     function (e) {
       if (e.pointerType === 'touch' || e.button !== 0) return;
-      var target = e.target;
-      if (!isEmotionBoardTouchWrap(target)) return;
+      var wrap = isNativeSceneTouchWrap(e.target);
+      if (!wrap) return;
       e.preventDefault();
+      var pts = toLogicalTouchPoint(e);
       activeMousePointerId = e.pointerId;
+      activeMouseWrapId = wrap.id;
+      activeMouseDownX = pts[0].clientX;
+      activeMouseDownY = pts[0].clientY;
+      activeMouseDragged = false;
       try {
-        target.setPointerCapture(e.pointerId);
+        wrap.setPointerCapture(e.pointerId);
       } catch (_) {}
-      closeEmotionDetailIfOpen();
-      handleNativeCommand('5,' + JSON.stringify(toLogicalTouchPoint(e)));
+      if (wrap.id === 'touchWrap') {
+        closeEmotionDetailIfOpen();
+      }
+      handleNativeCommand('5,' + JSON.stringify(pts));
     },
     true
   );
@@ -739,7 +848,13 @@
     function (e) {
       if (activeMousePointerId === null || e.pointerId !== activeMousePointerId) return;
       e.preventDefault();
-      handleNativeCommand('6,' + JSON.stringify(toLogicalTouchPoint(e)));
+      var pts = toLogicalTouchPoint(e);
+      var dx = pts[0].clientX - activeMouseDownX;
+      var dy = pts[0].clientY - activeMouseDownY;
+      if (!activeMouseDragged && dx * dx + dy * dy >= 144) {
+        activeMouseDragged = true;
+      }
+      handleNativeCommand('6,' + JSON.stringify(pts));
     },
     true
   );
@@ -749,8 +864,19 @@
     function (e) {
       if (activeMousePointerId === null || e.pointerId !== activeMousePointerId) return;
       e.preventDefault();
+      var pts = toLogicalTouchPoint(e);
+      var wrapId = activeMouseWrapId;
+      var wasDrag = activeMouseDragged;
       activeMousePointerId = null;
-      handleNativeCommand('7,' + JSON.stringify(toLogicalTouchPoint(e)));
+      activeMouseWrapId = null;
+      activeMouseDragged = false;
+      if (!wasDrag && (wrapId === 'chartWrap' || wrapId === 'nativeTouchWrap' || wrapId === 'mapWrap')) {
+        if (closeNativeMapDrawerIfOpen(wrapId)) {
+          handleNativeCommand('8');
+          return;
+        }
+      }
+      handleNativeCommand('7,' + JSON.stringify(pts));
     },
     true
   );
@@ -760,17 +886,39 @@
     function (e) {
       if (activeMousePointerId === null || e.pointerId !== activeMousePointerId) return;
       activeMousePointerId = null;
+      activeMouseWrapId = null;
+      activeMouseDragged = false;
       handleNativeCommand('8');
     },
     true
   );
 
-  // Desktop mouse wheel zoom convenience on Emotion Board #touchWrap -> clicks #scaleChangePlus / #scaleChangeMinus
+  // Desktop mouse wheel adapter:
+  // 1) Scene0 (Layer 36) active on #nativeTouchWrap -> steps horizontal filmstrip (+/- 130*s)
+  // 2) #touchWrap / #mapWrap / #nativeTouchWrap with visible #scaleChangePlus / #scaleChangeMinus -> zoom
   root.addEventListener(
     'wheel',
     function (e) {
       var target = e.target;
-      if (!target || target.id !== 'touchWrap') return;
+      var wrap =
+        target && typeof target.closest === 'function'
+          ? target.closest('#touchWrap,#mapWrap,#nativeTouchWrap')
+          : null;
+      if (!wrap) return;
+
+      if (
+        wrap.id === 'nativeTouchWrap' &&
+        parentStage &&
+        typeof parentStage.isEventMapLayerActive === 'function' &&
+        parentStage.isEventMapLayerActive(36) &&
+        typeof parentStage.eventMapWheel === 'function'
+      ) {
+        var pts = toLogicalTouchPoint(e);
+        e.preventDefault();
+        parentStage.eventMapWheel(e.deltaY, pts[0].clientX, pts[0].clientY);
+        return;
+      }
+
       var btnId = e.deltaY < 0 ? 'scaleChangePlus' : 'scaleChangeMinus';
       var btn = root.document && root.document.getElementById(btnId);
       if (btn && !btn.classList.contains('off') && !btn.classList.contains('hide')) {
@@ -1020,7 +1168,7 @@
     var node = startNode.nodeType === 1 ? startNode : startNode.parentElement;
     var hitThumb = false;
     while (node && node !== doc.body && node !== doc.documentElement) {
-      if (isEmotionBoardTouchWrap(node)) return null;
+      if (isNativeSceneTouchWrap(node)) return null;
       if (
         node.classList &&
         (node.classList.contains('scrollIndicatorInner') || node.classList.contains('scrollIndicatorInnerX'))
@@ -1379,7 +1527,7 @@
     'wheel',
     function (e) {
       var target = e.target;
-      if (!target || isEmotionBoardTouchWrap(target)) return;
+      if (!target || isNativeSceneTouchWrap(target)) return;
       var cand = findScrollCandidate(target);
       if (!cand) return;
 
@@ -1459,7 +1607,7 @@
     function (e) {
       if (e.pointerType === 'touch' || e.button !== 0) return;
       var target = e.target;
-      if (!target || isEmotionBoardTouchWrap(target)) return;
+      if (!target || isNativeSceneTouchWrap(target)) return;
       var tag = target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') return;
 

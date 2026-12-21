@@ -181,6 +181,9 @@ importers:
       '@magia/command-bus':
         specifier: workspace:*
         version: link:../../packages/command-bus
+      '@magia/event-map-engine':
+        specifier: workspace:*
+        version: link:../../packages/event-map-engine
       '@magia/expansion-loader':
         specifier: workspace:*
         version: link:../../packages/expansion-loader
@@ -219,6 +222,8 @@ importers:
   packages/battle-engine: {}
 
   packages/command-bus: {}
+
+  packages/event-map-engine: {}
 
   packages/expansion-loader: {}
 

@@ -281,6 +281,24 @@ test('v1.8.2 migrated patches: accomplish, galleryVoices, solo-party, ambient-cl
   assert.equal(coin1109.status, 200);
   const live2dDirs = resolver.listNativeDirectory('resource/image_native/live2d_v4');
   assert.ok(live2dDirs.some((d) => d.isDir && d.name === '100100'));
+
+  // 12. DEFECT-01: puellaHistoria/lastBattle/Model.js & EventWitch/Model.js have zero cross-bridge "已通关"
+  const phModel = resolver.resolveMagica('js/quest/puellaHistoria/lastBattle/Model.js');
+  assert.equal(phModel.status, 200);
+  assert.ok(
+    phModel.appliedPatches && phModel.appliedPatches.includes('template-compat:puella-historia-last-battle-model')
+  );
+  const phModelTxt = phModel.body.toString('utf8');
+  assert.equal(phModelTxt.includes('"已通关"'), false);
+  assert.ok(phModelTxt.includes('var b="NEW";a.cleared&&(b="CLEAR");return b'));
+  assert.ok(phModelTxt.includes('a["missionStatus"+d]&&"CLEARED"==a["missionStatus"+d]&&(b[c]="CLEAR")'));
+
+  const witchModel = resolver.resolveMagica('js/event/EventWitch/Model.js');
+  assert.equal(witchModel.status, 200);
+  assert.ok(witchModel.appliedPatches && witchModel.appliedPatches.includes('template-compat:witch-map'));
+  const witchModelTxt = witchModel.body.toString('utf8');
+  assert.equal(witchModelTxt.includes('"已通关"'), false);
+  assert.ok(witchModelTxt.includes('c["missionStatus"+k]&&"CLEARED"==c["missionStatus"+k]&&(b[a]="CLEAR")'));
 });
 
 test('TransformCache deduplicates by (path, sha256) and evicts oldest beyond maxEntries', () => {

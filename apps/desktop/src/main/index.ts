@@ -26,6 +26,7 @@ interface CliOptions {
   smokeM2: boolean;
   smokeM3: boolean;
   smokeM4a: boolean;
+  smokeM4b: boolean;
   direct: boolean;
 }
 
@@ -41,6 +42,7 @@ function parseCli(argv: string[]): CliOptions {
     smokeM2: false,
     smokeM3: false,
     smokeM4a: false,
+    smokeM4b: false,
     direct: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -68,6 +70,8 @@ function parseCli(argv: string[]): CliOptions {
       opts.smokeM3 = true;
     } else if (a === '--smoke-m4a') {
       opts.smokeM4a = true;
+    } else if (a === '--smoke-m4b') {
+      opts.smokeM4b = true;
     } else if (a === '--direct') {
       opts.direct = true;
     }
@@ -91,7 +95,7 @@ let runningServer: RunningDesktopServer | null = null;
 async function bootstrap(): Promise<void> {
   const opts = parseCli(process.argv.slice(1));
   const isAutomatedSmoke =
-    opts.smokeTest || opts.smokeM1 || opts.smokeM2 || opts.smokeM3 || opts.smokeM4a;
+    opts.smokeTest || opts.smokeM1 || opts.smokeM2 || opts.smokeM3 || opts.smokeM4a || opts.smokeM4b;
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
   const userDataDir = path.join(repoRoot, 'user-data');
@@ -1058,6 +1062,18 @@ async function bootstrap(): Promise<void> {
     });
   } else if (opts.smokeM4a) {
     void runM4aBattleSmoke({
+      mainWindow,
+      runningServer,
+      runtime,
+      slotLibrary,
+      getActiveLease: () => activeLease,
+      launchSlotIntoGame,
+      releaseActiveSession,
+      pageErrors,
+      consoleLogs,
+    });
+  } else if (opts.smokeM4b) {
+    void runM4bEventMapSmoke({
       mainWindow,
       runningServer,
       runtime,
@@ -3535,6 +3551,572 @@ async function runM4aBattleSmoke(ctx: {
           tag: 'M4A_SMOKE_FAIL',
           error: err instanceof Error ? err.message : String(err),
           debugState,
+          checks,
+          consoleErrors: ctx.pageErrors,
+          consoleLogs: ctx.consoleLogs.slice(-30),
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(1);
+  }
+}
+
+/**
+ * M4.3 end-to-end automated smoke verification (`pnpm smoke-m4b`):
+ * 1) DEFECT-01: puellaHistoria/lastBattle/Model.js & EventWitch/Model.js have zero cross-bridge "已通关"
+ * 2) SingleRaid (381-386) + DEFECT-03 (dayId) + DEFECT-04 (desktop mouse drag/click + wheel zoom)
+ * 3) 9-Layer Coexistence: 382 hide Layer 14 + 1008/1009 Layer 12 + mode=1 hotspots + 396 pop + 383 restore Layer 14
+ * 4) EventBranch (371-373) + DEFECT-03 (questBattleId) + screenX>=600 shift + 372 blank-click restore + LostRecordMap non-regression
+ * 5) EventDungeon (391-394, 398): non-inverted Y, neighbor gate, 394 pure observer reset, 393 & 398 (incl. empty icon.type)
+ * 6) EventRaid (363-369, 397): 4 string acks, 0.5s enemy batch debounce + boss lock, 368 typewriter, 369 focus (-104,-90)
+ * 7) PuellaHistoria (1006-1007), Scene0 (1020-1024 + 1022 {} wakeup + chart popList + wheel), Companion (341-345 1nd, 1025-1026 top overlay)
+ */
+async function runM4bEventMapSmoke(ctx: {
+  mainWindow: BrowserWindow;
+  runningServer: RunningDesktopServer;
+  runtime: OfflineRuntimeManager;
+  slotLibrary: SlotLibrary;
+  getActiveLease: () => SlotWriterLease | null;
+  launchSlotIntoGame: (
+    req: LaunchRequest,
+    route?: string,
+    opts?: { showSplash?: boolean }
+  ) => Promise<void>;
+  releaseActiveSession: () => void;
+  pageErrors: string[];
+  consoleLogs: string[];
+}): Promise<void> {
+  const t0 = Date.now();
+  const checks: Record<string, unknown> = {};
+  try {
+    const contentClock = buildContentClock('historical', '2024-06-08');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock,
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/MyPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const ready = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const w = f && f.contentWindow;
+          const d = w && w.document;
+          return Boolean(
+            d &&
+            d.getElementById('MyPage') &&
+            window.__MAGIA_EVENT_MAP_VIEW__ &&
+            window.MagiaEventMapEngine &&
+            w &&
+            w.androidCommand &&
+            typeof w.androidCommand.jsCallback === 'function'
+          );
+        })()`);
+        return Boolean(ready);
+      },
+      20000,
+      'MyPage & DesktopEventMapView ready'
+    );
+
+    const report = (await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const d = w.document;
+      const emv = window.__MAGIA_EVENT_MAP_VIEW__;
+      const emLayer = document.getElementById('stageEventMapLayer');
+      const topOverlay = document.getElementById('eventMapTopOverlay');
+
+      // Capture nativeCallback deliveries emitted into #commandDiv
+      const captured = [];
+      const commandDiv = d.getElementById('commandDiv') || d.body;
+      const origCb = w.nativeCallback;
+      const onCmdEvent = (ev) => {
+        const detail = ev && ev.detail !== undefined ? ev.detail : undefined;
+        captured.push({ via: 'event', argCount: detail === undefined ? 0 : 1, arg: detail });
+      };
+      let jqHooked = false;
+      if (typeof w.$ === 'function' && d.getElementById('commandDiv')) {
+        w.$('#commandDiv').on('nativeCallback.smokeM4b', function (_e, arg) {
+          captured.push({ via: 'jquery', argCount: arguments.length >= 2 && arg !== undefined ? 1 : 0, arg });
+        });
+        jqHooked = true;
+      } else {
+        commandDiv.addEventListener('nativeCallback', onCmdEvent);
+      }
+
+      const sendCmd = (code, payload) => {
+        const msg = payload === undefined ? String(code) : String(code) + ',' + (typeof payload === 'string' ? payload : JSON.stringify(payload));
+        w.androidCommand.jsCallback(msg);
+      };
+      const flushCaptured = async () => {
+        await new Promise((r) => setTimeout(r, 40));
+        return captured.splice(0, captured.length);
+      };
+      const stageRect = d.documentElement.getBoundingClientRect();
+      const toClient = (lx, ly) => ({
+        clientX: stageRect.left + (lx * (stageRect.width || 1024)) / 1024,
+        clientY: stageRect.top + (ly * (stageRect.height || 576)) / 576,
+      });
+
+      // -----------------------------------------------------------------------
+      // Block 1: DEFECT-01 (puellaHistoria/lastBattle/Model.js & EventWitch/Model.js)
+      // -----------------------------------------------------------------------
+      const [phModelRes, witchModelRes] = await Promise.all([
+        fetch('/magica/js/quest/puellaHistoria/lastBattle/Model.js').then((r) => r.text()),
+        fetch('/magica/js/event/EventWitch/Model.js').then((r) => r.text()),
+      ]);
+      const defect01 = {
+        phModelNoCnClear: !phModelRes.includes('"已通关"'),
+        phModelHasClear: phModelRes.includes('a.cleared&&(b="CLEAR")') && phModelRes.includes('(b[c]="CLEAR")'),
+        witchModelNoCnClear: !witchModelRes.includes('"已通关"'),
+        witchModelHasClear: witchModelRes.includes('(b[a]="CLEAR")'),
+      };
+      if (!defect01.phModelNoCnClear || !defect01.phModelHasClear || !defect01.witchModelNoCnClear || !defect01.witchModelHasClear) {
+        throw new Error('DEFECT-01 assertion failed: ' + JSON.stringify(defect01));
+      }
+
+      // -----------------------------------------------------------------------
+      // Block 2: SingleRaid (381-386) + DEFECT-03 (dayId) + DEFECT-04 (mouse/wheel)
+      // -----------------------------------------------------------------------
+      const testHost = d.createElement('div');
+      testHost.id = 'm4bTestHost';
+      testHost.style.cssText = 'position:fixed;inset:0;z-index:99999;background:transparent;';
+      const mapWrap = d.createElement('div');
+      mapWrap.id = 'mapWrap';
+      mapWrap.style.cssText = 'position:absolute;inset:0;';
+      let currentScale = 100;
+      const btnPlus = d.createElement('div');
+      btnPlus.id = 'scaleChangePlus';
+      btnPlus.addEventListener('click', () => {
+        currentScale = Math.min(100, currentScale + 5);
+        sendCmd(386, { scale: currentScale });
+      });
+      const btnMinus = d.createElement('div');
+      btnMinus.id = 'scaleChangeMinus';
+      btnMinus.addEventListener('click', () => {
+        currentScale = Math.max(60, currentScale - 5);
+        sendCmd(386, { scale: currentScale });
+      });
+      testHost.appendChild(mapWrap);
+      testHost.appendChild(btnPlus);
+      testHost.appendChild(btnMinus);
+      d.body.appendChild(testHost);
+
+      sendCmd(381, {
+        raidType: 'HUGE',
+        mapWidth: 2,
+        mapHeight: 2,
+        centerPointId: 10,
+        pointList: [
+          { pointId: 10, iconType: 'BOSS', status: '已通关', dayId: '7', storyId: 42, questClearList: ['已通关', 'NO_CLEAR'], isTaskClear: true, x: 1000, y: 1000 },
+          { pointId: 11, iconType: 'NORMAL', status: 'NEW', dayId: '8', storyId: 43, x: 1200, y: 1000, connectPointId: 10 },
+        ],
+      });
+      const srReady = await flushCaptured();
+      const srCtrl = emv.engine.getController(14);
+      const scrollBeforeDrag = { x: srCtrl.viewport.scrollX, y: srCtrl.viewport.scrollY };
+
+      const pStart = toClient(512, 288);
+      const pMove = toClient(452, 268);
+      mapWrap.dispatchEvent(new w.PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 11, pointerType: 'mouse', button: 0, clientX: pStart.clientX, clientY: pStart.clientY }));
+      w.dispatchEvent(new w.PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 11, pointerType: 'mouse', button: 0, clientX: pMove.clientX, clientY: pMove.clientY }));
+      w.dispatchEvent(new w.PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 11, pointerType: 'mouse', button: 0, clientX: pMove.clientX, clientY: pMove.clientY }));
+      const srAfterDragCbs = await flushCaptured();
+      const scrollAfterDrag = { x: srCtrl.viewport.scrollX, y: srCtrl.viewport.scrollY };
+
+      const pt10Screen = srCtrl.viewport.worldToScreen(1000, 1000);
+      const c10 = toClient(pt10Screen.x, pt10Screen.y);
+      mapWrap.dispatchEvent(new w.PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 12, pointerType: 'mouse', button: 0, clientX: c10.clientX, clientY: c10.clientY }));
+      w.dispatchEvent(new w.PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 12, pointerType: 'mouse', button: 0, clientX: c10.clientX, clientY: c10.clientY }));
+      const srTapCbs = await flushCaptured();
+
+      mapWrap.dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 }));
+      await new Promise((r) => setTimeout(r, 20));
+      const srScaleAfterWheel = srCtrl.getState().viewport.scalePercent;
+
+      sendCmd(385, { enable: true });
+      const singleRaidBlock = {
+        readyZeroArg: srReady.length === 1 && srReady[0].argCount === 0,
+        layerVisible: !emLayer.classList.contains('hidden'),
+        pannedByMouse: Math.abs(scrollAfterDrag.x - scrollBeforeDrag.x) > 20,
+        dragDidNotTap: srAfterDragCbs.length === 0,
+        tapPayload: srTapCbs[0] ? srTapCbs[0].arg : null,
+        hasDayIdNotSectionId: Boolean(srTapCbs[0] && srTapCbs[0].arg && srTapCbs[0].arg.dayId === '7' && !('sectionId' in srTapCbs[0].arg)),
+        normalizedStatus: srTapCbs[0] && srTapCbs[0].arg ? srTapCbs[0].arg.status : null,
+        scaleAfterWheel: srScaleAfterWheel,
+      };
+      if (!singleRaidBlock.readyZeroArg || !singleRaidBlock.pannedByMouse || !singleRaidBlock.hasDayIdNotSectionId || singleRaidBlock.normalizedStatus !== 'CLEAR' || singleRaidBlock.scaleAfterWheel !== 95) {
+        throw new Error('Block 2 SingleRaid failed: ' + JSON.stringify(singleRaidBlock));
+      }
+
+      // -----------------------------------------------------------------------
+      // Block 3: 9-Layer Coexistence (Layer 14 hidden by 382 + Layer 12 1008/1009 + 396 + 383 restore)
+      // -----------------------------------------------------------------------
+      sendCmd(382);
+      const l14Hidden = emv.engine.layers.get(14).visible === false;
+      sendCmd(1008, { isWalpurgis: true, hp: 500000, fieldFilename: 'web_0001.jpg' });
+      const l12Ready = await flushCaptured();
+      sendCmd(1009, { hp: 420000, stampList: [{ userName: 'Madoka', comment: 'Fight!', filename: 'st1.png' }] });
+      const l12HpAfterReload = emv.engine.getController(12).getState().hp;
+      sendCmd(7, [{ identifier: 1, clientX: 512 + 190, clientY: 288 + 100 }]);
+      sendCmd(7, [{ identifier: 1, clientX: 512 + 3, clientY: 288 - 30 }]);
+      const l12TapCbs = await flushCaptured();
+      sendCmd(396);
+      sendCmd(383);
+      const l14Restored = emv.engine.layers.has(14) && emv.engine.layers.get(14).visible === true && emv.engine.getController(14).getState().points.length === 2;
+      sendCmd(384);
+      const coexistenceBlock = {
+        l14Hidden,
+        l12ReadyZeroArg: l12Ready.length === 1 && l12Ready[0].argCount === 0,
+        l12HpAfterReload,
+        hotspots: l12TapCbs.map((c) => c.arg && c.arg.type),
+        l14Restored,
+      };
+      if (!l14Hidden || !coexistenceBlock.l12ReadyZeroArg || l12HpAfterReload !== 420000 || coexistenceBlock.hotspots.join(',') !== 'normal,boss' || !l14Restored) {
+        throw new Error('Block 3 Coexistence failed: ' + JSON.stringify(coexistenceBlock));
+      }
+
+      // -----------------------------------------------------------------------
+      // Block 4: EventBranch (371-373) + questBattleId + screenX>=600 shift + 372 + LostRecordMap check
+      // -----------------------------------------------------------------------
+      mapWrap.id = 'chartWrap';
+      const questDetail = d.createElement('div');
+      questDetail.id = 'questDetail';
+      questDetail.className = 'open';
+      testHost.appendChild(questDetail);
+
+      sendCmd(371, {
+        mainStoryId: 1032,
+        newPointIdList: [2],
+        questList: [
+          { questBattleId: 103201, pointId: 1, status: 'CLEAR', x: 0, y: 0, charId: 1001, titleId: 1, missionList: [true, true, true], connectList: [2] },
+          { questBattleId: 103202, pointId: 2, status: 'NEW', x: 3, y: 1, charId: 1002, titleId: 2, missionList: [false, false, false], connectList: [] },
+        ],
+      });
+      const brReady = await flushCaptured();
+      const brCtrl = emv.engine.getController(13);
+      const brBeforeScrollX = brCtrl.viewport.scrollX;
+      const brPt2 = brCtrl.viewport.worldToScreen(772, 151 + 136);
+      sendCmd(5, [{ identifier: 1, clientX: brPt2.x, clientY: brPt2.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: brPt2.x, clientY: brPt2.y }]);
+      const brTapCbs = await flushCaptured();
+      const brShifted = brCtrl.viewport.isShiftedForDrawer() && brCtrl.viewport.scrollX < brBeforeScrollX;
+
+      const blankPt = toClient(200, 120);
+      mapWrap.dispatchEvent(new w.PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 14, pointerType: 'mouse', button: 0, clientX: blankPt.clientX, clientY: blankPt.clientY }));
+      w.dispatchEvent(new w.PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 14, pointerType: 'mouse', button: 0, clientX: blankPt.clientX, clientY: blankPt.clientY }));
+      await new Promise((r) => setTimeout(r, 30));
+      const brRestoredAfterBlank = !questDetail.classList.contains('open') && !brCtrl.viewport.isShiftedForDrawer() && brCtrl.viewport.scrollX === brBeforeScrollX;
+      const brEdgePattern = brCtrl.getState().edges[0] ? brCtrl.getState().edges[0].pattern : null;
+      sendCmd(373);
+      questDetail.remove();
+
+      const [branchTopTxt, lostRecordTxt] = await Promise.all([
+        fetch('/magica/js/event/branch/EventBranchTop.js').then((r) => r.text()),
+        fetch('/magica/js/event/branch/LostRecordMap.js').then((r) => r.text()),
+      ]);
+      const branchBlock = {
+        readyZeroArg: brReady.length === 1 && brReady[0].argCount === 0,
+        edgePattern: brEdgePattern,
+        hasQuestBattleIdNotQuestId: Boolean(brTapCbs[0] && brTapCbs[0].arg && brTapCbs[0].arg.questBattleId === 103202 && !('questId' in brTapCbs[0].arg)),
+        drawerShifted: brShifted,
+        restoredByBlankClick372: brRestoredAfterBlank,
+        lostRecordIntact: branchTopTxt.includes('LR.accepts') && lostRecordTxt.includes('CN_LOCAL_MAP'),
+      };
+      if (!branchBlock.readyZeroArg || branchBlock.edgePattern !== 'z_bend' || !branchBlock.hasQuestBattleIdNotQuestId || !branchBlock.drawerShifted || !branchBlock.restoredByBlankClick372 || !branchBlock.lostRecordIntact) {
+        throw new Error('Block 4 EventBranch failed: ' + JSON.stringify(branchBlock));
+      }
+
+      // -----------------------------------------------------------------------
+      // Block 5: EventDungeon (391-394, 398)
+      // -----------------------------------------------------------------------
+      sendCmd(391, {
+        mapId: 1001,
+        mapWidth: 2,
+        mapHeight: 2,
+        pointList: [
+          { pointId: 1, icon: { type: 'BATTLE', value: 0, name: '', num: 0 }, x: 500, y: 400, miniId: 1001, connectPointIdList: [2] },
+          { pointId: 2, icon: { type: 'RANDOM', value: 0, name: '', num: 0 }, x: 700, y: 600, miniId: 0, connectPointIdList: [3] },
+          { pointId: 3, icon: { type: 'BOSS_BATTLE', value: 0, name: '', num: 0 }, x: 900, y: 800, miniId: 0, connectPointIdList: [] },
+        ],
+      });
+      const dgReady = await flushCaptured();
+      const dgCtrl = emv.engine.getController(15);
+      const dgPts = dgCtrl.getState().points;
+      const dgNonInvertedY = Math.abs(dgPts[0].y - (dgCtrl.viewport.contentHeight - 400)) < 1e-3;
+      const dgFocusY = dgCtrl.viewport.scrollY;
+      dgCtrl.viewport.panBy(0, 140);
+      sendCmd(394);
+      const dg394ResetOk = dgCtrl.viewport.scrollY === dgFocusY;
+
+      const dgS3 = dgCtrl.viewport.worldToScreen(dgPts[2].x, dgPts[2].y);
+      sendCmd(5, [{ identifier: 1, clientX: dgS3.x, clientY: dgS3.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: dgS3.x, clientY: dgS3.y }]);
+      const dgBlocked3 = await flushCaptured();
+
+      const dgS2 = dgCtrl.viewport.worldToScreen(dgPts[1].x, dgPts[1].y);
+      sendCmd(5, [{ identifier: 1, clientX: dgS2.x, clientY: dgS2.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: dgS2.x, clientY: dgS2.y }]);
+      const dgTap2 = await flushCaptured();
+
+      sendCmd(398, { icon: { type: '' } });
+      const dg398Empty = await flushCaptured();
+      sendCmd(398, { icon: { type: 'BOX', value: 1, name: 'Gem', num: 5 } });
+      const dg398Valid = await flushCaptured();
+      sendCmd(393, { pointId: 3 });
+      const dg393Decide = await flushCaptured();
+      const dgFinalPt = dgCtrl.getState().currentPointId;
+      sendCmd(392);
+
+      const dungeonBlock = {
+        readyZeroArg: dgReady.length === 1 && dgReady[0].argCount === 0,
+        nonInvertedY: dgNonInvertedY,
+        reset394Ok: dg394ResetOk,
+        nonAdjacentBlocked: dgBlocked3.length === 0,
+        tap2PointId: dgTap2[0] && dgTap2[0].arg ? dgTap2[0].arg.pointId : null,
+        empty398ZeroArg: dg398Empty.length === 1 && dg398Empty[0].argCount === 0,
+        valid398ZeroArg: dg398Valid.length === 1 && dg398Valid[0].argCount === 0,
+        decide393ZeroArg: dg393Decide.length === 1 && dg393Decide[0].argCount === 0,
+        finalPointId: dgFinalPt,
+      };
+      if (!dungeonBlock.readyZeroArg || !dungeonBlock.nonInvertedY || !dungeonBlock.reset394Ok || !dungeonBlock.nonAdjacentBlocked || dungeonBlock.tap2PointId !== 2 || !dungeonBlock.empty398ZeroArg || !dungeonBlock.valid398ZeroArg || !dungeonBlock.decide393ZeroArg || dungeonBlock.finalPointId !== 3) {
+        throw new Error('Block 5 EventDungeon failed: ' + JSON.stringify(dungeonBlock));
+      }
+
+      // -----------------------------------------------------------------------
+      // Block 6: EventRaid (363-369, 397)
+      // -----------------------------------------------------------------------
+      sendCmd(363, {
+        mapWidth: 1,
+        mapHeight: 1,
+        enemyList: [
+          { id: 'e1', enemyId: 101, x: 900, y: 1000 },
+          { id: 'e2', enemyId: 102, x: 1120, y: 1000 },
+        ],
+        bossList: [{ id: 'b1', bossId: 901, x: 1020, y: 800 }],
+      });
+      const rPush = await flushCaptured();
+      const rCtrl = emv.engine.getController(16);
+      const re1 = rCtrl.viewport.worldToScreen(900, 1000);
+      const re2 = rCtrl.viewport.worldToScreen(1120, 1000);
+      const rb1 = rCtrl.viewport.worldToScreen(1020, 800);
+
+      sendCmd(5, [{ identifier: 1, clientX: re1.x, clientY: re1.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: re1.x, clientY: re1.y }]);
+      const bossLockedDuringDebounce = !rCtrl.canTouchBoss();
+      sendCmd(5, [{ identifier: 1, clientX: rb1.x, clientY: rb1.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: rb1.x, clientY: rb1.y }]);
+      sendCmd(5, [{ identifier: 1, clientX: re2.x, clientY: re2.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: re2.x, clientY: re2.y }]);
+      emv.tick(520);
+      const rBatch = await flushCaptured();
+
+      const rb1Now = rCtrl.viewport.worldToScreen(1020, 800);
+      sendCmd(5, [{ identifier: 1, clientX: rb1Now.x, clientY: rb1Now.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: rb1Now.x, clientY: rb1Now.y }]);
+      const rBossTap = await flushCaptured();
+
+      sendCmd(365, { rewardList: [{ id: 'e1' }] });
+      const rReward = await flushCaptured();
+      sendCmd(366, { bossList: [{ id: 'b2', bossId: 902, x: 1200, y: 900 }] });
+      const rAppBoss = await flushCaptured();
+      sendCmd(397, { enemyList: [{ id: 'e3', enemyId: 103, x: 850, y: 950 }] });
+      const rAppEnemy = await flushCaptured();
+      sendCmd(368, { message: '协力讨伐＠魔女现身' });
+      const rBannerText = rCtrl.getState().messageBanner ? rCtrl.getState().messageBanner.message : null;
+      sendCmd(369, { id: 'b1' });
+      const rFocus369 = rCtrl.viewport.worldToScreen(1020, 800);
+      sendCmd(364);
+
+      const raidBlock = {
+        acks: [
+          rPush[0]?.arg,
+          rReward[0]?.arg,
+          rAppBoss[0]?.arg,
+          rAppEnemy[0]?.arg,
+        ],
+        bossLockedDuringDebounce,
+        batchedEnemies: rBatch[0]?.arg?.touchedEnemyIdList || [],
+        bossTappedId: rBossTap[0]?.arg?.touchedBossId || null,
+        bannerText: rBannerText,
+        focus369X: Math.round(rFocus369.x),
+        focus369Y: Math.round(rFocus369.y),
+      };
+      if (
+        raidBlock.acks.join(',') !== 'SCENE_PUSH_EVENT_RAID,SCENE_SHOW_REWARD_EVENT_RAID,SCENE_APP_BOSS_EVENT_RAID,SCENE_APP_ENEMY_EVENT_RAID' ||
+        !bossLockedDuringDebounce ||
+        raidBlock.batchedEnemies.join(',') !== 'e1,e2' ||
+        raidBlock.bossTappedId !== 'b1' ||
+        raidBlock.bannerText !== '协力讨伐\\n魔女现身' ||
+        raidBlock.focus369X !== 408 ||
+        raidBlock.focus369Y !== 378
+      ) {
+        throw new Error('Block 6 EventRaid failed: ' + JSON.stringify(raidBlock));
+      }
+
+      // -----------------------------------------------------------------------
+      // Block 7: PuellaHistoria (1006-1007), Scene0 (1020-1024), Companion (341-345, 1025-1026)
+      // -----------------------------------------------------------------------
+      sendCmd(1006, {
+        vesselSoul: { x: 150, y: 375, scale: 0.76, opened: 4, effect: 0 },
+        itemList: [
+          { id: 1, x: 320, y: 317, scale: 0.76, state: 6, isClear: true, openUp: 1 },
+          { id: 2, x: 444, y: 317, scale: 0.76, state: 1, isClear: false, openUp: 0 },
+        ],
+      });
+      const phClear = await flushCaptured();
+      const phCtrl = emv.engine.getController(17);
+      const phM2 = phCtrl.getState().items[1];
+      const phVs = phCtrl.getState().vesselSoul;
+      sendCmd(7, [{ identifier: 1, clientX: phM2.x, clientY: phM2.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: phVs.x, clientY: phVs.y }]);
+      const phTaps = await flushCaptured();
+      sendCmd(1007);
+
+      mapWrap.id = 'nativeTouchWrap';
+      sendCmd(1020, {
+        displayFilmId: 12,
+        displayFilmVersion: 1,
+        filmList: [
+          {
+            id: 12,
+            version: 1,
+            status: 'NEW',
+            nextWaitDay: 55,
+            dayList: [
+              { id: 1, section: 0, status: 'CLEAR', checkMessage: 'A@B' },
+              { id: 2, section: 1, status: 'NEW', checkMessage: 'C@D' },
+              { id: 3, section: 1, status: 'NEW', checkMessage: 'E' },
+            ],
+          },
+        ],
+      });
+      const s0Ctrl = emv.engine.getController(36);
+      const s0DefaultLastDay = s0Ctrl.getState().focusedDayId;
+      mapWrap.dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120 }));
+      await new Promise((r) => setTimeout(r, 20));
+      const s0DayAfterWheel = s0Ctrl.getState().focusedDayId;
+      const mon = s0Ctrl.getState().monitorCenter;
+      sendCmd(5, [{ identifier: 1, clientX: mon.x, clientY: mon.y }]);
+      sendCmd(7, [{ identifier: 1, clientX: mon.x, clientY: mon.y }]);
+      const s0Tap = await flushCaptured();
+      const s0LockedAfterTap = s0Ctrl.getState().tapLocked === true;
+      sendCmd(1022, {});
+      const s0WokenUp = s0Ctrl.getState().tapLocked === false;
+      sendCmd(1023);
+      const s0ChartOpened = s0Ctrl.getState().chartOpen === true;
+      sendCmd(5, [{ identifier: 1, clientX: 20, clientY: 20 }]);
+      sendCmd(7, [{ identifier: 1, clientX: 20, clientY: 20 }]);
+      const s0PopList = await flushCaptured();
+      sendCmd(1024);
+      sendCmd(1021);
+
+      sendCmd(341, [2001, 2002, 2004, 2005, 2006]);
+      const aqAsset = emv.engine.getController(10).getState().assetPath;
+      sendCmd(343, { focusId: 2005, isRightRotation: true });
+      sendCmd(344, { logoId: 1, textId: 2 });
+      sendCmd(345, { logoId: 2, textId: 3 });
+      sendCmd(342);
+
+      sendCmd(400, false);
+      sendCmd(1025, { memoriaId: '2001' });
+      await new Promise((r) => setTimeout(r, 30));
+      const memOverlayVisible = !topOverlay.classList.contains('hidden') && topOverlay.dataset.memoriaId === '2001';
+      topOverlay.click();
+      const memTap = await flushCaptured();
+      sendCmd(1026);
+      sendCmd(400, true);
+      const memCleanedUp = topOverlay.classList.contains('hidden') && !emv.engine.layers.has(37);
+
+      testHost.remove();
+      if (jqHooked) {
+        w.$('#commandDiv').off('nativeCallback.smokeM4b');
+      } else {
+        commandDiv.removeEventListener('nativeCallback', onCmdEvent);
+        w.nativeCallback = origCb;
+      }
+
+      const block7 = {
+        puellaClear: phClear[0]?.arg?.type === 'clear',
+        puellaTaps: phTaps.map((t) => t.arg),
+        scene0DefaultLastDay: s0DefaultLastDay,
+        scene0DayAfterWheel: s0DayAfterWheel,
+        scene0Tap: s0Tap[0]?.arg || null,
+        scene0LockedAfterTap: s0LockedAfterTap,
+        scene0WokenUp: s0WokenUp,
+        scene0ChartOpened: s0ChartOpened,
+        scene0PopList: s0PopList[0]?.arg || null,
+        anotherQuest1ndAsset: aqAsset,
+        majoMemoriaOverlayVisible: memOverlayVisible,
+        majoMemoriaZeroArgTap: memTap.length === 1 && memTap[0].argCount === 0,
+        majoMemoriaCleanedUp: memCleanedUp,
+      };
+      if (
+        !block7.puellaClear ||
+        block7.puellaTaps.length !== 2 ||
+        block7.puellaTaps[0].type !== 'selectItem' ||
+        block7.puellaTaps[1].type !== 'selectVesselSoul' ||
+        block7.scene0DefaultLastDay !== 3 ||
+        block7.scene0DayAfterWheel !== 2 ||
+        !block7.scene0Tap ||
+        block7.scene0Tap.dayId !== 2 ||
+        !block7.scene0LockedAfterTap ||
+        !block7.scene0WokenUp ||
+        !block7.scene0ChartOpened ||
+        !block7.scene0PopList ||
+        block7.scene0PopList.status !== 'popList' ||
+        block7.anotherQuest1ndAsset !== 'resource/image_native/scene/anotherQuest/1nd/web_0021.ExportJson' ||
+        !block7.majoMemoriaOverlayVisible ||
+        !block7.majoMemoriaZeroArgTap ||
+        !block7.majoMemoriaCleanedUp
+      ) {
+        throw new Error('Block 7 PuellaHistoria/Scene0/Companion failed: ' + JSON.stringify(block7));
+      }
+
+      return {
+        defect01,
+        singleRaidBlock,
+        coexistenceBlock,
+        branchBlock,
+        dungeonBlock,
+        raidBlock,
+        block7,
+      };
+    })()`)) as Record<string, unknown>;
+
+    Object.assign(checks, report);
+
+    const ok = ctx.pageErrors.length === 0;
+    console.log(
+      JSON.stringify(
+        {
+          tag: ok ? 'M4B_SMOKE_PASS' : 'M4B_SMOKE_FAIL',
+          wallElapsedMs: Date.now() - t0,
+          checks,
+          consoleErrors: ctx.pageErrors,
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(ok ? 0 : 1);
+  } catch (err) {
+    console.error(
+      JSON.stringify(
+        {
+          tag: 'M4B_SMOKE_FAIL',
+          error: err instanceof Error ? err.message : String(err),
           checks,
           consoleErrors: ctx.pageErrors,
           consoleLogs: ctx.consoleLogs.slice(-30),

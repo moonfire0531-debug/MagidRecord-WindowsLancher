@@ -58,6 +58,7 @@ import {
   museumPeriodHelpScript,
   myPageScript,
   profileLifecycleAndWarmScript,
+  puellaHistoriaLastBattleModelScript,
   questResultScript,
   questResultTemplate,
   recoveryFormationScript,
@@ -152,6 +153,7 @@ const EXACT_PIPELINE_PATHS = new Set<string>([
   'js/quest/SupportSelect.js',
   'js/view/quest/QuestResultView.js',
   'js/event/EventWitch/Model.js',
+  'js/quest/puellaHistoria/lastBattle/Model.js',
   'js/view/gacha/GachaTopView2.js',
   'css/gacha/GachaTop.css',
   'js/gacha/GachaProbability.js',
@@ -382,6 +384,9 @@ export function runWebMiddlewarePipeline(
   }
   if (relPath === 'js/event/EventWitch/Model.js') {
     applyText('template-compat:witch-map', witchMapScript);
+  }
+  if (relPath === 'js/quest/puellaHistoria/lastBattle/Model.js') {
+    applyText('template-compat:puella-historia-last-battle-model', puellaHistoriaLastBattleModelScript);
   }
   if (relPath === 'js/view/gacha/GachaTopView2.js') {
     applyText('template-compat:gacha-top-js', gachaTopScript);

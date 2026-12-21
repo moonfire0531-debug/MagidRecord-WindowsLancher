@@ -13,11 +13,13 @@
     "smoke-m1": "pnpm build && node scripts/launch-electron.cjs --smoke-m1",
     "smoke-m2": "pnpm build && node scripts/launch-electron.cjs --smoke-m2",
     "smoke-m3": "pnpm build && node scripts/launch-electron.cjs --smoke-m3",
-    "smoke-m4a": "pnpm build && node scripts/launch-electron.cjs --smoke-m4a"
+    "smoke-m4a": "pnpm build && node scripts/launch-electron.cjs --smoke-m4a",
+    "smoke-m4b": "pnpm build && node scripts/launch-electron.cjs --smoke-m4b"
   },
   "dependencies": {
     "@magia/battle-engine": "workspace:*",
     "@magia/command-bus": "workspace:*",
+    "@magia/event-map-engine": "workspace:*",
     "@magia/expansion-loader": "workspace:*",
     "@magia/launcher-ui": "workspace:*",
     "@magia/media-runtime": "workspace:*",
