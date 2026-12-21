@@ -705,22 +705,32 @@
           ? root.MagiaDesktop.getBattleStartSave()
           : null;
 
-      if (!startJson || !startJson.questId || !startJson.snapshot) {
-        emitZero();
-        return false;
+      let validLocalResume = null;
+      if (startJson && startJson.questId && startJson.snapshot) {
+        const questId = String(startJson.questId);
+        const checkReply = dispatchOfflineSync('POST', '/magica/api/quest/native/resume/check', {
+          userQuestBattleResultId: questId,
+        });
+        const resumeResp = checkReply && checkReply.body ? checkReply.body : null;
+        if (checkReply && checkReply.status === 200 && resumeResp && resumeResp.resultCode !== 'error') {
+          validLocalResume = { questId, startJson, resumeResp };
+        } else {
+          this._clearStartSave();
+        }
       }
 
-      const questId = String(startJson.questId);
-      const checkReply = dispatchOfflineSync('POST', '/magica/api/quest/native/resume/check', {
-        userQuestBattleResultId: questId,
-      });
-      const resumeResp = checkReply && checkReply.body ? checkReply.body : null;
-
-      if (!checkReply || checkReply.status !== 200 || !resumeResp || resumeResp.resultCode === 'error') {
-        this._clearStartSave();
-        emitZero();
-        return false;
+      if (!validLocalResume) {
+        // 3. No valid local start.json: query offline-core for orphaned battleSession / scene0Session
+        //    (e.g. preparationOnly CREATED reservation or paid LOTTERY without local start.json).
+        const handledServerRecovery = await this._checkServerPendingRecovery(cbName, emitZero);
+        if (!handledServerRecovery) {
+          emitZero();
+        }
+        return handledServerRecovery;
       }
+
+      const questId = validLocalResume.questId;
+      const resumeResp = validLocalResume.resumeResp;
 
       // Valid interrupted battle! Open Resume Confirmation Modal on #battleStageLayer
       const snap = startJson.snapshot;
@@ -824,6 +834,204 @@
       this.resumeModalState = null;
       fn(action === 'continue' ? 'continue' : 'abandon');
       return true;
+    }
+
+    async _checkServerPendingRecovery(cbName, emitZero) {
+      const checkReply = dispatchOfflineSync('POST', '/magica/api/quest/native/recovery/check', {});
+      const pending =
+        checkReply &&
+        checkReply.status === 200 &&
+        checkReply.body &&
+        checkReply.body.resultCode !== 'error' &&
+        checkReply.body.pendingBattle
+          ? checkReply.body.pendingBattle
+          : null;
+
+      if (!pending || !pending.userQuestBattleResultId) {
+        return false;
+      }
+
+      const questId = String(pending.userQuestBattleResultId);
+      const recoveryKind = pending.recoveryKind ? String(pending.recoveryKind) : '';
+      const isGroupBattle =
+        recoveryKind === 'GROUP_BATTLE_EVENT' || questId.startsWith('offline-heart-');
+      const isPreparationOnly = pending.preparationOnly === true;
+      const canRestart =
+        !isGroupBattle &&
+        !pending.scene0StoryOnly &&
+        pending.canRestart !== false;
+
+      const kindLabels = {
+        ARENA: '镜层对战',
+        ARENA_MISSION: '镜层任务',
+        ORIGINAL_ARENA_RANKING: '镜层排行战',
+        LOCAL_ARENA_RANKING: '本地镜层排行战',
+        GROUP_BATTLE_EVENT: '心魔战 / 团体战',
+        EXTERMINATION_EVENT: '歼灭战',
+      };
+      const kindLabel = pending.scene0StoryOnly
+        ? 'Scene0 剧情节点'
+        : kindLabels[recoveryKind] || '常规关卡';
+      const detailLine = pending.questBattleId
+        ? `${kindLabel}（关卡 #${pending.questBattleId} / ${questId}）`
+        : `${kindLabel}（${questId}）`;
+
+      const modalTitle = isPreparationOnly ? '发现未进入战斗的出击预约' : '发现未结算的离线战斗记录';
+      const modalHint = isPreparationOnly
+        ? '该出击预约尚未消耗 AP/BP，且本地无回合断点存档。<br/>可继续进入该场战斗，或取消预约以解除存档锁定（修复 409 冲突）。'
+        : '本地缺少回合断点存档（start.json），无法原地续接当前回合。<br/>请重新开战或放弃本场战斗，以解除存档锁定并恢复正常游玩。';
+      const cancelLabel = isGroupBattle
+        ? '放弃心魔战'
+        : isPreparationOnly
+          ? '取消出击预约'
+          : '放弃本场战斗';
+      const restartLabel = isPreparationOnly ? '继续进入战斗' : '重新开始战斗';
+
+      this._setActive(true);
+      this.els.arena.classList.add('hidden');
+      this.els.bottomDeck.classList.add('hidden');
+      this.els.mirrorEl.classList.add('hidden');
+      this.els.title.textContent = modalTitle;
+      this.els.wavePill.textContent = isPreparationOnly ? '未扣体预约' : '离线恢复';
+      this.els.turnPill.textContent = kindLabel;
+
+      this.diagnostics.resumeModalOpen = true;
+      const decision = await new Promise((resolve) => {
+        this.resumeModalState = { resolve };
+        this.els.modalBackdrop.innerHTML =
+          '<div class="battle-modal-card">' +
+          `  <div class="battle-modal-title">${escapeHtml(modalTitle)}</div>` +
+          '  <div class="battle-modal-body">' +
+          `    记录：<strong>${escapeHtml(detailLine)}</strong><br/>` +
+          `    ${modalHint}` +
+          '  </div>' +
+          '  <div class="battle-modal-actions">' +
+          `    <button id="battleResumeAbandonBtn" type="button" class="battle-modal-btn danger">${escapeHtml(cancelLabel)}</button>` +
+          (canRestart
+            ? `    <button id="battleResumeContinueBtn" type="button" class="battle-modal-btn primary">${escapeHtml(restartLabel)}</button>`
+            : '') +
+          '  </div>' +
+          '</div>';
+        this.els.modalBackdrop.classList.remove('hidden');
+
+        const abandonBtn = this.els.modalBackdrop.querySelector('#battleResumeAbandonBtn');
+        if (abandonBtn) {
+          abandonBtn.onclick = () => this.chooseResume('abandon');
+        }
+        const continueBtn = this.els.modalBackdrop.querySelector('#battleResumeContinueBtn');
+        if (continueBtn) {
+          continueBtn.onclick = () => this.chooseResume('continue');
+        }
+      });
+
+      this.diagnostics.resumeModalOpen = false;
+      this.els.modalBackdrop.classList.add('hidden');
+      this.els.modalBackdrop.innerHTML = '';
+
+      if (decision === 'continue' && canRestart) {
+        const restartBody = { userQuestBattleResultId: questId };
+        if (typeof pending.recoveryEpoch === 'number') {
+          restartBody.recoveryEpoch = pending.recoveryEpoch;
+        }
+        const restartReply = dispatchOfflineSync(
+          'POST',
+          '/magica/api/quest/native/recovery/restart',
+          restartBody
+        );
+        if (
+          restartReply &&
+          restartReply.status === 200 &&
+          restartReply.body &&
+          restartReply.body.resultCode !== 'error'
+        ) {
+          const restarted = await this._invokeFrontendOfflineRestart(restartReply.body, cbName);
+          if (restarted) {
+            return true;
+          }
+        }
+        this.showToast('重新进入该场战斗失败，请点击取消/放弃以解除锁定。', true);
+        return this._checkServerPendingRecovery(cbName, emitZero);
+      }
+
+      // Cancel unpaid preparation or abandon paid battle cleanly
+      let releaseReply = null;
+      if (isGroupBattle) {
+        releaseReply = dispatchOfflineSync('POST', '/magica/api/quest/native/recovery/abandon', {
+          userQuestBattleResultId: questId,
+          confirm: true,
+          recoveryEpoch: typeof pending.recoveryEpoch === 'number' ? pending.recoveryEpoch : 1,
+        });
+      } else if (isPreparationOnly) {
+        releaseReply = dispatchOfflineSync('POST', '/magica/api/quest/native/recovery/cancel', {
+          userQuestBattleResultId: questId,
+          recoveryEpoch: typeof pending.recoveryEpoch === 'number' ? pending.recoveryEpoch : 0,
+        });
+      } else {
+        releaseReply = dispatchOfflineSync('POST', '/magica/api/quest/native/recovery/abandon', {
+          userQuestBattleResultId: questId,
+          confirm: true,
+        });
+      }
+
+      this._clearStartSave();
+      this._clearSendSave();
+      this._teardownBattle(true);
+
+      if (releaseReply && releaseReply.status === 200) {
+        this.showToast(isPreparationOnly ? '已取消未完成的出击预约，可正常游玩。' : '已放弃未完成的战斗记录，可正常游玩。');
+      } else {
+        const errCode =
+          (releaseReply && releaseReply.body && releaseReply.body.errorCode) || 'recovery_release_failed';
+        this.showToast(`清理战斗状态返回异常 (${errCode})`, true);
+      }
+      emitZero();
+      return true;
+    }
+
+    _invokeFrontendOfflineRestart(restartResponse, cbName) {
+      return new Promise((resolve) => {
+        const w = this.gameFrame && this.gameFrame.contentWindow;
+        if (!w || typeof w.require !== 'function') {
+          this._teardownBattle(true);
+          resolve(false);
+          return;
+        }
+        try {
+          if (typeof w.$ === 'function') {
+            w.$('#commandDiv').off(cbName || 'saveDataCallback');
+          }
+          w.require(
+            ['DeckUtil'],
+            (util) => {
+              if (!util || typeof util.offlineRestartQuest !== 'function') {
+                this._teardownBattle(true);
+                resolve(false);
+                return;
+              }
+              try {
+                // Clone into gameFrame's JS realm so `b[c] instanceof Array` in backboneCommon.responseSetStorage is true!
+                const localResponse = w.JSON.parse(JSON.stringify(restartResponse));
+                // Hide modal backdrop; offlineRestartQuest will dispatch 271 -> startQuestOrArena
+                this._teardownBattle(true);
+                util.offlineRestartQuest(localResponse);
+                resolve(true);
+              } catch (err) {
+                console.warn('[BattleStage] offlineRestartQuest failed:', err);
+                this._teardownBattle(true);
+                resolve(false);
+              }
+            },
+            () => {
+              this._teardownBattle(true);
+              resolve(false);
+            }
+          );
+        } catch (err) {
+          console.warn('[BattleStage] require DeckFormationUtil failed:', err);
+          this._teardownBattle(true);
+          resolve(false);
+        }
+      });
     }
 
     // =========================================================================

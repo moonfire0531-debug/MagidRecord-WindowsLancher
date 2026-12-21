@@ -4094,6 +4094,161 @@ async function runM4aBattleSmoke(ctx: {
     };
 
     // -------------------------------------------------------------------------
+    // 4b. Orphaned Server-Side Pending Battle Recovery (no local start.json -> 409 prevention)
+    // -------------------------------------------------------------------------
+    const orphanStart1 = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const host = f.contentWindow.CNOfflineHost;
+      // Start quest 1011011 WITHOUT firing 271 or writing start.json (reproduces preparationOnly CREATED orphan)
+      const s1 = JSON.parse(host.dispatch('POST', '/magica/api/quest/start', JSON.stringify({
+        questBattleId: 1011011,
+        deckType: 11,
+      })));
+      const qid = s1.body && s1.body.userQuestBattleResultList && s1.body.userQuestBattleResultList[0] && s1.body.userQuestBattleResultList[0].id;
+      // Confirm another quest start hits 409 another_battle_in_progress
+      const conflict = JSON.parse(host.dispatch('POST', '/magica/api/quest/start', JSON.stringify({
+        questBattleId: 1011012,
+        deckType: 11,
+      })));
+      return { qid, conflictStatus: conflict.status, conflictCode: conflict.body && conflict.body.errorCode };
+    })()`)) as { qid: string; conflictStatus: number; conflictCode: string };
+
+    if (!orphanStart1.qid || orphanStart1.conflictStatus !== 409 || orphanStart1.conflictCode !== 'another_battle_in_progress') {
+      throw new Error(`Expected 409 another_battle_in_progress setup, got ${JSON.stringify(orphanStart1)}`);
+    }
+
+    // Re-enter #/TopPage -> 321 queries /recovery/check and opens Recovery Modal -> choose cancel ('abandon')
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: buildContentClock('historical', '2024-06-08'),
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/TopPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const open = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const btn = document.getElementById('battleResumeAbandonBtn');
+          return Boolean(bs && bs.getDiagnostics().resumeModalOpen && btn);
+        })()`);
+        return Boolean(open);
+      },
+      15000,
+      '321 server-side pendingBattle cancel modal opened'
+    );
+
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById('battleResumeAbandonBtn').click();
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const cleared = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const host = f && f.contentWindow && f.contentWindow.CNOfflineHost;
+          if (!host) return false;
+          const rc = JSON.parse(host.dispatch('POST', '/magica/api/quest/native/recovery/check', '{}'));
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          return Boolean(rc.status === 200 && rc.body && rc.body.pendingBattle === null && bs && !bs.getDiagnostics().active);
+        })()`);
+        return Boolean(cleared);
+      },
+      10000,
+      'pendingBattle cleared after cancel'
+    );
+
+    // Now test the Restart path: create another orphaned preparationOnly battle -> reload #/TopPage -> click Continue -> launches BattleStage!
+    const orphanStart2 = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const host = f.contentWindow.CNOfflineHost;
+      const s2 = JSON.parse(host.dispatch('POST', '/magica/api/quest/start', JSON.stringify({
+        questBattleId: 1011011,
+        deckType: 11,
+      })));
+      return s2.body && s2.body.userQuestBattleResultList && s2.body.userQuestBattleResultList[0] && s2.body.userQuestBattleResultList[0].id;
+    })()`)) as string;
+    if (!orphanStart2) throw new Error('Failed to create second orphaned preparationOnly battle');
+
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: buildContentClock('historical', '2024-06-08'),
+        draftTime: '2024/06/08 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: false,
+      },
+      '#/TopPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const open = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const btn = document.getElementById('battleResumeContinueBtn');
+          return Boolean(bs && bs.getDiagnostics().resumeModalOpen && btn);
+        })()`);
+        return Boolean(open);
+      },
+      15000,
+      '321 server-side pendingBattle restart modal opened'
+    );
+
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById('battleResumeContinueBtn').click();
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const mounted = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && !d.resumeModalOpen && d.renderedEnemyCards > 0 && d.renderedPlayerCards > 0);
+        })()`);
+        return Boolean(mounted);
+      },
+      15000,
+      'DeckUtil.offlineRestartQuest mounted BattleStage'
+    );
+
+    // Finish restarted battle cleanly via Auto 3x
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      bs.setSpeed(3);
+      bs.setAuto(true);
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const done = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const h = f && f.contentWindow ? f.contentWindow.location.hash : '';
+          return Boolean(h.startsWith('#/QuestResult') && bs && !bs.getDiagnostics().active);
+        })()`);
+        return Boolean(done);
+      },
+      25000,
+      'Restarted orphaned battle finished into #/QuestResult'
+    );
+
+    checks.orphanedPendingRecovery = {
+      conflictStatus: orphanStart1.conflictStatus,
+      conflictCode: orphanStart1.conflictCode,
+      canceledQuestId: orphanStart1.qid,
+      restartedQuestId: orphanStart2,
+      settledToQuestResult: true,
+    };
+
+    // -------------------------------------------------------------------------
     // 5. Prologue 331 Real Battle Stage (prologueBattle1.json live 3x3 board)
     // -------------------------------------------------------------------------
     const newClock = buildContentClock('historical', '2024-06-08');
@@ -4299,7 +4454,7 @@ async function runM4bEventMapSmoke(ctx: {
       {
         slotId: 'full',
         template: 'full',
-        contentClock,
+        contentClock: buildContentClock('historical', '2024-06-08'),
         draftTime: '2024/06/08 16:00:00',
         ownQuestSupport: false,
         soloQuestSupport: false,

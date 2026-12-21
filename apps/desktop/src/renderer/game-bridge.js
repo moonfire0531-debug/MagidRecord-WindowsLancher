@@ -102,20 +102,29 @@
   function emitCallback(callbackName, hasArg, arg, delayMs) {
     var name = callbackName && typeof callbackName === 'string' ? callbackName.trim() : 'nativeCallback';
     if (!name) name = 'nativeCallback';
+    // Ensure objects/arrays delivered from parent shell belong to this iframe's realm (for `instanceof Array` checks)
+    var localArg = arg;
+    if (hasArg && arg && typeof arg === 'object') {
+      try {
+        localArg = root.JSON.parse(JSON.stringify(arg));
+      } catch (_) {
+        localArg = arg;
+      }
+    }
     var fire = function () {
       var fn = root[name];
       if (typeof fn === 'function') {
-        if (hasArg) fn(arg);
+        if (hasArg) fn(localArg);
         else fn();
         return;
       }
       var $ = root.jQuery || root.$;
       var ch = CHANNEL_MAP[name];
       if ($ && ch) {
-        if (hasArg) $(ch.selector).trigger(ch.eventName, [arg]);
+        if (hasArg) $(ch.selector).trigger(ch.eventName, [localArg]);
         else $(ch.selector).trigger(ch.eventName);
       } else if ($) {
-        if (hasArg) $('#commandDiv').trigger(name, [arg]);
+        if (hasArg) $('#commandDiv').trigger(name, [localArg]);
         else $('#commandDiv').trigger(name);
       }
     };

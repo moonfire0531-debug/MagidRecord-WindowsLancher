@@ -1363,7 +1363,14 @@
         } catch {}
       }
 
-      const id = data.id ? String(data.id) : this.currentL2d?.id || '';
+      const rawId = data.id !== undefined && data.id !== null ? String(data.id).trim() : '';
+      if (rawId !== '' && !/^[1-9]\d{3,}$/.test(rawId)) {
+        if (code === 311) {
+          this.clearL2d();
+        }
+        return;
+      }
+      const id = rawId || this.currentL2d?.id || '';
       const is311GreetingVoice = code === 311 && Number(data.type) === 0 && typeof data.key === 'string' && /^vo_char_/.test(data.key);
       const voiceName = typeof data.voice === 'string' && data.voice ? data.voice : (is311GreetingVoice ? data.key : '');
       const scriptPromise =
