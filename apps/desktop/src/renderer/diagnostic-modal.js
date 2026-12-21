@@ -23,10 +23,12 @@
 
   class DesktopDiagnosticModal {
     constructor(options) {
+      this.standalone = Boolean(options && options.standalone);
       this.collectStageSnapshot = (options && options.collectStageSnapshot) || (() => null);
       this.onToast = (options && options.onToast) || (() => {});
       this.onScreenshotTrigger = (options && options.onScreenshotTrigger) || null;
       this.onSettingsUpdated = (options && options.onSettingsUpdated) || (() => {});
+      this.onClose = (options && options.onClose) || null;
 
       this.isOpen = false;
       this.activeView = 'current';
@@ -64,7 +66,13 @@
               <span>诊断日志与调试控制台</span>
               <span id="diagStatsPill" class="diag-stats-pill">加载中…</span>
             </div>
-            <button id="diagCloseBtn" type="button">关闭 (Esc)</button>
+            <div class="diag-header-actions">
+              <label id="diagPinLabel" class="diag-pin-label" title="将调试控制台窗口保持在最前端">
+                <input id="diagAlwaysOnTopToggle" type="checkbox" />
+                <span>置顶</span>
+              </label>
+              <button id="diagCloseBtn" type="button">关闭 (Esc)</button>
+            </div>
           </div>
 
           <div class="diag-status-row">
@@ -155,6 +163,8 @@
       this.lightboxFile = '';
 
       this.statsPill = document.getElementById('diagStatsPill');
+      this.pinLabel = document.getElementById('diagPinLabel');
+      this.alwaysOnTopToggle = document.getElementById('diagAlwaysOnTopToggle');
       this.recordingToggle = document.getElementById('diagRecordingToggle');
       this.granSummaryBtn = document.getElementById('diagGranSummaryBtn');
       this.granFullBtn = document.getElementById('diagGranFullBtn');
@@ -175,7 +185,7 @@
     _bindEvents() {
       document.getElementById('diagCloseBtn').addEventListener('click', () => this.close());
       this.backdrop.addEventListener('click', (e) => {
-        if (e.target === this.backdrop) this.close();
+        if (!this.standalone && e.target === this.backdrop) this.close();
       });
 
       document.getElementById('diagLightboxClose').addEventListener('click', () => this._closeLightbox());
@@ -211,6 +221,11 @@
         this.onSettingsUpdated(st);
       };
 
+      if (this.alwaysOnTopToggle) {
+        this.alwaysOnTopToggle.addEventListener('change', () => {
+          void updateSetting({ alwaysOnTop: this.alwaysOnTopToggle.checked });
+        });
+      }
       this.recordingToggle.addEventListener('change', () => {
         void updateSetting({ recordingEnabled: this.recordingToggle.checked });
       });
@@ -302,7 +317,12 @@
           const api = this._getDiagApi();
           if (api) {
             const res = await api.captureScreenshot({ fullWindow: false, reason: 'manual' });
-            if (res && res.ok) this.onToast(`截图已保存：${res.fileName}`);
+            if (res && res.ok) {
+              this._setStatus(`已截取纯净游戏画面：${res.fileName} (${formatBytes(res.bytes || 0)})`);
+              this.onToast(`截图已保存：${res.fileName}`);
+            } else {
+              this._setStatus(`截图失败：${(res && res.error) || 'unknown'}`);
+            }
           }
         }
         await this.refreshAll();
@@ -358,8 +378,12 @@
 
     close() {
       this.isOpen = false;
-      this.backdrop.classList.add('hidden');
       this._closeLightbox();
+      if (this.standalone && typeof this.onClose === 'function') {
+        this.onClose();
+        return;
+      }
+      this.backdrop.classList.add('hidden');
     }
 
     toggle() {
@@ -374,6 +398,12 @@
       if (!st) return;
       this.latestState = st;
       const cfg = st.settings || {};
+      if (this.alwaysOnTopToggle) {
+        this.alwaysOnTopToggle.checked = Boolean(cfg.alwaysOnTop);
+      }
+      if (this.pinLabel) {
+        this.pinLabel.classList.toggle('pinned', Boolean(cfg.alwaysOnTop));
+      }
       this.recordingToggle.checked = Boolean(cfg.recordingEnabled);
       this.granSummaryBtn.classList.toggle('active', cfg.granularity !== 'full');
       this.granFullBtn.classList.toggle('active', cfg.granularity === 'full');

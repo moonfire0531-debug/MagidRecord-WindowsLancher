@@ -152,6 +152,8 @@ const desktopHostApi = {
   notifySmokeResult: (result: unknown) => ipcRenderer.send('magia:smokeResult', result),
   diagnostics: {
     getState: () => ipcRenderer.invoke('magia:diag:getState'),
+    toggleWindow: (mode?: 'open' | 'toggle' | 'close') =>
+      ipcRenderer.invoke('magia:diag:toggleWindow', mode || 'toggle'),
     updateSettings: (patch: Record<string, unknown>) =>
       ipcRenderer.invoke('magia:diag:updateSettings', patch || {}),
     readView: (opts: { view: 'current' | 'last-error' | 'previous'; maxBytes?: number }) =>

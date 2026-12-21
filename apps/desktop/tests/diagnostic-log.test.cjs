@@ -117,6 +117,13 @@ test('DiagnosticLogService enforces summary vs full granularity, touchMove foldi
     svc.updateSettings({ recordingEnabled: false });
     assert.equal(svc.log('INFO', 'MAIN', 'should_not_be_written'), false);
     assert.ok(!svc.readView('current').text.includes('should_not_be_written'));
+
+    // alwaysOnTop defaults to false and toggles cleanly
+    assert.equal(svc.getSettings().alwaysOnTop, false);
+    svc.updateSettings({ alwaysOnTop: true });
+    assert.equal(svc.getSettings().alwaysOnTop, true);
+    svc.updateSettings({ alwaysOnTop: false });
+    assert.equal(svc.getSettings().alwaysOnTop, false);
   } finally {
     svc.close();
     fs.rmSync(dir, { recursive: true, force: true });

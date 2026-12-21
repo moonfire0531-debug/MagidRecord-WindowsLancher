@@ -1,6 +1,72 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Shared Diagnostic Console Modal & Lightbox (used in both Game Shell and Launcher) */
 
+body.diag-standalone-window {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: #1b1326;
+  color: #f3ead7;
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+}
+
+body.diag-standalone-window .diag-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: #1b1326;
+}
+
+body.diag-standalone-window .diag-modal-card {
+  width: 100vw;
+  height: 100vh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.diag-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.diag-modal-header button {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(233, 197, 122, 0.42);
+  background: rgba(84, 56, 108, 0.7);
+  color: #f8f0df;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.diag-modal-header button:hover {
+  background: rgba(118, 78, 150, 0.85);
+}
+
+.diag-pin-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(233, 197, 122, 0.35);
+  background: rgba(45, 32, 62, 0.72);
+  color: #f1e3ff;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.diag-pin-label.pinned {
+  background: rgba(184, 74, 130, 0.45);
+  border-color: #ee8cbe;
+  color: #fff;
+}
+
 .diag-err-badge {
   display: inline-flex;
   align-items: center;

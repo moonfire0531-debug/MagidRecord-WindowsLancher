@@ -519,7 +519,15 @@
     return false;
   }
 
-  let launcherDiagModal = null;
+  window.__MAGIA_COLLECT_DIAG_SNAPSHOT__ = function () {
+    return {
+      view: 'launcher',
+      packsPresent: latestSnapshot && latestSnapshot.packs ? latestSnapshot.packs.presentCount : 0,
+      packsTotal: latestSnapshot && latestSnapshot.packs ? latestSnapshot.packs.totalCount : 0,
+      expansionsCount: latestSnapshot && Array.isArray(latestSnapshot.expansions) ? latestSnapshot.expansions.length : 0,
+    };
+  };
+
   let launcherDiagRecorder = null;
   let launcherDiagSettings = { recordAudio: true };
 
@@ -527,18 +535,6 @@
     launcherDiagRecorder = new window.DesktopDiagnosticRecorder({
       getRoute: () => 'launcher',
     });
-  }
-  if (typeof window.DesktopDiagnosticModal === 'function') {
-    launcherDiagModal = new window.DesktopDiagnosticModal({
-      collectStageSnapshot: () => ({
-        view: 'launcher',
-        packsPresent: latestSnapshot && latestSnapshot.packs ? latestSnapshot.packs.presentCount : 0,
-        packsTotal: latestSnapshot && latestSnapshot.packs ? latestSnapshot.packs.totalCount : 0,
-        expansionsCount: latestSnapshot && Array.isArray(latestSnapshot.expansions) ? latestSnapshot.expansions.length : 0,
-      }),
-      onSettingsUpdated: (st) => applyLauncherDiagState(st),
-    });
-    window.__MAGIA_DIAG_MODAL__ = launcherDiagModal;
   }
 
   function applyLauncherDiagState(st) {
@@ -554,11 +550,14 @@
         diagErrBadge.classList.add('hidden');
       }
     }
-    if (launcherDiagModal) launcherDiagModal.applyState(st);
   }
 
-  if (btnDiagLog && launcherDiagModal) {
-    btnDiagLog.addEventListener('click', () => launcherDiagModal.toggle());
+  if (btnDiagLog) {
+    btnDiagLog.addEventListener('click', () => {
+      if (window.magiaDesktop && window.magiaDesktop.diagnostics) {
+        void window.magiaDesktop.diagnostics.toggleWindow('toggle');
+      }
+    });
   }
 
   if (window.magiaDesktop && window.magiaDesktop.diagnostics) {
@@ -566,8 +565,8 @@
     window.magiaDesktop.diagnostics.onState((st) => applyLauncherDiagState(st));
     window.magiaDesktop.diagnostics.onHotkey((key) => {
       if (isLauncherEditableFocused()) return;
-      if (key === 'F8' && launcherDiagModal) {
-        launcherDiagModal.toggle();
+      if (key === 'F8') {
+        void window.magiaDesktop.diagnostics.toggleWindow('toggle');
       } else if (key === 'F9' && launcherDiagRecorder) {
         void launcherDiagRecorder.toggleManualRecording({ recordAudio: Boolean(launcherDiagSettings.recordAudio) });
       } else if (key === 'F10' && launcherDiagRecorder) {

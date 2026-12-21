@@ -115,6 +115,7 @@ function resolveRepoRoot(): string {
 let mainWindow: BrowserWindow | null = null;
 let saveEditorWindow: BrowserWindow | null = null;
 let storyStudioWindow: BrowserWindow | null = null;
+let diagnosticWindow: BrowserWindow | null = null;
 let runningServer: RunningDesktopServer | null = null;
 let activeDiagService: DiagnosticLogService | null = null;
 
@@ -277,6 +278,7 @@ async function bootstrap(): Promise<void> {
       })),
       activeRoute: currentGameRoute,
       isGameShellActive,
+      windowOpen: Boolean(diagnosticWindow && !diagnosticWindow.isDestroyed()),
       diagnosticsDir: scrubDiagnosticText(diagService.diagnosticsDir),
     };
   }
@@ -285,14 +287,106 @@ async function bootstrap(): Promise<void> {
     if (diagPushTimer) return;
     diagPushTimer = setTimeout(() => {
       diagPushTimer = null;
+      const payload = buildDiagStatePayload();
       if (mainWindow && !mainWindow.isDestroyed()) {
         try {
-          mainWindow.webContents.send('magia:diag:statePush', buildDiagStatePayload());
+          mainWindow.webContents.send('magia:diag:statePush', payload);
+        } catch {
+          // ignore
+        }
+      }
+      if (diagnosticWindow && !diagnosticWindow.isDestroyed()) {
+        try {
+          diagnosticWindow.webContents.send('magia:diag:statePush', payload);
         } catch {
           // ignore
         }
       }
     }, 60);
+  }
+
+  async function collectMainWindowStageSnapshot(): Promise<unknown> {
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    try {
+      return await mainWindow.webContents.executeJavaScript(
+        `typeof window.__MAGIA_COLLECT_DIAG_SNAPSHOT__ === 'function' ? window.__MAGIA_COLLECT_DIAG_SNAPSHOT__() : null`
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async function openOrToggleDiagnosticWindow(
+    mode: 'open' | 'toggle' | 'close' = 'toggle'
+  ): Promise<{ open: boolean }> {
+    if (!runningServer) return { open: false };
+    const existing = diagnosticWindow && !diagnosticWindow.isDestroyed() ? diagnosticWindow : null;
+    if (mode === 'close') {
+      if (existing) existing.close();
+      return { open: false };
+    }
+    if (existing) {
+      if (mode === 'toggle') {
+        existing.close();
+        return { open: false };
+      }
+      if (existing.isMinimized()) existing.restore();
+      existing.focus();
+      diagService.clearUnreadErrors();
+      return { open: true };
+    }
+
+    const alwaysOnTop = Boolean(diagService.getSettings().alwaysOnTop);
+    diagnosticWindow = new BrowserWindow({
+      width: 980,
+      height: 660,
+      minWidth: 760,
+      minHeight: 480,
+      show: !isAutomatedSmoke || opts.smokeDiag,
+      title: 'MAGIA-Windows 诊断日志与调试控制台',
+      icon: appIcon,
+      backgroundColor: '#1b1326',
+      autoHideMenuBar: true,
+      alwaysOnTop,
+      webPreferences: {
+        preload: path.resolve(__dirname, '..', 'preload', 'index.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    diagnosticWindow.webContents.on('before-input-event', (event, input) => {
+      if (
+        !isAutomatedSmoke &&
+        input.type === 'keyDown' &&
+        !input.isAutoRepeat &&
+        !input.control &&
+        !input.alt &&
+        !input.meta
+      ) {
+        if (input.key === 'F8' && diagnosticWindow && !diagnosticWindow.isDestroyed()) {
+          event.preventDefault();
+          diagnosticWindow.close();
+          return;
+        }
+        if (
+          (input.key === 'F9' || input.key === 'F10' || input.key === 'F12') &&
+          mainWindow &&
+          !mainWindow.isDestroyed()
+        ) {
+          event.preventDefault();
+          mainWindow.webContents.send('magia:diag:hotkey', input.key);
+        }
+      }
+    });
+    diagnosticWindow.on('closed', () => {
+      diagnosticWindow = null;
+      scheduleDiagStatePush();
+    });
+    diagService.clearUnreadErrors();
+    await diagnosticWindow.loadURL(`${runningServer.origin}/_shell/diagnostic-window.html`);
+    scheduleDiagStatePush();
+    return { open: true };
   }
 
   function buildEnvironmentFingerprint(): Record<string, unknown> {
@@ -1282,9 +1376,18 @@ async function bootstrap(): Promise<void> {
 
   // Diagnostic Suite IPC handlers
   ipcMain.handle('magia:diag:getState', () => buildDiagStatePayload());
+  ipcMain.handle(
+    'magia:diag:toggleWindow',
+    async (_event, mode?: 'open' | 'toggle' | 'close') => {
+      return openOrToggleDiagnosticWindow(mode === 'open' || mode === 'close' ? mode : 'toggle');
+    }
+  );
   ipcMain.handle('magia:diag:updateSettings', (_event, patch: Partial<DiagnosticSettings>) => {
     const before = diagService.getSettings();
     const after = diagService.updateSettings(patch || {});
+    if (before.alwaysOnTop !== after.alwaysOnTop && diagnosticWindow && !diagnosticWindow.isDestroyed()) {
+      diagnosticWindow.setAlwaysOnTop(Boolean(after.alwaysOnTop));
+    }
     if (before.granularity !== after.granularity) {
       diagService.log('INFO', 'MAIN', `diagnostic granularity changed: ${before.granularity} -> ${after.granularity}`);
     }
@@ -1378,11 +1481,12 @@ async function bootstrap(): Promise<void> {
   });
   ipcMain.handle(
     'magia:diag:exportLogText',
-    async (_event, req?: { stageSnapshot?: unknown; targetPath?: string }) => {
+    async (event, req?: { stageSnapshot?: unknown; targetPath?: string }) => {
       let filePath = typeof req?.targetPath === 'string' && req.targetPath ? req.targetPath : '';
+      const ownerWin = BrowserWindow.fromWebContents(event.sender) || diagnosticWindow || mainWindow;
       if (!filePath) {
         const defaultName = `magireco-win-diagnostic-${formatFileTimestamp(Date.now())}.txt`;
-        const res = await dialog.showSaveDialog(mainWindow || undefined!, {
+        const res = await dialog.showSaveDialog(ownerWin || undefined!, {
           title: '导出完整诊断日志 (.txt)',
           defaultPath: defaultName,
           filters: [{ name: 'Diagnostic Log Text', extensions: ['txt'] }],
@@ -1392,8 +1496,12 @@ async function bootstrap(): Promise<void> {
         }
         filePath = res.filePath;
       }
+      const stageSnapshot =
+        req?.stageSnapshot !== undefined && req?.stageSnapshot !== null
+          ? req.stageSnapshot
+          : await collectMainWindowStageSnapshot();
       const envHeader = buildEnvironmentFingerprint();
-      const text = diagService.readFullExportText(envHeader, req?.stageSnapshot);
+      const text = diagService.readFullExportText(envHeader, stageSnapshot);
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
       const tmp = `${filePath}.tmp.${process.pid}`;
       fs.writeFileSync(tmp, text, 'utf8');
@@ -1405,11 +1513,12 @@ async function bootstrap(): Promise<void> {
   );
   ipcMain.handle(
     'magia:diag:exportDebugBundle',
-    async (_event, req?: { stageSnapshot?: unknown; targetPath?: string }) => {
+    async (event, req?: { stageSnapshot?: unknown; targetPath?: string }) => {
       let filePath = typeof req?.targetPath === 'string' && req.targetPath ? req.targetPath : '';
+      const ownerWin = BrowserWindow.fromWebContents(event.sender) || diagnosticWindow || mainWindow;
       if (!filePath) {
         const defaultName = `magireco-win-debug-bundle-${formatFileTimestamp(Date.now())}.zip`;
-        const res = await dialog.showSaveDialog(mainWindow || undefined!, {
+        const res = await dialog.showSaveDialog(ownerWin || undefined!, {
           title: '导出调试现场包 (.zip)',
           defaultPath: defaultName,
           filters: [{ name: 'Debug Bundle ZIP', extensions: ['zip'] }],
@@ -1419,10 +1528,14 @@ async function bootstrap(): Promise<void> {
         }
         filePath = res.filePath;
       }
+      const stageSnapshot =
+        req?.stageSnapshot !== undefined && req?.stageSnapshot !== null
+          ? req.stageSnapshot
+          : await collectMainWindowStageSnapshot();
       const envHeader = buildEnvironmentFingerprint();
       const built = diagService.buildDebugBundleBuffer({
         extraHeader: envHeader,
-        stageSnapshot: req?.stageSnapshot,
+        stageSnapshot,
         maxScreenshots: 10,
         maxRecordings: 2,
       });
@@ -1674,6 +1787,9 @@ async function bootstrap(): Promise<void> {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    if (diagnosticWindow && !diagnosticWindow.isDestroyed()) {
+      diagnosticWindow.close();
+    }
   });
 }
 
@@ -4735,32 +4851,70 @@ async function runDiagnosticSuiteSmoke(ctx: {
   const t0 = Date.now();
   const checks: Record<string, unknown> = {};
   try {
-    // 1. Launcher top bar diagnostics button & shared modal check
+    // 1. Launcher top bar diagnostics button opens standalone BrowserWindow + alwaysOnTop toggle
     await waitForCondition(
       async () => {
         const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
-          return Boolean(document.getElementById('btnDiagLog') && window.__MAGIA_DIAG_MODAL__);
+          return Boolean(document.getElementById('btnDiagLog'));
         })()`);
         return Boolean(ok);
       },
       12000,
       'launcher diagnostics button ready'
     );
-    const launcherCheck = await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
-      const btn = document.getElementById('btnDiagLog');
-      btn.click();
-      await new Promise((r) => setTimeout(r, 120));
-      const modalEl = document.getElementById('diagModalBackdrop');
-      const opened = Boolean(modalEl && !modalEl.classList.contains('hidden'));
-      document.getElementById('diagCloseBtn').click();
-      await new Promise((r) => setTimeout(r, 60));
-      const closed = Boolean(modalEl && modalEl.classList.contains('hidden'));
-      return { opened, closed };
+    await ctx.mainWindow.webContents.executeJavaScript(`document.getElementById('btnDiagLog').click();`);
+    await waitForCondition(
+      async () => Boolean(diagnosticWindow && !diagnosticWindow.isDestroyed()),
+      8000,
+      'standalone diagnosticWindow opened from launcher'
+    );
+    await waitForCondition(
+      async () => {
+        if (!diagnosticWindow || diagnosticWindow.isDestroyed()) return false;
+        const ready = await diagnosticWindow.webContents.executeJavaScript(
+          `Boolean(document.getElementById('diagAlwaysOnTopToggle') && document.getElementById('diagCloseBtn'))`
+        );
+        return Boolean(ready);
+      },
+      8000,
+      'diagnosticWindow DOM ready'
+    );
+    const pinDefault = diagnosticWindow!.isAlwaysOnTop();
+    await diagnosticWindow!.webContents.executeJavaScript(`(() => {
+      const cb = document.getElementById('diagAlwaysOnTopToggle');
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change'));
     })()`);
-    if (!launcherCheck.opened || !launcherCheck.closed) {
-      throw new Error(`Launcher diagnostic modal check failed: ${JSON.stringify(launcherCheck)}`);
-    }
-    checks.launcherModal = launcherCheck;
+    await waitForCondition(
+      async () => Boolean(diagnosticWindow && !diagnosticWindow.isDestroyed() && diagnosticWindow.isAlwaysOnTop()),
+      4000,
+      'diagnosticWindow alwaysOnTop enabled'
+    );
+    const pinEnabled = diagnosticWindow!.isAlwaysOnTop();
+    await diagnosticWindow!.webContents.executeJavaScript(`(() => {
+      const cb = document.getElementById('diagAlwaysOnTopToggle');
+      cb.checked = false;
+      cb.dispatchEvent(new Event('change'));
+    })()`);
+    await waitForCondition(
+      async () => Boolean(diagnosticWindow && !diagnosticWindow.isDestroyed() && !diagnosticWindow.isAlwaysOnTop()),
+      4000,
+      'diagnosticWindow alwaysOnTop disabled'
+    );
+    const pinDisabled = diagnosticWindow!.isAlwaysOnTop();
+    await diagnosticWindow!.webContents.executeJavaScript(`document.getElementById('diagCloseBtn').click();`);
+    await waitForCondition(
+      async () => !diagnosticWindow || diagnosticWindow.isDestroyed(),
+      4000,
+      'diagnosticWindow closed via close button'
+    );
+    checks.standaloneWindow = {
+      openedFromLauncher: true,
+      pinDefault,
+      pinEnabled,
+      pinDisabled,
+      closedCleanly: true,
+    };
 
     // 2. Launch 'full' slot into #/MyPage
     const fullClock = buildContentClock('historical', '2024-06-08');
@@ -4781,7 +4935,7 @@ async function runDiagnosticSuiteSmoke(ctx: {
         const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
           const f = document.getElementById('gameFrame');
           const d = f && f.contentWindow && f.contentWindow.document;
-          return Boolean(d && d.getElementById('MyPage') && window.__MAGIA_DIAG_MODAL__ && window.__MAGIA_DIAG_RECORDER__);
+          return Boolean(d && d.getElementById('MyPage') && window.__MAGIA_DIAG_RECORDER__ && typeof window.__MAGIA_COLLECT_DIAG_SNAPSHOT__ === 'function');
         })()`);
         return Boolean(ok);
       },
@@ -4885,17 +5039,34 @@ async function runDiagnosticSuiteSmoke(ctx: {
       throw new Error(`Invalid auto-error PNG header: ${autoPngMagic}`);
     }
 
-    // 5. Manual 16:9 stageRoot screenshot
-    const manualRes = await ctx.captureGameScreenshot({ fullWindow: false, reason: 'manual' });
-    if (!manualRes.ok || !manualRes.fileName) {
-      throw new Error(`Manual captureGameScreenshot failed: ${JSON.stringify(manualRes)}`);
-    }
-    const manualPath = ctx.diagService.resolveScreenshotFilePath(manualRes.fileName)!;
-    const manualBuf = fs.readFileSync(manualPath);
+    // 5. Open standalone diagnosticWindow with alwaysOnTop=true and trigger manual 16:9 screenshot from INSIDE it
+    await ctx.mainWindow.webContents.executeJavaScript(`document.getElementById('diagLogBtn').click();`);
+    await waitForCondition(
+      async () => {
+        if (!diagnosticWindow || diagnosticWindow.isDestroyed()) return false;
+        const ready = await diagnosticWindow.webContents.executeJavaScript(
+          `Boolean(document.getElementById('diagSnapNowBtn') && document.getElementById('diagAlwaysOnTopToggle'))`
+        );
+        return Boolean(ready);
+      },
+      8000,
+      'standalone diagnosticWindow opened from game shell'
+    );
+    await diagnosticWindow!.webContents.executeJavaScript(`window.MagiaDesktop.diagnostics.updateSettings({ alwaysOnTop: true })`);
+    const beforeManualCount = ctx.diagService.listScreenshots(20).filter((s) => s.reason === 'manual').length;
+    await diagnosticWindow!.webContents.executeJavaScript(`document.getElementById('diagSnapNowBtn').click();`);
+    await waitForCondition(
+      async () =>
+        ctx.diagService.listScreenshots(20).filter((s) => s.reason === 'manual').length > beforeManualCount,
+      8000,
+      'manual 16:9 screenshot triggered from standalone diagnosticWindow'
+    );
+    const manualShot = ctx.diagService.listScreenshots(20).find((s) => s.reason === 'manual')!;
+    const manualBuf = fs.readFileSync(manualShot.fullPath);
     if (manualBuf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
       throw new Error('Invalid manual PNG header');
     }
-    // Parse PNG IHDR width/height to verify 16:9 crop
+    // Parse PNG IHDR width/height to verify 16:9 crop (unobstructed mainWindow #stageRoot)
     const pngW = manualBuf.readUInt32BE(16);
     const pngH = manualBuf.readUInt32BE(20);
     const ratio = pngW / Math.max(1, pngH);
@@ -4905,9 +5076,12 @@ async function runDiagnosticSuiteSmoke(ctx: {
     checks.screenshots = {
       autoFile: autoShot.fileName,
       autoBytes: autoShot.bytes,
-      manualFile: manualRes.fileName,
+      manualFile: manualShot.fileName,
       manualDims: `${pngW}x${pngH}`,
       manualBytes: manualBuf.length,
+      diagWindowStillOpenAndPinned: Boolean(
+        diagnosticWindow && !diagnosticWindow.isDestroyed() && diagnosticWindow.isAlwaysOnTop()
+      ),
     };
 
     // 6. Real Electron 35 window-level getDisplayMedia + MediaRecorder recording (no system picker)
@@ -4938,25 +5112,15 @@ async function runDiagnosticSuiteSmoke(ctx: {
       ebmlHeader: recMagic,
     };
 
-    // 7. Export .txt log & .zip debug bundle via IPC (using explicit targetPath so no native modal blocks)
+    // 7. Export .txt log & .zip debug bundle FROM standalone diagnosticWindow (main pulls 6-stage snapshot from mainWindow automatically)
     const exportDir = path.join(ctx.diagService.diagnosticsDir, 'exports');
     const txtPath = path.join(exportDir, 'smoke-diagnostic.txt');
     const zipPath = path.join(exportDir, 'smoke-debug-bundle.zip');
-    const exportRes = (await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
-      const snap = {
-        mediaRuntime: window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics(),
-        stageRuntime: window.__MAGIA_STAGE_RUNTIME__.getDiagnostics(),
-        emotionBoard: window.__MAGIA_EMOTION_BOARD__.getDiagnostics(),
-        eventMap: window.__MAGIA_EVENT_MAP_VIEW__.getDiagnostics(),
-        storyPlayer: window.__MAGIA_STORY_PLAYER__.getDiagnostics(),
-        battleStage: window.__MAGIA_BATTLE_STAGE__.getDiagnostics(),
-      };
+    const exportRes = (await diagnosticWindow!.webContents.executeJavaScript(`(async () => {
       const txt = await window.MagiaDesktop.diagnostics.exportLogText({
-        stageSnapshot: snap,
         targetPath: ${JSON.stringify(txtPath)},
       });
       const zip = await window.MagiaDesktop.diagnostics.exportDebugBundle({
-        stageSnapshot: snap,
         targetPath: ${JSON.stringify(zipPath)},
       });
       return { txt, zip };
@@ -4964,6 +5128,9 @@ async function runDiagnosticSuiteSmoke(ctx: {
       txt: { ok: boolean; bytes?: number };
       zip: { ok: boolean; bytes?: number; entryNames?: string[] };
     };
+    if (diagnosticWindow && !diagnosticWindow.isDestroyed()) {
+      diagnosticWindow.close();
+    }
     if (!exportRes.txt?.ok || !exportRes.zip?.ok) {
       throw new Error(`Export check failed: ${JSON.stringify(exportRes)}`);
     }
@@ -4994,7 +5161,16 @@ async function runDiagnosticSuiteSmoke(ctx: {
       stages?: Record<string, unknown>;
     };
     const stageKeys = Object.keys(snapJson.stages || {});
-    if (!hasTxt || !hasSnap || !shotStored || !recStored || hasAnySave || stageKeys.length !== 6) {
+    const requiredStageKeys = [
+      'mediaRuntime',
+      'stageRuntime',
+      'emotionBoard',
+      'eventMap',
+      'storyPlayer',
+      'battleStage',
+    ];
+    const hasAllSixStages = requiredStageKeys.every((k) => stageKeys.includes(k));
+    if (!hasTxt || !hasSnap || !shotStored || !recStored || hasAnySave || !hasAllSixStages) {
       throw new Error(
         `Exported .zip bundle validation failed: entries=${JSON.stringify(entryList)} stageKeys=${JSON.stringify(stageKeys)}`
       );

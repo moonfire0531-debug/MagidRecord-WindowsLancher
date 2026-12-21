@@ -739,6 +739,8 @@
     };
   }
 
+  window.__MAGIA_COLLECT_DIAG_SNAPSHOT__ = collectAllStageDiagnostics;
+
   let flashTimer = null;
   function flashStageBorder() {
     if (!stageShotFlash) return;
@@ -751,12 +753,12 @@
 
   async function triggerManualScreenshot() {
     if (!window.MagiaDesktop || !window.MagiaDesktop.diagnostics) return null;
-    flashStageBorder();
     const res = await window.MagiaDesktop.diagnostics.captureScreenshot({
       fullWindow: false,
       reason: 'manual',
     });
     if (res && res.ok) {
+      flashStageBorder();
       const kb = Math.max(1, Math.round((res.bytes || 0) / 1024));
       showToast(`截图已保存：${res.fileName} (${kb} KiB)`);
     } else {
@@ -793,14 +795,6 @@
   });
   window.__MAGIA_DIAG_RECORDER__ = diagRecorder;
 
-  const diagModal = new window.DesktopDiagnosticModal({
-    collectStageSnapshot: () => collectAllStageDiagnostics(),
-    onToast: (msg, isErr) => showToast(msg, Boolean(isErr)),
-    onScreenshotTrigger: () => triggerManualScreenshot(),
-    onSettingsUpdated: (st) => applyDiagnosticTopbarState(st),
-  });
-  window.__MAGIA_DIAG_MODAL__ = diagModal;
-
   function applyDiagnosticTopbarState(st) {
     if (!st) return;
     if (st.settings) {
@@ -824,11 +818,14 @@
         diagErrBadge.classList.add('hidden');
       }
     }
-    diagModal.applyState(st);
   }
 
   if (diagLogBtn) {
-    diagLogBtn.addEventListener('click', () => diagModal.toggle());
+    diagLogBtn.addEventListener('click', () => {
+      if (window.MagiaDesktop && window.MagiaDesktop.diagnostics) {
+        void window.MagiaDesktop.diagnostics.toggleWindow('toggle');
+      }
+    });
   }
   if (diagShotBtn) {
     diagShotBtn.addEventListener('click', () => {
@@ -852,7 +849,7 @@
     window.MagiaDesktop.diagnostics.onHotkey((key) => {
       if (isEditableFocused()) return;
       if (key === 'F8') {
-        diagModal.toggle();
+        void window.MagiaDesktop.diagnostics.toggleWindow('toggle');
       } else if (key === 'F9') {
         void diagRecorder.toggleManualRecording({ recordAudio: Boolean(latestDiagSettings.recordAudio) });
       } else if (key === 'F10') {

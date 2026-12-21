@@ -31,6 +31,7 @@ export interface DiagnosticSettings {
   autoScreenshotOnError: boolean;
   replayBufferEnabled: boolean;
   recordAudio: boolean;
+  alwaysOnTop: boolean;
 }
 
 export const DEFAULT_DIAGNOSTIC_SETTINGS: Readonly<DiagnosticSettings> = {
@@ -39,6 +40,7 @@ export const DEFAULT_DIAGNOSTIC_SETTINGS: Readonly<DiagnosticSettings> = {
   autoScreenshotOnError: true,
   replayBufferEnabled: false,
   recordAudio: true,
+  alwaysOnTop: false,
 };
 
 export function normalizeDiagnosticSettings(
@@ -62,6 +64,10 @@ export function normalizeDiagnosticSettings(
       typeof raw?.recordAudio === 'boolean'
         ? raw.recordAudio
         : DEFAULT_DIAGNOSTIC_SETTINGS.recordAudio,
+    alwaysOnTop:
+      typeof raw?.alwaysOnTop === 'boolean'
+        ? raw.alwaysOnTop
+        : DEFAULT_DIAGNOSTIC_SETTINGS.alwaysOnTop,
   };
 }
 
