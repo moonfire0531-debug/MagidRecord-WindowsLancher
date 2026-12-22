@@ -121,6 +121,7 @@ export async function startDesktopAssetServer(
   const battleApi = createBattleApiHandler({
     rendererDir,
     resolver: options.resolver,
+    mediaDecoder: options.mediaDecoder,
   });
   const eventMapApi = createEventMapApiHandler({
     rendererDir,
@@ -636,7 +637,7 @@ export async function startDesktopAssetServer(
       }
 
       // Battle Stage routes: isomorphic bundle + /_battle/api/*
-      const battleApiOut = battleApi.handle(pathname, parsed.searchParams);
+      const battleApiOut = await battleApi.handleAsync(pathname, parsed.searchParams);
       if (battleApiOut) {
         res.writeHead(battleApiOut.status, {
           'Content-Type': battleApiOut.mime,

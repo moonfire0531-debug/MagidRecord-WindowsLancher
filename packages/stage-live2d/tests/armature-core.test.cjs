@@ -267,6 +267,82 @@ test('FrameEventInterpreter splits and dispatches all 59-command DSL real compou
   assert.ok(log.includes('changeBg:1'));
 });
 
+test('FrameEventInterpreter parses M5.2 real Magia/Doppel frame events (100100_m/d, 130200_m, 112000_d)', (t) => {
+  const resolver = createAssetResolver({ runtimeAssetsDir: RUNTIME_ASSETS });
+  t.after(() => resolver.close());
+
+  const collectEvents = (relPath) => {
+    const raw = readMaybeGz(resolver, relPath);
+    assert.ok(raw, `${relPath} must exist`);
+    const parsed = parseExportJsonArmature(JSON.parse(raw), {});
+    const events = [];
+    for (const mov of parsed.movements.values()) {
+      for (const e of mov.events) {
+        if (e.evt) events.push(e.evt);
+      }
+    }
+    return events;
+  };
+
+  const ev1001m = collectEvents('resource/image_native/mini/anime_v2/mini_100100_m_r.ExportJson');
+  const ev1302m = collectEvents('resource/image_native/mini/anime_v2/mini_130200_m_r.ExportJson');
+  const ev1120d = collectEvents('resource/image_native/mini/anime_v2/mini_112000_d_r.ExportJson');
+
+  const seen = {
+    playMovie: 0,
+    stopMovie: 0,
+    cutIns: [],
+    nameAnime: 0,
+    voiceOverrides: [],
+    jingles: [],
+    surrounds: [],
+    attacks: [],
+  };
+  const interp = new FrameEventInterpreter({
+    onPlayMovie: () => {
+      seen.playMovie += 1;
+    },
+    onStopMovie: () => {
+      seen.stopMovie += 1;
+    },
+    onCutIn: (c) => {
+      seen.cutIns.push(c.cutInType || c.name);
+    },
+    onNameAnime: () => {
+      seen.nameAnime += 1;
+    },
+    onVoice: (c) => {
+      if (c.voiceCharId) seen.voiceOverrides.push({ id: c.voiceId, charId: c.voiceCharId });
+    },
+    onJingle: (c) => {
+      seen.jingles.push(c.name);
+    },
+    onSurround: (c) => {
+      seen.surrounds.push(c.name);
+    },
+    onAttack: (c) => {
+      seen.attacks.push({ cmd: c.cmd, efOn: c.efOn, daOn: c.daOn });
+    },
+  });
+
+  for (const raw of [...ev1001m, ...ev1302m, ...ev1120d]) {
+    interp.dispatch(raw);
+  }
+
+  assert.ok(seen.playMovie >= 2, `Expected >=2 playMovie events, got ${seen.playMovie}`);
+  assert.ok(seen.stopMovie >= 2, `Expected >=2 stopMovie events, got ${seen.stopMovie}`);
+  assert.ok(seen.cutIns.includes('red'), `Expected cutIn_red in ${JSON.stringify(seen.cutIns)}`);
+  assert.ok(seen.cutIns.includes('blue'), `Expected cutIn_blue in ${JSON.stringify(seen.cutIns)}`);
+  assert.ok(seen.nameAnime >= 2, `Expected >=2 nameAnime events, got ${seen.nameAnime}`);
+  assert.ok(
+    seen.voiceOverrides.some((v) => v.id === 63 && v.charId === 1302),
+    `Expected voice_63_1302 override in ${JSON.stringify(seen.voiceOverrides)}`
+  );
+  assert.ok(seen.jingles.includes('100101_magia'));
+  assert.ok(seen.surrounds.some((s) => s.includes('1120D')));
+  assert.ok(seen.attacks.some((a) => a.efOn === true && a.daOn === false));
+});
+
 test('VFXJ parser parses real mini_100100_r.vfxj dual-layer rear/front bindings & semantics', (t) => {
   const resolver = createAssetResolver({ runtimeAssetsDir: RUNTIME_ASSETS });
   t.after(() => resolver.close());

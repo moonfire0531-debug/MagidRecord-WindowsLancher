@@ -105,6 +105,8 @@ export interface ParsedFrameEventCommand {
   readonly name?: string;
   readonly seId?: number;
   readonly voiceId?: number;
+  readonly voiceCharId?: number;
+  readonly cutInType?: string;
   readonly frames?: number;
   readonly durationSec?: number;
   readonly amplitude?: number;
@@ -175,6 +177,7 @@ export interface FrameEventHandlers {
   onNameAnime?: (cmd: ParsedFrameEventCommand, ctx: FrameEventContext) => void;
   onBossNameAnime?: (cmd: ParsedFrameEventCommand, ctx: FrameEventContext) => void;
   onPlayMovie?: (cmd: ParsedFrameEventCommand, ctx: FrameEventContext) => void;
+  onStopMovie?: (cmd: ParsedFrameEventCommand, ctx: FrameEventContext) => void;
   onCommonAnime?: (cmd: ParsedFrameEventCommand, ctx: FrameEventContext) => void;
   onEnd?: (cmd: ParsedFrameEventCommand, ctx: FrameEventContext) => void;
   onControl?: (cmd: ParsedFrameEventCommand, ctx: FrameEventContext) => void;
@@ -324,8 +327,19 @@ function parseSingleClause(clause: string): ParsedFrameEventCommand | null {
     case 'se':
       return { raw, cmd, args, seId: parseIntSafe(args[0], 0), name: args.join('_') };
 
-    case 'voice':
-      return { raw, cmd, args, voiceId: parseIntSafe(args[0], 0), name: args.join('_') };
+    case 'voice': {
+      const voiceId = parseIntSafe(args[0], 0);
+      const charOverride =
+        args.length >= 2 && /^\d+$/.test(args[1]) ? parseIntSafe(args[1], 0) : undefined;
+      return {
+        raw,
+        cmd,
+        args,
+        voiceId,
+        voiceCharId: charOverride,
+        name: args.join('_'),
+      };
+    }
 
     case 'shake':
     case 'shakeIn':
@@ -450,7 +464,7 @@ function parseSingleClause(clause: string): ParsedFrameEventCommand | null {
     case 'showPlayer':
     case 'bossNameAnime':
     case 'nameAnime':
-      return { raw, cmd, args };
+      return { raw, cmd, args, name: args.join('_') };
 
     case 'silhouette': {
       const targetExpr = args[0] || 'a';
@@ -543,8 +557,19 @@ function parseSingleClause(clause: string): ParsedFrameEventCommand | null {
       };
     }
 
-    case 'cutIn':
-    case 'playMovie':
+    case 'cutIn': {
+      const cutInType = args.join('_') || 'default';
+      return { raw, cmd, args, name: cutInType, cutInType };
+    }
+
+    case 'playMovie': {
+      const movieIndex = args.length >= 1 && /^\d+$/.test(args[0]) ? parseIntSafe(args[0], 0) : undefined;
+      return { raw, cmd, args, name: args.join('_'), index: movieIndex };
+    }
+
+    case 'stopMovie':
+      return { raw, cmd, args, name: args.join('_') };
+
     case 'playSelf':
     case 'playSelfSub':
       return { raw, cmd, args, name: args.join('_') };
@@ -702,6 +727,9 @@ export class FrameEventInterpreter {
         return;
       case 'playMovie':
         h.onPlayMovie?.(c, ctx);
+        return;
+      case 'stopMovie':
+        h.onStopMovie?.(c, ctx);
         return;
       case 'commonAnime':
         h.onCommonAnime?.(c, ctx);

@@ -34,13 +34,22 @@
       this.ctx = this.canvas ? this.canvas.getContext('2d') : null;
       this.vfxPlayer = options.vfxPlayer || new root.ProceduralBattleVfxPlayer();
       this.onFrameEvent = options.onFrameEvent || (() => {});
+      this.showGridPads = options.showGridPads !== false;
+      this.defaultCamX = Number.isFinite(options.defaultCamX) ? options.defaultCamX : DEFAULT_CAM_X;
+      this.defaultCamY = Number.isFinite(options.defaultCamY) ? options.defaultCamY : DEFAULT_CAM_Y;
 
-      // Shared asset cache across waves & duplicate enemies (`miniId|side` -> Promise<LoadedAsset|null>)
+      // Shared asset caches across waves & duplicate enemies
       this.assetCache = new Map();
+      this.skillAssetCache = new Map();
+      this.sceneAssetCache = new Map();
       // Active avatars on the field keyed by avatarId (string)
       this.avatars = new Map();
       // Ephemeral sub-effects spawned by `playUnit` / `playField`
       this.subEffects = [];
+      // Full-stage skill overlay armatures (Magia/Doppel action_in/action_out/name_r/name_l)
+      this.skillOverlays = [];
+      // Optional Connect parabolic glowing orb tween
+      this.connectOrb = null;
 
       // Orthogonal LayerShake state (`CommonFrameEvent::shakeNode`, 0.03s step)
       this.shake = {
@@ -55,14 +64,14 @@
 
       // Orthogonal LayerField Camera state (`EaseOut(t, 4.0)`)
       this.camera = {
-        x: DEFAULT_CAM_X,
-        y: DEFAULT_CAM_Y,
+        x: this.defaultCamX,
+        y: this.defaultCamY,
         scale: DEFAULT_CAM_SCALE,
-        fromX: DEFAULT_CAM_X,
-        fromY: DEFAULT_CAM_Y,
+        fromX: this.defaultCamX,
+        fromY: this.defaultCamY,
         fromScale: DEFAULT_CAM_SCALE,
-        toX: DEFAULT_CAM_X,
-        toY: DEFAULT_CAM_Y,
+        toX: this.defaultCamX,
+        toY: this.defaultCamY,
         toScale: DEFAULT_CAM_SCALE,
         elapsed: 0,
         duration: 0,
@@ -132,7 +141,7 @@
             })
           );
 
-          if (imagesByAtlas.size === 0) return null;
+          if (atlases.length > 0 && imagesByAtlas.size === 0) return null;
 
           const armature = core.parseExportJsonArmature(json.exportJson, plistsMap);
           return {
@@ -151,6 +160,182 @@
 
       this.assetCache.set(cacheKey, promise);
       return promise;
+    }
+
+    /**
+     * Loads a Magia / Doppel skill armature (`mini_<id>_{m,d}_{r,l}` or `mini_skip_{m,d}_{r,l}`)
+     * from `/_battle/api/skill-armature`. Supports event-only armatures with 0 texture sheets (`mini_skip_*`).
+     */
+    async loadSkillAsset(miniId, kind, side, skip) {
+      const cleanKind = String(kind || 'm').toLowerCase() === 'd' ? 'd' : 'm';
+      const cleanSide = side === 'l' || side === 'enemy' ? 'l' : 'r';
+      const isSkip = Boolean(skip);
+      const cleanId = isSkip ? 'skip' : String(miniId || '').replace(/\D/g, '');
+      if (!isSkip && !cleanId) return null;
+
+      const cacheKey = `${cleanId}|${cleanKind}|${cleanSide}|${isSkip ? 1 : 0}`;
+      if (this.skillAssetCache.has(cacheKey)) {
+        return this.skillAssetCache.get(cacheKey);
+      }
+
+      const promise = (async () => {
+        try {
+          const url = `/_battle/api/skill-armature?miniId=${encodeURIComponent(cleanId)}&kind=${cleanKind}&side=${cleanSide}&skip=${isSkip ? 1 : 0}`;
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) return null;
+          const json = await res.json();
+          if (!json || !json.ok || !json.exportJson) return null;
+
+          const core = root.MagiaArmatureCore;
+          if (!core || typeof core.parseExportJsonArmature !== 'function') return null;
+
+          const plistsMap = {};
+          const imagesByAtlas = new Map();
+          const atlases = Array.isArray(json.atlases) ? json.atlases : [];
+          await Promise.all(
+            atlases.map(async (atlas, idx) => {
+              const atlasKey = atlas.plist || `atlas_${idx}`;
+              plistsMap[atlasKey] = atlas.frames || {};
+              if (atlas.textureUrl) {
+                const img = await loadImage(atlas.textureUrl);
+                if (img) imagesByAtlas.set(atlasKey, img);
+              }
+            })
+          );
+
+          if (atlases.length > 0 && imagesByAtlas.size === 0) return null;
+
+          const armature = core.parseExportJsonArmature(json.exportJson, plistsMap);
+          return {
+            miniId: cleanId,
+            kind: cleanKind,
+            side: cleanSide,
+            skip: isSkip,
+            mirrorX: Boolean(json.mirrorX),
+            armature,
+            imagesByAtlas,
+            vfxj: json.vfxj || null,
+            particles: json.particles || {},
+            resolvedStem: json.resolvedStem || '',
+            sourcePath: json.sourcePath || '',
+          };
+        } catch {
+          return null;
+        }
+      })();
+
+      this.skillAssetCache.set(cacheKey, promise);
+      return promise;
+    }
+
+    /**
+     * Loads a whitelisted scene/common armature (e.g. `package/evolution/web_ef_reality_up.ExportJson`,
+     * `package/memoria/web_ef_memoria.ExportJson`, `resource/image_native/scene/gacha_v2/Gacha.ExportJson.gz`,
+     * or `package/quest/...`) via `/_battle/api/scene-armature`.
+     */
+    async loadSceneAsset(relPath) {
+      const cleanPath = String(relPath || '').trim();
+      if (!cleanPath) return null;
+      if (this.sceneAssetCache.has(cleanPath)) {
+        return this.sceneAssetCache.get(cleanPath);
+      }
+
+      const promise = (async () => {
+        try {
+          const url = `/_battle/api/scene-armature?path=${encodeURIComponent(cleanPath)}`;
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) return null;
+          const json = await res.json();
+          if (!json || !json.ok || !json.exportJson) return null;
+
+          const core = root.MagiaArmatureCore;
+          if (!core || typeof core.parseExportJsonArmature !== 'function') return null;
+
+          const plistsMap = {};
+          const imagesByAtlas = new Map();
+          const atlases = Array.isArray(json.atlases) ? json.atlases : [];
+          await Promise.all(
+            atlases.map(async (atlas, idx) => {
+              const atlasKey = atlas.plist || `atlas_${idx}`;
+              plistsMap[atlasKey] = atlas.frames || {};
+              if (atlas.textureUrl) {
+                const img = await loadImage(atlas.textureUrl);
+                if (img) imagesByAtlas.set(atlasKey, img);
+              }
+            })
+          );
+
+          const armature = core.parseExportJsonArmature(json.exportJson, plistsMap);
+          return {
+            path: cleanPath,
+            armature,
+            imagesByAtlas,
+            particles: json.particles || {},
+            resolvedStem: json.resolvedStem || '',
+            sourcePath: json.sourcePath || '',
+          };
+        } catch {
+          return null;
+        }
+      })();
+
+      this.sceneAssetCache.set(cleanPath, promise);
+      return promise;
+    }
+
+    /**
+     * Spawns a full-stage skill overlay armature (e.g. Magia/Doppel `action_in` / `action_out` / `name_r`).
+     */
+    playSkillOverlay(asset, clipName, opts) {
+      if (!asset || !asset.armature) return null;
+      const core = root.MagiaArmatureCore;
+      const o = opts || {};
+      const inst = new core.ArmatureInstance(asset.armature, {
+        x: Number(o.x) || 0,
+        y: Number(o.y) || 0,
+        scale: Number(o.scale) || 1.0,
+        mirrorX: o.mirrorX !== undefined ? Boolean(o.mirrorX) : Boolean(asset.mirrorX),
+        movement: clipName,
+        loop: Boolean(o.loop),
+        skinOverrides: o.skinOverrides || null,
+      });
+      const overlay = {
+        id: `skill_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
+        asset,
+        instance: inst,
+        sourceAvatar: o.sourceAvatar || null,
+        zOrder: Number(o.zOrder) || 100,
+        useCamera: Boolean(o.useCamera),
+        onFrameEvent: typeof o.onFrameEvent === 'function' ? o.onFrameEvent : null,
+        onComplete: typeof o.onComplete === 'function' ? o.onComplete : null,
+        finished: false,
+        stop: () => {
+          overlay.finished = true;
+        },
+      };
+      this.skillOverlays.push(overlay);
+      this.skillOverlays.sort((a, b) => a.zOrder - b.zOrder);
+      return overlay;
+    }
+
+    clearSkillOverlays() {
+      this.skillOverlays.length = 0;
+    }
+
+    /**
+     * Launches a parabolic glowing Connect energy orb from donor `(fromX, fromY)` to recipient `(toX, toY)`.
+     */
+    triggerConnectOrb(fromX, fromY, toX, toY, colorHex, durationSec) {
+      this.connectOrb = {
+        fromX,
+        fromY,
+        toX,
+        toY,
+        color: colorHex || '#ffd666',
+        elapsed: 0,
+        duration: Math.max(0.2, Number(durationSec) || 0.55),
+        trail: [],
+      };
     }
 
     /**
@@ -227,6 +412,8 @@
     clearAvatars() {
       this.avatars.clear();
       this.subEffects.length = 0;
+      this.skillOverlays.length = 0;
+      this.connectOrb = null;
       this.vfxPlayer.clear();
       this.resetCamera(0);
       this.shake.active = false;
@@ -364,7 +551,7 @@
     }
 
     resetCamera(durationSec, easeOff) {
-      this.moveCamera(DEFAULT_CAM_X, DEFAULT_CAM_Y, DEFAULT_CAM_SCALE, durationSec, easeOff);
+      this.moveCamera(this.defaultCamX, this.defaultCamY, DEFAULT_CAM_SCALE, durationSec, easeOff);
     }
 
     triggerFade(r, g, b, direction, frames, maxOpacityPct) {
@@ -524,6 +711,49 @@
         }
       }
 
+      // 5b. Advance full-stage skill overlay armatures
+      for (let i = this.skillOverlays.length - 1; i >= 0; i--) {
+        const ov = this.skillOverlays[i];
+        if (ov.finished) {
+          this.skillOverlays.splice(i, 1);
+          continue;
+        }
+        ov.instance.advance(dtSec, {
+          onFrameEvent: (evt, boneName, frameIndex) => {
+            if (ov.onFrameEvent) {
+              ov.onFrameEvent(evt, ov.sourceAvatar, boneName, frameIndex, ov);
+            } else {
+              this.onFrameEvent(evt, ov.sourceAvatar, boneName, frameIndex);
+            }
+          },
+          onComplete: (movName) => {
+            ov.finished = true;
+            const cb = ov.onComplete;
+            ov.onComplete = null;
+            if (cb) cb(movName, ov);
+          },
+        });
+        if (ov.finished || ov.instance.finished) {
+          this.skillOverlays.splice(i, 1);
+        }
+      }
+
+      // 5c. Advance Connect parabolic orb
+      if (this.connectOrb) {
+        const orb = this.connectOrb;
+        orb.elapsed += dtSec;
+        const p = Math.min(1, orb.elapsed / orb.duration);
+        const arc = 4 * 125 * p * (1 - p);
+        const cx = orb.fromX + (orb.toX - orb.fromX) * p;
+        const cy = orb.fromY + (orb.toY - orb.fromY) * p + arc;
+        orb.trail.push({ x: cx, y: cy, life: 1 });
+        if (orb.trail.length > 14) orb.trail.shift();
+        for (const tp of orb.trail) tp.life = Math.max(0, tp.life - dtSec * 3.5);
+        if (p >= 1) {
+          this.connectOrb = null;
+        }
+      }
+
       // 6. Advance procedural VFX particles
       this.vfxPlayer.update(dtSec);
     }
@@ -546,7 +776,9 @@
       ctx.translate(-this.camera.x, this.camera.y);
 
       // 1. Subtle 3x3 parallelogram battlefield magic-circle ground pads
-      this._drawParallelogramGridPads(ctx, core);
+      if (this.showGridPads) {
+        this._drawParallelogramGridPads(ctx, core);
+      }
 
       // 2. World-space rear VFX
       this.vfxPlayer.renderWorldEffects(ctx, 'rear');
@@ -593,7 +825,56 @@
       // 5. World-space front VFX
       this.vfxPlayer.renderWorldEffects(ctx, 'front');
 
+      // 5a. Connect parabolic glowing orb in battlefield space
+      if (this.connectOrb) {
+        const orb = this.connectOrb;
+        const p = Math.min(1, orb.elapsed / orb.duration);
+        const arc = 4 * 125 * p * (1 - p);
+        const cx = orb.fromX + (orb.toX - orb.fromX) * p;
+        const cy = orb.fromY + (orb.toY - orb.fromY) * p + arc;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < orb.trail.length; i++) {
+          const tp = orb.trail[i];
+          const r = 6 + (i / Math.max(1, orb.trail.length)) * 18;
+          ctx.fillStyle = orb.color;
+          ctx.globalAlpha = Math.max(0, tp.life * 0.45);
+          ctx.beginPath();
+          ctx.arc(tp.x, -tp.y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        const grad = ctx.createRadialGradient(cx, -cy, 3, cx, -cy, 34);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.35, orb.color);
+        grad.addColorStop(1, 'rgba(255,214,102,0)');
+        ctx.globalAlpha = 0.96;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, -cy, 34, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 5b. Camera-space skill overlays (e.g. target-side action_out)
+      for (const ov of this.skillOverlays) {
+        if (!ov.useCamera) continue;
+        const pose = ov.instance.evaluatePose();
+        this._drawPoseSprites(ctx, pose, ov.asset.imagesByAtlas);
+      }
+
       ctx.restore();
+
+      // 5c. Full-stage screen-centered skill overlays (Magia/Doppel action_in & name_r/name_l)
+      if (this.skillOverlays.some((ov) => !ov.useCamera)) {
+        ctx.save();
+        ctx.translate(STAGE_W / 2 + this.shake.x, STAGE_H / 2 + this.shake.y);
+        for (const ov of this.skillOverlays) {
+          if (ov.useCamera) continue;
+          const pose = ov.instance.evaluatePose();
+          this._drawPoseSprites(ctx, pose, ov.asset.imagesByAtlas);
+        }
+        ctx.restore();
+      }
 
       // 6. Full-screen fade overlay (white/black/color)
       if (this.fade.active && this.fade.alpha > 0.005) {

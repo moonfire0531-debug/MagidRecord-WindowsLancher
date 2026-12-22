@@ -50,6 +50,8 @@
       this.decodedBufferCache = new Map(); // url -> AudioBuffer
       this.lastBgmName = '';
       this.bgmSeq = 0;
+      this.bgmDuckingActive = false;
+      this.bgmDuckMultiplier = 1.0;
       this.activeBgm = null; // { name, source, fadeGain, paused, loop, offsetSec, startedAtCtx }
       this.activeSeSources = new Set();
       this.activeJingleSources = new Set();
@@ -97,7 +99,7 @@
 
       // 3 physical CRI-equivalent buses (pure linear gain, no dB conversion)
       this.bgmBus = ctx.createGain();
-      this.bgmBus.gain.value = this.volumes.bgm;
+      this.bgmBus.gain.value = this.volumes.bgm * this.bgmDuckMultiplier;
       this.bgmBus.connect(ctx.destination);
 
       this.seBus = ctx.createGain();
@@ -530,11 +532,34 @@
       return Math.sqrt(sum / this.rmsBuffer.length);
     }
 
+    setBgmDucking(ducked, rampSec = 0.25) {
+      const next = Boolean(ducked);
+      this.bgmDuckingActive = next;
+      this.bgmDuckMultiplier = next ? 0.55 : 1.0;
+      const target = this.volumes.bgm * this.bgmDuckMultiplier;
+      if (this.ctx && this.bgmBus) {
+        const now = this.ctx.currentTime;
+        const dur = Math.max(0.02, Number(rampSec) || 0.25);
+        try {
+          this.bgmBus.gain.cancelScheduledValues(now);
+          this.bgmBus.gain.setValueAtTime(this.bgmBus.gain.value, now);
+          this.bgmBus.gain.linearRampToValueAtTime(target, now + dur);
+        } catch {
+          this.bgmBus.gain.value = target;
+        }
+      }
+      return this.bgmDuckingActive;
+    }
+
+    isBgmDucked() {
+      return this.bgmDuckingActive;
+    }
+
     setVolume(kind, rawValue) {
       const val = clamp01(Number(rawValue), this.volumes[kind] ?? 1.0);
       this.volumes[kind] = val;
       if (kind === 'bgm') {
-        if (this.bgmBus) this.bgmBus.gain.value = val;
+        if (this.bgmBus) this.bgmBus.gain.value = val * this.bgmDuckMultiplier;
         if (this.movieVideo) this.movieVideo.volume = val;
       } else if (kind === 'se') {
         if (this.seBus) this.seBus.gain.value = val;

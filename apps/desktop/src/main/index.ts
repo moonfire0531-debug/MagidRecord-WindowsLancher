@@ -53,6 +53,7 @@ interface CliOptions {
   smokeM4a: boolean;
   smokeM4b: boolean;
   smokeM5a: boolean;
+  smokeM5b: boolean;
   smokeDiag: boolean;
   direct: boolean;
 }
@@ -71,6 +72,7 @@ function parseCli(argv: string[]): CliOptions {
     smokeM4a: false,
     smokeM4b: false,
     smokeM5a: false,
+    smokeM5b: false,
     smokeDiag: false,
     direct: false,
   };
@@ -103,6 +105,8 @@ function parseCli(argv: string[]): CliOptions {
       opts.smokeM4b = true;
     } else if (a === '--smoke-m5a') {
       opts.smokeM5a = true;
+    } else if (a === '--smoke-m5b') {
+      opts.smokeM5b = true;
     } else if (a === '--smoke-diag') {
       opts.smokeDiag = true;
     } else if (a === '--direct') {
@@ -137,6 +141,7 @@ async function bootstrap(): Promise<void> {
     opts.smokeM4a ||
     opts.smokeM4b ||
     opts.smokeM5a ||
+    opts.smokeM5b ||
     opts.smokeDiag;
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
@@ -151,6 +156,7 @@ async function bootstrap(): Promise<void> {
     downloadConfig: { voice: number; movie: number };
     soundConfig: { bgm: number; se: number; voice: number };
     battleStageMode: BattleStageMode;
+    skipMagiaInAuto: boolean;
     diagnostics: DiagnosticSettings;
   }
   function loadUserSettings(): DesktopUserSettings {
@@ -158,6 +164,7 @@ async function bootstrap(): Promise<void> {
       downloadConfig: { voice: 1, movie: 1 },
       soundConfig: { bgm: 0.8, se: 0.8, voice: 1.0 },
       battleStageMode: 'sd',
+      skipMagiaInAuto: false,
       diagnostics: { ...DEFAULT_DIAGNOSTIC_SETTINGS },
     };
     if (isAutomatedSmoke) return defaults;
@@ -176,6 +183,7 @@ async function bootstrap(): Promise<void> {
             voice: typeof raw.soundConfig?.voice === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.voice)) : 1.0,
           },
           battleStageMode: battleCfg.battleStageMode,
+          skipMagiaInAuto: battleCfg.skipMagiaInAuto,
           diagnostics: normalizeDiagnosticSettings(raw.diagnostics),
         };
       }
@@ -1093,16 +1101,30 @@ async function bootstrap(): Promise<void> {
         return;
       }
       if (op === 'getBattleStageConfig') {
-        event.returnValue = JSON.stringify({ battleStageMode: userSettings.battleStageMode });
+        event.returnValue = JSON.stringify({
+          battleStageMode: userSettings.battleStageMode,
+          skipMagiaInAuto: userSettings.skipMagiaInAuto,
+        });
         return;
       }
       if (op === 'setBattleStageConfig') {
-        const p = (msg.payload || {}) as { battleStageMode?: unknown };
+        const p = (msg.payload || {}) as { battleStageMode?: unknown; skipMagiaInAuto?: unknown };
+        let changed = false;
         if (p.battleStageMode === 'sd' || p.battleStageMode === 'card') {
           userSettings.battleStageMode = p.battleStageMode;
+          changed = true;
+        }
+        if (typeof p.skipMagiaInAuto === 'boolean') {
+          userSettings.skipMagiaInAuto = p.skipMagiaInAuto;
+          changed = true;
+        }
+        if (changed) {
           saveUserSettings();
         }
-        event.returnValue = JSON.stringify({ battleStageMode: userSettings.battleStageMode });
+        event.returnValue = JSON.stringify({
+          battleStageMode: userSettings.battleStageMode,
+          skipMagiaInAuto: userSettings.skipMagiaInAuto,
+        });
         return;
       }
       if (op === 'getFontCharWhitelist') {
@@ -1411,7 +1433,11 @@ async function bootstrap(): Promise<void> {
   ipcMain.handle('magia:diag:updateSettings', (_event, patch: Partial<DiagnosticSettings>) => {
     const before = diagService.getSettings();
     const after = diagService.updateSettings(patch || {});
-    if (before.alwaysOnTop !== after.alwaysOnTop && diagnosticWindow && !diagnosticWindow.isDestroyed()) {
+    if (
+      (before.alwaysOnTop !== after.alwaysOnTop || typeof patch?.alwaysOnTop === 'boolean') &&
+      diagnosticWindow &&
+      !diagnosticWindow.isDestroyed()
+    ) {
       diagnosticWindow.setAlwaysOnTop(Boolean(after.alwaysOnTop));
     }
     if (before.granularity !== after.granularity) {
@@ -1797,6 +1823,18 @@ async function bootstrap(): Promise<void> {
     });
   } else if (opts.smokeM5a) {
     void runM5aBattleSdSmoke({
+      mainWindow,
+      runningServer,
+      runtime,
+      slotLibrary,
+      getActiveLease: () => activeLease,
+      launchSlotIntoGame,
+      releaseActiveSession,
+      pageErrors,
+      consoleLogs,
+    });
+  } else if (opts.smokeM5b) {
+    void runM5bPresentationSmoke({
       mainWindow,
       runningServer,
       runtime,
@@ -5065,7 +5103,7 @@ async function runDiagnosticSuiteSmoke(ctx: {
       async () => {
         if (!diagnosticWindow || diagnosticWindow.isDestroyed()) return false;
         const ready = await diagnosticWindow.webContents.executeJavaScript(
-          `Boolean(document.getElementById('diagAlwaysOnTopToggle') && document.getElementById('diagCloseBtn'))`
+          `Boolean(window.__MAGIA_DIAG_MODAL__ && window.__MAGIA_DIAG_MODAL__.latestState && document.getElementById('diagAlwaysOnTopToggle') && document.getElementById('diagCloseBtn'))`
         );
         return Boolean(ready);
       },
@@ -5764,6 +5802,594 @@ async function runM5aBattleSdSmoke(ctx: {
       JSON.stringify(
         {
           tag: 'M5A_SMOKE_FAIL',
+          error: err instanceof Error ? err.message : String(err),
+          debugState,
+          checks,
+          consoleErrors: ctx.pageErrors,
+          consoleLogs: ctx.consoleLogs.slice(-30),
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(1);
+  }
+}
+
+/**
+ * M5.2 end-to-end automated smoke verification (`pnpm smoke-m5b`):
+ * 1) Magia pure skeleton director (`mini_100100_m_r`): asserts `magiaDirectorRuns >= 1`,
+ *    `bgmDuckingActive` ducks during playback and restores afterwards, frame events & 0 shadow mismatch
+ * 2) `.usm` skill movie (`130200` `m`) + tap-to-skip without black flash (`skillMoviePlayedCount >= 1`,
+ *    `skillMovieSkipCount >= 1`), Doppel director (`doppelDirectorRuns >= 1`), and `skipMagiaInAuto=true`
+ *    (`mini_skip_*` lightweight skip)
+ * 3) Connect dual portrait/orb (`connectCutinCount >= 1`), Combo banner (`comboBannerCount >= 1`),
+ *    and `QbUiCutin` passive mini-popup (`indicateCutinCount >= 1`)
+ * 4) Non-battle upgrades: `600/601` formation SD skeleton preview + clean teardown, and `241`/`251`/`231`
+ *    armature overlays with tap-to-skip exact callbacks (0-arg / `"GachaResult"`), all with 0 console errors
+ */
+async function runM5bPresentationSmoke(ctx: {
+  mainWindow: BrowserWindow;
+  runningServer: RunningDesktopServer;
+  runtime: OfflineRuntimeManager;
+  slotLibrary: SlotLibrary;
+  getActiveLease: () => SlotWriterLease | null;
+  launchSlotIntoGame: (
+    req: LaunchRequest,
+    route?: string,
+    launchOpts?: { showSplash?: boolean }
+  ) => Promise<void>;
+  releaseActiveSession: () => void;
+  pageErrors: string[];
+  consoleLogs: string[];
+}): Promise<void> {
+  const t0 = Date.now();
+  const checks: Record<string, unknown> = {};
+  try {
+    const fullClock = buildContentClock('historical', '2024-07-20');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: fullClock,
+        draftTime: '2024/07/20 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: true,
+      },
+      '#/MyPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          return Boolean(d && d.getElementById('MyPage'));
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'full slot MyPage ready for M5.2 presentation smoke'
+    );
+
+    const startQuest1011011 = async () => {
+      await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const f = document.getElementById('gameFrame');
+        const w = f.contentWindow;
+        const $ = w.jQuery || w.$;
+        const common = w.require('backboneCommon');
+
+        const startRaw = window.CNOfflineHost.dispatch('POST', '/magica/api/quest/start', {
+          questBattleId: 1011011,
+          deckType: 11,
+        });
+        const startReply = JSON.parse(startRaw);
+        const questId = startReply?.body?.userQuestBattleResultList?.[0]?.id;
+        if (!questId) throw new Error('Failed to start quest 1011011: ' + startRaw);
+
+        $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, resp) {
+          if (resp && resp.webData) common.responseSetStorage(resp.webData);
+          w.location.hash = '#/QuestBackground';
+        });
+        w.androidCommand.jsCallback('400,false');
+        w.androidCommand.jsCallback('271,' + JSON.stringify({
+          questId,
+          resultUrl: '/magica/index.html#/QuestResult',
+          retireUrl: '/magica/index.html#/MainQuest',
+          questLoop: false,
+        }));
+      })()`);
+
+      await waitForCondition(
+        async () => {
+          const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+            const bs = window.__MAGIA_BATTLE_STAGE__;
+            const d = bs && bs.getDiagnostics();
+            return Boolean(d && d.active && d.sdLoadedCount >= 2 && d.renderedDiscCards >= 5);
+          })()`);
+          return Boolean(ok);
+        },
+        15000,
+        'Quest 1011011 mounted for M5.2 smoke'
+      );
+    };
+
+    // -------------------------------------------------------------------------
+    // Block 1: Magia pure skeleton director (mini_100100_m_r) + BGM 55% ducking + 0 shadow error
+    // -------------------------------------------------------------------------
+    await startQuest1011011();
+
+    const magiaLaunch = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      bs.setSpeed(2);
+      const players = bs.engine.model.playerCamp.getBodyUnits().filter((u) => !u.isDead);
+      const enemies = bs.engine.model.enemyCamp.getBodyUnits().filter((u) => !u.isDead);
+      // Give enemies enough HP to survive across Magia + Doppel + Connect checks in one battle
+      for (const e of enemies) {
+        e.maxHp = Math.max(e.maxHp, 500000);
+        e.hp = e.maxHp;
+      }
+      const caster = players.find((u) => Number(u.miniCharId) === 100100 || Number(u.charId) === 1001) || players[0];
+      caster.miniCharId = 100100;
+      caster.mp = 1000;
+      caster.maxMp = Math.max(caster.maxMp || 1000, 2000);
+      bs._syncShadowsFromLiveModel();
+      bs._renderAll();
+
+      // Track whether BGM ducking becomes active during Magia playback
+      window.__M5B_DUCK_SEEN__ = false;
+      const origDuck = bs._setBgmDucking.bind(bs);
+      bs._setBgmDucking = (val) => {
+        if (val) window.__M5B_DUCK_SEEN__ = true;
+        return origDuck(val);
+      };
+
+      const targetPos = bs.engine.getLockedTargetPos() ?? enemies[0]?.pos;
+      const okMagia = bs.engine.selectMagia(caster.pos, targetPos);
+      if (!okMagia) throw new Error('selectMagia failed for ' + caster.name);
+      bs._afterCommandSelected();
+      // Fill remaining 2 slots with discs so the turn commits immediately
+      const hand = bs.engine.getHand();
+      let picked = 0;
+      for (const d of hand) {
+        if (picked >= 2) break;
+        if (bs.engine.selectDisc(d.discId, targetPos)) {
+          picked += 1;
+        }
+      }
+      bs._afterCommandSelected();
+      return { casterName: caster.name, casterMiniId: caster.miniCharId, okMagia, picked };
+    })()`)) as { casterName: string; casterMiniId: number; okMagia: boolean; picked: number };
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && !d.isAnimating && d.magiaDirectorRuns >= 1);
+        })()`);
+        return Boolean(ok);
+      },
+      20000,
+      'Magia pure skeleton director completed'
+    );
+
+    const magiaCheck = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const d = bs.getDiagnostics();
+      const mismatches = [];
+      for (const u of [...bs.engine.model.playerCamp.getBodyUnits(), ...bs.engine.model.enemyCamp.getBodyUnits()]) {
+        const s = bs.shadowByUid.get(u.uniqueId);
+        if (!s || s.hp !== u.hp || s.mp !== u.mp || s.isDead !== u.isDead) {
+          mismatches.push({ uid: u.uniqueId, live: { hp: u.hp, mp: u.mp }, shadow: s });
+        }
+      }
+      return {
+        magiaDirectorRuns: d.magiaDirectorRuns,
+        duckSeenDuringMagia: Boolean(window.__M5B_DUCK_SEEN__),
+        bgmDuckingAfter: d.bgmDuckingActive,
+        frameEventsProcessed: d.frameEventsProcessed,
+        mismatches,
+      };
+    })()`)) as {
+      magiaDirectorRuns: number;
+      duckSeenDuringMagia: boolean;
+      bgmDuckingAfter: boolean;
+      frameEventsProcessed: number;
+      mismatches: unknown[];
+    };
+
+    if (
+      magiaCheck.magiaDirectorRuns < 1 ||
+      !magiaCheck.duckSeenDuringMagia ||
+      magiaCheck.bgmDuckingAfter !== false ||
+      magiaCheck.mismatches.length > 0
+    ) {
+      throw new Error(`M5.2 Block 1 Magia check failed: ${JSON.stringify({ magiaLaunch, magiaCheck })}`);
+    }
+    checks.magiaDirector = { ...magiaLaunch, ...magiaCheck };
+
+    // -------------------------------------------------------------------------
+    // Block 2: .usm Skill Movie (130200 m) + Tap-to-Skip + Doppel Director + skipMagiaInAuto (mini_skip_*)
+    // -------------------------------------------------------------------------
+    const movieCheck = (await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const res = await fetch('/_battle/api/skill-movie?miniId=130200&kind=m&side=r', { cache: 'no-store' });
+      const info = await res.json();
+      if (!info || !info.ok || !Array.isArray(info.parts) || info.parts.length === 0) {
+        throw new Error('skill-movie 130200 m failed: ' + JSON.stringify(info));
+      }
+      const playPromise = bs.playSkillMovie(info, { maxDurationMs: 4000 });
+      await new Promise((r) => setTimeout(r, 180));
+      const wasActive = bs.skillMovieState.active;
+      bs.skipActiveSkillPresentation();
+      await playPromise;
+      const overlayHidden = document.getElementById('battleSkillMovieOverlay').classList.contains('hidden');
+      const d = bs.getDiagnostics();
+      return {
+        partsCount: info.parts.length,
+        wasActive,
+        overlayHidden,
+        skillMoviePlayedCount: d.skillMoviePlayedCount,
+        skillMovieSkipCount: d.skillMovieSkipCount,
+      };
+    })()`)) as {
+      partsCount: number;
+      wasActive: boolean;
+      overlayHidden: boolean;
+      skillMoviePlayedCount: number;
+      skillMovieSkipCount: number;
+    };
+
+    if (
+      movieCheck.partsCount < 1 ||
+      !movieCheck.overlayHidden ||
+      movieCheck.skillMoviePlayedCount < 1 ||
+      movieCheck.skillMovieSkipCount < 1
+    ) {
+      throw new Error(`M5.2 Block 2 skill movie check failed: ${JSON.stringify(movieCheck)}`);
+    }
+
+    // Doppel director check (mini_100100_d_r)
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const players = bs.engine.model.playerCamp.getBodyUnits().filter((u) => !u.isDead);
+      const enemies = bs.engine.model.enemyCamp.getBodyUnits().filter((u) => !u.isDead);
+      const caster = players[0];
+      caster.miniCharId = 100100;
+      if (!caster.doppel && caster.magia) caster.doppel = caster.magia;
+      caster.maxMp = 2000;
+      caster.mp = 2000;
+      bs._syncShadowsFromLiveModel();
+      const targetPos = bs.engine.getLockedTargetPos() ?? enemies[0]?.pos;
+      const okDoppel = bs.engine.selectDoppel(caster.pos, targetPos);
+      if (!okDoppel) throw new Error('selectDoppel failed');
+      const hand = bs.engine.getHand();
+      let picked = 0;
+      for (const d of hand) {
+        if (picked >= 2) break;
+        if (bs.engine.selectDisc(d.discId, targetPos)) picked += 1;
+      }
+      bs._afterCommandSelected();
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && !d.isAnimating && d.doppelDirectorRuns >= 1);
+        })()`);
+        return Boolean(ok);
+      },
+      20000,
+      'Doppel director completed'
+    );
+
+    // Auto skipMagiaInAuto=true (mini_skip_*) check
+    const skipAutoCheck = (await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const beforeSkips = bs.getDiagnostics().skillMovieSkipCount;
+      bs.setSkipMagiaInAuto(true, false);
+      const prevAuto = bs.autoEnabled;
+      bs.autoEnabled = true;
+      const caster = bs.engine.model.playerCamp.getBodyUnits().find((u) => !u.isDead);
+      const av = bs.armatureRenderer ? bs.armatureRenderer.getAvatar(caster.uniqueId) : null;
+      await bs._playMagiaOrDoppelDirector(
+        {
+          ticketType: window.MagiaBattleEngine.TicketType.MAGIA,
+          artUnitName: 'Auto轻量必杀测试',
+          actionResult: { actorUniqueId: caster.uniqueId, results: [] },
+        },
+        av,
+        bs.sessionSeq
+      );
+      bs.autoEnabled = prevAuto;
+      bs.setSkipMagiaInAuto(false, false);
+      const d = bs.getDiagnostics();
+      return {
+        beforeSkips,
+        afterSkips: d.skillMovieSkipCount,
+        doppelDirectorRuns: d.doppelDirectorRuns,
+        bgmDuckingAfter: d.bgmDuckingActive,
+      };
+    })()`)) as {
+      beforeSkips: number;
+      afterSkips: number;
+      doppelDirectorRuns: number;
+      bgmDuckingAfter: boolean;
+    };
+
+    if (
+      skipAutoCheck.doppelDirectorRuns < 1 ||
+      skipAutoCheck.afterSkips <= skipAutoCheck.beforeSkips ||
+      skipAutoCheck.bgmDuckingAfter !== false
+    ) {
+      throw new Error(`M5.2 Block 2 Doppel/AutoSkip check failed: ${JSON.stringify(skipAutoCheck)}`);
+    }
+    checks.movieDoppelSkip = { movieCheck, skipAutoCheck };
+
+    // -------------------------------------------------------------------------
+    // Block 3: Connect dual cut-in + Combo banner + QbUiCutin indicateArts
+    // -------------------------------------------------------------------------
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const players = bs.engine.model.playerCamp.getBodyUnits().filter((u) => !u.isDead);
+      const enemies = bs.engine.model.enemyCamp.getBodyUnits().filter((u) => !u.isDead);
+      const targetPos = bs.engine.getLockedTargetPos() ?? enemies[0]?.pos;
+      const hand = bs.engine.getHand();
+
+      // Force a real Puella / same-color Combo + Connect if >= 2 living players
+      if (players.length >= 2) {
+        const donor = players[0];
+        const recv = players[1];
+        donor.cp = 3;
+        // Ensure first 3 discs belong to recv with same type (Accele) for guaranteed Connect + Puella + Accele Combo
+        for (let i = 0; i < Math.min(3, hand.length); i++) {
+          hand[i].ownerUniqueId = recv.uniqueId;
+          hand[i].ownerPos = recv.pos;
+          hand[i].type = window.MagiaBattleEngine.DiscType.ACCELE;
+        }
+        bs.engine.connectDisc(hand[0].discId, donor.pos, targetPos);
+        bs.engine.selectDisc(hand[1].discId, targetPos);
+        bs.engine.selectDisc(hand[2].discId, targetPos);
+        bs._afterCommandSelected();
+      } else {
+        for (let i = 0; i < Math.min(3, hand.length); i++) {
+          hand[i].type = window.MagiaBattleEngine.DiscType.ACCELE;
+          bs.engine.selectDisc(hand[i].discId, targetPos);
+        }
+        bs._afterCommandSelected();
+      }
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && !d.isAnimating && d.comboBannerCount >= 1);
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'Connect + Combo turn completed'
+    );
+
+    const block3Check = (await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      // If current battle deck had 1 unit (no Connect) or no passive fired yet, verify QbUiCutin / Connect directly
+      const players = bs.engine.model.playerCamp.getBodyUnits().filter((u) => !u.isDead);
+      if (bs.getDiagnostics().indicateCutinCount < 1 && players[0]) {
+        bs._emitIndicateCutins([
+          { indicateType: 1, unitUniqueId: players[0].uniqueId, artUnitId: 9001, artUnitName: '被动强化·攻击UP', artUnitIcon: 1 },
+          { indicateType: 4, unitUniqueId: players[0].uniqueId, artUnitId: 9002, artUnitName: '根性守护', artUnitIcon: 2 },
+        ]);
+      }
+      if (bs.getDiagnostics().connectCutinCount < 1 && players[0]) {
+        const av = bs.armatureRenderer ? bs.armatureRenderer.getAvatar(players[0].uniqueId) : null;
+        await bs._playConnectDirector(
+          {
+            ticketType: window.MagiaBattleEngine.TicketType.CONNECT,
+            artUnitName: '连携测试',
+            actionResult: {
+              actorUniqueId: players[0].uniqueId,
+              results: [{ targetUniqueId: (players[1] || players[0]).uniqueId }],
+            },
+          },
+          av,
+          bs.sessionSeq
+        );
+      }
+      const d = bs.getDiagnostics();
+      // Retire cleanly so we return to MyPage for Block 4
+      bs._teardownBattle(true);
+      bs._setWebViewVisible(true);
+      bs._navigateGameHash('#/MyPage');
+      return {
+        connectCutinCount: d.connectCutinCount,
+        comboBannerCount: d.comboBannerCount,
+        indicateCutinCount: d.indicateCutinCount,
+      };
+    })()`)) as {
+      connectCutinCount: number;
+      comboBannerCount: number;
+      indicateCutinCount: number;
+    };
+
+    if (
+      block3Check.connectCutinCount < 1 ||
+      block3Check.comboBannerCount < 1 ||
+      block3Check.indicateCutinCount < 1
+    ) {
+      throw new Error(`M5.2 Block 3 Connect/Combo/Indicate check failed: ${JSON.stringify(block3Check)}`);
+    }
+    checks.connectComboIndicate = block3Check;
+
+    // -------------------------------------------------------------------------
+    // Block 4: Non-battle presentation upgrades (600/601 SD formation, 241, 251, 231)
+    // -------------------------------------------------------------------------
+    // Wait for #/MyPage to finish mounting so MyPage's own route-init cleanup (431/601) settles first
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const w = f && f.contentWindow;
+          const d = w && w.document;
+          return Boolean(w && w.location.hash.includes('MyPage') && d && d.getElementById('MyPage'));
+        })()`);
+        return Boolean(ok);
+      },
+      10000,
+      'MyPage mounted before Block 4 non-battle checks'
+    );
+    await new Promise((r) => setTimeout(r, 350));
+
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const sr = window.__MAGIA_STAGE_RUNTIME__;
+      sr.handleDisplayCommand(
+        600,
+        '',
+        { charaList: [{ id: 100100, pos: 5 }, { id: 100200, pos: 1 }] },
+        { emitNoArg: () => {}, emitWithArg: () => {} }
+      );
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const d = window.__MAGIA_STAGE_RUNTIME__.getDiagnostics();
+          return Boolean(d.displayMiniActive && d.displayMiniLoadedCount >= 2 && d.displayMiniFramesRendered > 0);
+        })()`);
+        return Boolean(ok);
+      },
+      10000,
+      '600 formation preview rendered real SD skeletons'
+    );
+
+    const nonBattleCheck = (await ctx.mainWindow.webContents.executeJavaScript(`(async () => {
+      const sr = window.__MAGIA_STAGE_RUNTIME__;
+      const formBefore = sr.getDiagnostics();
+      // 601 clean release
+      sr.handleDisplayCommand(601, '', null, { emitNoArg: () => {}, emitWithArg: () => {} });
+      const formAfter = sr.getDiagnostics();
+
+      const waitOverlayLoad = async (prevCount) => {
+        const deadline = Date.now() + 6000;
+        while (Date.now() < deadline) {
+          if (sr.getDiagnostics().overlayArmatureLoadedCount > prevCount) return true;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        return false;
+      };
+
+      // Verify 241 (0-arg), 251 (0-arg), and 231 ("GachaResult") through the real command bus!
+      const f = document.getElementById('gameFrame');
+      const w = f && f.contentWindow;
+      const $ = w && (w.jQuery || w.$);
+
+      const triggerViaBusAndSkip = async (cmdCode, payloadObj) => {
+        const cBefore = sr.getDiagnostics().overlayArmatureLoadedCount;
+        let cbReceived = false;
+        let cbArg = '__UNSET__';
+        $('#commandDiv').off('nativeCallback.m5b').one('nativeCallback.m5b', function (_ev, arg) {
+          cbReceived = true;
+          cbArg = arg;
+        });
+        w.androidCommand.jsCallback(String(cmdCode) + ',' + JSON.stringify(payloadObj));
+        const armOk = await waitOverlayLoad(cBefore);
+        const btn = document.getElementById('lightSceneSkipBtn');
+        if (btn) btn.click();
+        const dl = Date.now() + 2000;
+        while (!cbReceived && Date.now() < dl) {
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        return { armOk, cbReceived, cbArg };
+      };
+
+      const evoRes = await triggerViaBusAndSkip(241, {
+        evolution: { current: { rarity: 4 }, result: { name: '环彩羽', rarity: 5 } },
+      });
+      const memRes = await triggerViaBusAndSkip(251, {
+        memoria: { successType: 2, status: { current: { level: 1, lbCount: 0 }, result: { level: 10, lbCount: 0 } } },
+      });
+      const gachaRes = await triggerViaBusAndSkip(231, {
+        gachaResultList: [{ type: 'CARD', cardId: 10011, rarity: 'RANK_4', isNew: true }],
+      });
+
+      return {
+        formLoadedCount: formBefore.displayMiniLoadedCount,
+        formFrames: formBefore.displayMiniFramesRendered,
+        formReleased: !formAfter.displayMiniActive && formAfter.displayMiniLoadedCount === 0,
+        evoArmatureOk: evoRes.armOk,
+        evoCbZeroArg: evoRes.cbReceived && evoRes.cbArg === undefined,
+        memArmatureOk: memRes.armOk,
+        memCbZeroArg: memRes.cbReceived && memRes.cbArg === undefined,
+        gachaArmatureOk: gachaRes.armOk,
+        gachaCbExact: gachaRes.cbReceived && gachaRes.cbArg === 'GachaResult',
+        overlayArmatureLoadedCount: sr.getDiagnostics().overlayArmatureLoadedCount,
+      };
+    })()`)) as {
+      formLoadedCount: number;
+      formFrames: number;
+      formReleased: boolean;
+      evoArmatureOk: boolean;
+      evoCbZeroArg: boolean;
+      memArmatureOk: boolean;
+      memCbZeroArg: boolean;
+      gachaArmatureOk: boolean;
+      gachaCbExact: boolean;
+      overlayArmatureLoadedCount: number;
+    };
+
+    if (
+      nonBattleCheck.formLoadedCount < 2 ||
+      !nonBattleCheck.formReleased ||
+      !nonBattleCheck.evoArmatureOk ||
+      !nonBattleCheck.evoCbZeroArg ||
+      !nonBattleCheck.memArmatureOk ||
+      !nonBattleCheck.memCbZeroArg ||
+      !nonBattleCheck.gachaArmatureOk ||
+      !nonBattleCheck.gachaCbExact
+    ) {
+      throw new Error(`M5.2 Block 4 non-battle check failed: ${JSON.stringify(nonBattleCheck)}`);
+    }
+    checks.nonBattleUpgrades = nonBattleCheck;
+
+    const ok = ctx.pageErrors.length === 0;
+    console.log(
+      JSON.stringify(
+        {
+          tag: ok ? 'M5B_SMOKE_PASS' : 'M5B_SMOKE_FAIL',
+          wallElapsedMs: Date.now() - t0,
+          checks,
+          consoleErrors: ctx.pageErrors,
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(ok ? 0 : 1);
+  } catch (err) {
+    let debugState: unknown = null;
+    try {
+      debugState = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const f = document.getElementById('gameFrame');
+        const w = f && f.contentWindow;
+        return {
+          hash: w ? w.location.hash : null,
+          battleDiag: window.__MAGIA_BATTLE_STAGE__ ? window.__MAGIA_BATTLE_STAGE__.getDiagnostics() : null,
+          stageDiag: window.__MAGIA_STAGE_RUNTIME__ ? window.__MAGIA_STAGE_RUNTIME__.getDiagnostics() : null,
+        };
+      })()`);
+    } catch {}
+    console.error(
+      JSON.stringify(
+        {
+          tag: 'M5B_SMOKE_FAIL',
           error: err instanceof Error ? err.message : String(err),
           debugState,
           checks,

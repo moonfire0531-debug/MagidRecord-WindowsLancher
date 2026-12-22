@@ -16,6 +16,7 @@
     "smoke-m4a": "pnpm build && node scripts/launch-electron.cjs --smoke-m4a",
     "smoke-m4b": "pnpm build && node scripts/launch-electron.cjs --smoke-m4b",
     "smoke-m5a": "pnpm build && node scripts/launch-electron.cjs --smoke-m5a",
+    "smoke-m5b": "pnpm build && node scripts/launch-electron.cjs --smoke-m5b",
     "smoke-diag": "pnpm build && node scripts/launch-electron.cjs --smoke-diag"
   },
   "dependencies": {

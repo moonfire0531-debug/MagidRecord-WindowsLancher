@@ -7,7 +7,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { parseCocosPlist, parseVfxj, type SpriteFrameRect } from '@magia/stage-live2d';
+import type { MediaDecoderService } from '@magia/media-runtime';
+import {
+  parseCocosParticlePlist,
+  parseCocosPlist,
+  parseVfxj,
+  type SpriteFrameRect,
+} from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 import { decodePng, encodeCroppedPng, type DecodedPng } from './story-sprite-atlas';
 
@@ -15,12 +21,14 @@ export type BattleStageMode = 'sd' | 'card';
 
 export interface BattleStageSettings {
   battleStageMode: BattleStageMode;
+  skipMagiaInAuto: boolean;
 }
 
 export function normalizeBattleStageSettings(raw: unknown): BattleStageSettings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const mode = obj.battleStageMode === 'card' ? 'card' : 'sd';
-  return { battleStageMode: mode };
+  const skipMagiaInAuto = obj.skipMagiaInAuto === true;
+  return { battleStageMode: mode, skipMagiaInAuto };
 }
 
 export class BattleStageSettingsStore {
@@ -33,12 +41,12 @@ export class BattleStageSettingsStore {
   public read(): BattleStageSettings {
     try {
       if (!fs.existsSync(this.filePath)) {
-        return { battleStageMode: 'sd' };
+        return { battleStageMode: 'sd', skipMagiaInAuto: false };
       }
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Record<string, unknown>;
       return normalizeBattleStageSettings(raw);
     } catch {
-      return { battleStageMode: 'sd' };
+      return { battleStageMode: 'sd', skipMagiaInAuto: false };
     }
   }
 
@@ -54,6 +62,7 @@ export class BattleStageSettingsStore {
     }
     const next = normalizeBattleStageSettings({ ...existing, ...patch });
     existing.battleStageMode = next.battleStageMode;
+    existing.skipMagiaInAuto = next.skipMagiaInAuto;
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
       const tmp = `${this.filePath}.tmp.${process.pid}.${Date.now()}`;
@@ -76,10 +85,12 @@ export interface BattleApiResponse {
 export interface BattleApiHandlerOptions {
   readonly rendererDir: string;
   readonly resolver: AssetResolver;
+  readonly mediaDecoder?: MediaDecoderService;
 }
 
 export interface BattleApiHandler {
   handle(pathname: string, searchParams: URLSearchParams): BattleApiResponse | null;
+  handleAsync(pathname: string, searchParams: URLSearchParams): Promise<BattleApiResponse | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -202,15 +213,31 @@ const QUEST_UI_ATLASES: readonly QuestAtlasSource[] = [
 ];
 
 const MINI_ARMATURE_LRU_LIMIT = 64;
-const ALLOWED_MINI_TEXTURE_PREFIXES = ['resource/image_native/mini/', 'package/quest/'] as const;
+const SCENE_ARMATURE_LRU_LIMIT = 32;
+const ALLOWED_MINI_TEXTURE_PREFIXES = [
+  'resource/image_native/mini/',
+  'package/quest/',
+  'package/evolution/',
+  'package/memoria/',
+  'resource/image_native/scene/gacha_v2/',
+] as const;
+const ALLOWED_SCENE_ARMATURE_PREFIXES = [
+  'package/quest/',
+  'package/evolution/',
+  'package/memoria/',
+  'resource/image_native/scene/gacha_v2/',
+] as const;
 
 export function createBattleApiHandler(options: BattleApiHandlerOptions): BattleApiHandler {
   const rendererDir = path.resolve(options.rendererDir);
   const resolver = options.resolver;
+  const mediaDecoder = options.mediaDecoder;
 
   const bgCache = new Map<string, BattleApiResponse>();
   const uiSpriteCache = new Map<string, Buffer>();
   const miniArmatureCache = new Map<string, BattleApiResponse>();
+  const skillArmatureCache = new Map<string, BattleApiResponse>();
+  const sceneArmatureCache = new Map<string, BattleApiResponse>();
   const uiAtlasStates = QUEST_UI_ATLASES.map((spec) => ({
     spec,
     loaded: false,
@@ -236,15 +263,441 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     return null;
   }
 
-  function cacheMiniArmature(key: string, resp: BattleApiResponse): BattleApiResponse {
-    if (miniArmatureCache.has(key)) {
-      miniArmatureCache.delete(key);
-    } else if (miniArmatureCache.size >= MINI_ARMATURE_LRU_LIMIT) {
-      const oldest = miniArmatureCache.keys().next().value;
-      if (oldest !== undefined) miniArmatureCache.delete(oldest);
+  function cacheLru(
+    map: Map<string, BattleApiResponse>,
+    limit: number,
+    key: string,
+    resp: BattleApiResponse
+  ): BattleApiResponse {
+    if (map.has(key)) {
+      map.delete(key);
+    } else if (map.size >= limit) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
     }
-    miniArmatureCache.set(key, resp);
+    map.set(key, resp);
     return resp;
+  }
+
+  function cacheMiniArmature(key: string, resp: BattleApiResponse): BattleApiResponse {
+    return cacheLru(miniArmatureCache, MINI_ARMATURE_LRU_LIMIT, key, resp);
+  }
+
+  function loadArmatureAtlasesAndParticles(
+    exportJson: Record<string, unknown>,
+    foundDir: string,
+    fallbackDirs: readonly string[],
+    defaultStem?: string
+  ): {
+    atlases: Array<{
+      plist: string;
+      texturePath: string;
+      textureUrl: string;
+      frames: Record<string, SpriteFrameRect>;
+    }>;
+    particles: Record<
+      string,
+      {
+        config: unknown;
+        textureDataUrl: string | null;
+        textureUrl: string | null;
+      }
+    >;
+  } {
+    const hasExplicitPlists = Array.isArray(exportJson.config_file_path);
+    const rawPlistList = hasExplicitPlists
+      ? (exportJson.config_file_path as unknown[]).map((v) => String(v || '').trim()).filter(Boolean)
+      : [];
+    const rawPngList = Array.isArray(exportJson.config_png_path)
+      ? (exportJson.config_png_path as unknown[]).map((v) => String(v || '').trim())
+      : [];
+
+    const plistCandidates =
+      rawPlistList.length > 0 ? rawPlistList : !hasExplicitPlists && defaultStem ? [`${defaultStem}0.plist`] : [];
+
+    const searchDirs = [foundDir, ...fallbackDirs.filter((d) => d !== foundDir)];
+    const atlases: Array<{
+      plist: string;
+      texturePath: string;
+      textureUrl: string;
+      frames: Record<string, SpriteFrameRect>;
+    }> = [];
+    const particlePlistNames = new Set<string>();
+
+    for (let i = 0; i < plistCandidates.length; i++) {
+      const pName = path.posix.basename(plistCandidates[i]);
+      if (!pName.endsWith('.plist')) continue;
+      let pHit: { path: string; text: string } | null = null;
+      for (const dir of searchDirs) {
+        pHit = readNativeTextMaybeGz(`${dir}/${pName}`);
+        if (pHit) break;
+      }
+      if (!pHit) continue;
+      const parsedAtlas = parseCocosPlist(pHit.text);
+      if (parsedAtlas.frames.size === 0) {
+        particlePlistNames.add(pName);
+        continue;
+      }
+
+      const pngBase = path.posix.basename(
+        parsedAtlas.textureFileName || rawPngList[i] || pName.replace(/\.plist$/i, '.png')
+      );
+      const texPath =
+        searchDirs.map((d) => `${d}/${pngBase}`).find((c) => resolver.hasNativeResource(c)) ||
+        `${foundDir}/${pngBase}`;
+      const framesObj: Record<string, SpriteFrameRect> = {};
+      for (const [k, v] of parsedAtlas.frames.entries()) {
+        framesObj[k] = v;
+      }
+      atlases.push({
+        plist: pName,
+        texturePath: texPath,
+        textureUrl: `/_battle/api/mini-texture?path=${encodeURIComponent(texPath)}`,
+        frames: framesObj,
+      });
+    }
+
+    // Collect particle plists referenced directly by displayType === 2 bones
+    const armList = Array.isArray(exportJson.armature_data) ? exportJson.armature_data : [];
+    for (const arm of armList) {
+      const bones = arm && typeof arm === 'object' && Array.isArray((arm as Record<string, unknown>).bone_data)
+        ? ((arm as Record<string, unknown>).bone_data as Array<Record<string, unknown>>)
+        : [];
+      for (const bone of bones) {
+        const dds = Array.isArray(bone.display_data) ? (bone.display_data as Array<Record<string, unknown>>) : [];
+        for (const dd of dds) {
+          if (dd && dd.displayType === 2 && typeof dd.plist === 'string' && dd.plist.trim()) {
+            particlePlistNames.add(path.posix.basename(dd.plist.trim()));
+          }
+        }
+      }
+    }
+
+    const particles: Record<
+      string,
+      { config: unknown; textureDataUrl: string | null; textureUrl: string | null }
+    > = {};
+    for (const pName of particlePlistNames) {
+      let pHit: { path: string; text: string } | null = null;
+      for (const dir of searchDirs) {
+        pHit = readNativeTextMaybeGz(`${dir}/${pName}`);
+        if (pHit) break;
+      }
+      if (!pHit) continue;
+      const parsedParticle = parseCocosParticlePlist(pHit.text);
+      if (!parsedParticle) continue;
+      const textureDataUrl = parsedParticle.texturePng
+        ? `data:image/png;base64,${parsedParticle.texturePng.toString('base64')}`
+        : null;
+      const texName = parsedParticle.config.textureFileName
+        ? path.posix.basename(parsedParticle.config.textureFileName)
+        : '';
+      let textureUrl: string | null = null;
+      if (!textureDataUrl && texName) {
+        const foundTex = searchDirs.map((d) => `${d}/${texName}`).find((c) => resolver.hasNativeResource(c));
+        if (foundTex) {
+          textureUrl = `/_battle/api/mini-texture?path=${encodeURIComponent(foundTex)}`;
+        }
+      }
+      particles[pName] = {
+        config: parsedParticle.config,
+        textureDataUrl,
+        textureUrl,
+      };
+    }
+
+    return { atlases, particles };
+  }
+
+  function resolveSkillArmature(
+    rawMiniId: string,
+    rawKind: string,
+    rawSide: string,
+    rawSkip: string
+  ): BattleApiResponse {
+    const kind = rawKind.trim().toLowerCase() === 'd' ? 'd' : 'm';
+    const side = rawSide.trim().toLowerCase() === 'l' ? 'l' : 'r';
+    const skip = rawSkip.trim() === '1' || rawSkip.trim().toLowerCase() === 'true';
+    const miniId = skip ? 'skip' : sanitizeId(rawMiniId);
+
+    if (!skip && !miniId) {
+      return jsonResp(200, {
+        ok: false,
+        errorCode: 'invalid_skill_mini_id',
+        miniId: rawMiniId,
+        kind,
+        side,
+        skip,
+      });
+    }
+
+    const cacheKey = `${miniId}|${kind}|${side}|${skip ? 1 : 0}`;
+    const cached = skillArmatureCache.get(cacheKey);
+    if (cached) {
+      skillArmatureCache.delete(cacheKey);
+      skillArmatureCache.set(cacheKey, cached);
+      return cached;
+    }
+
+    const dirs = ['resource/image_native/mini/anime_v2', 'resource/image_native/mini/anime'];
+    const trySides: Array<{ s: 'r' | 'l'; mirrorX: boolean }> =
+      side === 'l'
+        ? [
+            { s: 'l', mirrorX: false },
+            { s: 'r', mirrorX: true },
+          ]
+        : [
+            { s: 'r', mirrorX: false },
+            { s: 'l', mirrorX: true },
+          ];
+
+    let foundDir = '';
+    let foundStem = '';
+    let foundPath = '';
+    let foundMirrorX = false;
+    let exportJsonText = '';
+
+    outer: for (const attempt of trySides) {
+      const stem = skip ? `mini_skip_${kind}_${attempt.s}` : `mini_${miniId}_${kind}_${attempt.s}`;
+      for (const dir of dirs) {
+        const hit = readNativeTextMaybeGz(`${dir}/${stem}.ExportJson`);
+        if (hit) {
+          foundDir = dir;
+          foundStem = stem;
+          foundPath = hit.path;
+          foundMirrorX = attempt.mirrorX;
+          exportJsonText = hit.text;
+          break outer;
+        }
+      }
+    }
+
+    if (!exportJsonText) {
+      return cacheLru(
+        skillArmatureCache,
+        MINI_ARMATURE_LRU_LIMIT,
+        cacheKey,
+        jsonResp(200, {
+          ok: false,
+          errorCode: 'skill_armature_not_found',
+          miniId,
+          kind,
+          side,
+          skip,
+        })
+      );
+    }
+
+    let exportJson: Record<string, unknown>;
+    try {
+      exportJson = JSON.parse(exportJsonText) as Record<string, unknown>;
+    } catch (err) {
+      return jsonResp(200, {
+        ok: false,
+        errorCode: 'skill_armature_parse_failed',
+        miniId,
+        kind,
+        side,
+        skip,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    const { atlases, particles } = loadArmatureAtlasesAndParticles(exportJson, foundDir, dirs, foundStem);
+
+    const vfxjHit =
+      readNativeTextMaybeGz(`${foundDir}/${foundStem}.vfxj`) ||
+      readNativeTextMaybeGz(`resource/image_native/mini/anime_v2/${foundStem}.vfxj`) ||
+      readNativeTextMaybeGz(`resource/image_native/mini/anime/${foundStem}.vfxj`);
+    let vfxjSpec = null;
+    if (vfxjHit) {
+      try {
+        vfxjSpec = parseVfxj(vfxjHit.text);
+      } catch {
+        vfxjSpec = null;
+      }
+    }
+
+    const resp = jsonResp(200, {
+      ok: true,
+      miniId,
+      kind,
+      side,
+      skip,
+      resolvedStem: foundStem,
+      sourcePath: foundPath,
+      mirrorX: foundMirrorX,
+      exportJson,
+      atlases,
+      particles,
+      vfxj: vfxjSpec,
+    });
+    return cacheLru(skillArmatureCache, MINI_ARMATURE_LRU_LIMIT, cacheKey, resp);
+  }
+
+  function resolveSceneArmature(rawPath: string): BattleApiResponse {
+    const clean = sanitizeToken(rawPath);
+    if (!clean) {
+      return jsonResp(200, { ok: false, errorCode: 'invalid_scene_armature_path', path: rawPath });
+    }
+    const allowed = ALLOWED_SCENE_ARMATURE_PREFIXES.some((prefix) => clean.startsWith(prefix));
+    if (!allowed || !/\.ExportJson(\.gz)?$/i.test(clean)) {
+      return jsonResp(200, { ok: false, errorCode: 'disallowed_scene_armature_path', path: clean });
+    }
+
+    const normalizedBase = clean.replace(/\.gz$/i, '');
+    const cached = sceneArmatureCache.get(normalizedBase);
+    if (cached) {
+      sceneArmatureCache.delete(normalizedBase);
+      sceneArmatureCache.set(normalizedBase, cached);
+      return cached;
+    }
+
+    const hit = readNativeTextMaybeGz(normalizedBase);
+    if (!hit) {
+      return cacheLru(
+        sceneArmatureCache,
+        SCENE_ARMATURE_LRU_LIMIT,
+        normalizedBase,
+        jsonResp(200, { ok: false, errorCode: 'scene_armature_not_found', path: clean })
+      );
+    }
+
+    let exportJson: Record<string, unknown>;
+    try {
+      exportJson = JSON.parse(hit.text) as Record<string, unknown>;
+    } catch (err) {
+      return jsonResp(200, {
+        ok: false,
+        errorCode: 'scene_armature_parse_failed',
+        path: clean,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    const foundDir = path.posix.dirname(normalizedBase);
+    const foundStem = path.posix.basename(normalizedBase, '.ExportJson');
+    const { atlases, particles } = loadArmatureAtlasesAndParticles(exportJson, foundDir, [], foundStem);
+
+    const resp = jsonResp(200, {
+      ok: true,
+      path: clean,
+      sourcePath: hit.path,
+      resolvedStem: foundStem,
+      exportJson,
+      atlases,
+      particles,
+    });
+    return cacheLru(sceneArmatureCache, SCENE_ARMATURE_LRU_LIMIT, normalizedBase, resp);
+  }
+
+  async function resolveSkillMovie(
+    rawMiniId: string,
+    rawKind: string,
+    rawSide: string
+  ): Promise<BattleApiResponse> {
+    const miniId = sanitizeId(rawMiniId);
+    const kind = rawKind.trim().toLowerCase() === 'd' ? 'd' : 'm';
+    const side = rawSide.trim().toLowerCase() === 'l' ? 'l' : 'r';
+    if (!miniId) {
+      return jsonResp(200, {
+        ok: false,
+        errorCode: 'invalid_skill_movie_mini_id',
+        miniId: rawMiniId,
+        kind,
+        side,
+      });
+    }
+
+    const trySides: Array<{ s: 'r' | 'l'; mirrorX: boolean }> =
+      side === 'l'
+        ? [
+            { s: 'l', mirrorX: false },
+            { s: 'r', mirrorX: true },
+          ]
+        : [{ s: 'r', mirrorX: false }];
+
+    let discoveredPaths: string[] = [];
+    let resolvedSide: 'r' | 'l' = side;
+    let mirrorX = false;
+
+    for (const attempt of trySides) {
+      const stem = `resource/image_native/mini/movie/movie_${miniId}_${kind}_${attempt.s}`;
+      const mainPath = `${stem}.usm`;
+      const parts: string[] = [];
+      if (resolver.hasNativeResource(mainPath)) {
+        parts.push(mainPath);
+      }
+      for (let idx = 1; idx <= 8; idx++) {
+        const p = `${stem}_${idx}.usm`;
+        if (resolver.hasNativeResource(p)) {
+          parts.push(p);
+        } else if (idx > 1 || parts.length > 0) {
+          break;
+        }
+      }
+      if (parts.length > 0) {
+        discoveredPaths = parts;
+        resolvedSide = attempt.s;
+        mirrorX = attempt.mirrorX;
+        break;
+      }
+    }
+
+    if (discoveredPaths.length === 0) {
+      return jsonResp(200, {
+        ok: false,
+        errorCode: 'skill_movie_not_found',
+        miniId,
+        kind,
+        side,
+      });
+    }
+
+    if (!mediaDecoder) {
+      return jsonResp(200, {
+        ok: false,
+        errorCode: 'media_decoder_unavailable',
+        miniId,
+        kind,
+        side: resolvedSide,
+        mirrorX,
+        discoveredPaths,
+      });
+    }
+
+    const parts: Array<{ url: string; mime: string; hasCuePoint: boolean; sourcePath: string }> = [];
+    for (const relPath of discoveredPaths) {
+      const dec = await mediaDecoder.decodeMovie(relPath);
+      if (dec && dec.ok) {
+        parts.push({
+          url: `/_media/file/${dec.cacheRelPath}`,
+          mime: dec.mime,
+          hasCuePoint: dec.hasCuePoint,
+          sourcePath: dec.sourcePath,
+        });
+      }
+    }
+
+    if (parts.length === 0) {
+      return jsonResp(200, {
+        ok: false,
+        errorCode: 'skill_movie_decode_failed',
+        miniId,
+        kind,
+        side: resolvedSide,
+        mirrorX,
+      });
+    }
+
+    return jsonResp(200, {
+      ok: true,
+      miniId,
+      kind,
+      side: resolvedSide,
+      mirrorX,
+      parts,
+    });
   }
 
   function resolveMiniTexture(rawPath: string): BattleApiResponse | null {
@@ -756,6 +1209,19 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       return resolveMiniArmature(searchParams.get('miniId') || '', searchParams.get('side') || 'r');
     }
 
+    if (pathname === '/_battle/api/skill-armature') {
+      return resolveSkillArmature(
+        searchParams.get('miniId') || '',
+        searchParams.get('kind') || 'm',
+        searchParams.get('side') || 'r',
+        searchParams.get('skip') || '0'
+      );
+    }
+
+    if (pathname === '/_battle/api/scene-armature') {
+      return resolveSceneArmature(searchParams.get('path') || '');
+    }
+
     if (pathname === '/_battle/api/mini-texture') {
       const texHit = resolveMiniTexture(searchParams.get('path') || '');
       if (!texHit) {
@@ -864,5 +1330,19 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     return jsonResp(404, { ok: false, errorCode: 'unknown_battle_api', pathname });
   }
 
-  return { handle };
+  async function handleAsync(
+    pathname: string,
+    searchParams: URLSearchParams
+  ): Promise<BattleApiResponse | null> {
+    if (pathname === '/_battle/api/skill-movie') {
+      return resolveSkillMovie(
+        searchParams.get('miniId') || '',
+        searchParams.get('kind') || 'm',
+        searchParams.get('side') || 'r'
+      );
+    }
+    return handle(pathname, searchParams);
+  }
+
+  return { handle, handleAsync };
 }

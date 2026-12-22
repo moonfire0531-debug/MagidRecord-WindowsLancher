@@ -234,14 +234,122 @@ test('/_battle/armature-core.bundle.js, /_battle/api/mini-armature & mini-textur
   );
   assert.equal(blockedTex.status, 404);
 
-  // 7. BattleStageSettingsStore persists battleStageMode ('sd' | 'card')
+  // 7. BattleStageSettingsStore persists battleStageMode ('sd' | 'card') & skipMagiaInAuto
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'magia-battle-stage-cfg-'));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const settingsFile = path.join(tmpDir, 'desktop-settings.json');
   const cfgStore = new BattleStageSettingsStore(settingsFile);
   assert.equal(cfgStore.read().battleStageMode, 'sd');
-  assert.equal(cfgStore.update({ battleStageMode: 'card' }).battleStageMode, 'card');
+  assert.equal(cfgStore.read().skipMagiaInAuto, false);
+  assert.equal(cfgStore.update({ battleStageMode: 'card', skipMagiaInAuto: true }).battleStageMode, 'card');
   assert.equal(cfgStore.read().battleStageMode, 'card');
-  assert.equal(cfgStore.update({ battleStageMode: 'sd' }).battleStageMode, 'sd');
+  assert.equal(cfgStore.read().skipMagiaInAuto, true);
+  assert.equal(cfgStore.update({ battleStageMode: 'sd', skipMagiaInAuto: false }).skipMagiaInAuto, false);
   assert.equal(cfgStore.read().battleStageMode, 'sd');
+  assert.equal(cfgStore.read().skipMagiaInAuto, false);
+});
+
+test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/scene-armature', async (t) => {
+  const { MediaDecoderService } = require('@magia/media-runtime');
+  const resolver = createAssetResolver({ runtimeAssetsDir: RUNTIME_ASSETS });
+  t.after(() => resolver.close());
+
+  const tmpCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'magia-m5b-media-cache-'));
+  t.after(() => fs.rmSync(tmpCacheDir, { recursive: true, force: true }));
+  const mediaDecoder = new MediaDecoderService({
+    resolver,
+    cacheDir: tmpCacheDir,
+    vgmstreamPath: path.join(REPO_ROOT, 'tools', 'bin', 'vgmstream', 'vgmstream-cli.exe'),
+  });
+
+  const api = createBattleApiHandler({ rendererDir: RENDERER_DIR, resolver, mediaDecoder });
+
+  // 1. skill-armature: normal 100100 m & d
+  const m1001 = JSON.parse(
+    api.handle('/_battle/api/skill-armature', new URLSearchParams('miniId=100100&kind=m&side=r')).body.toString('utf8')
+  );
+  assert.equal(m1001.ok, true);
+  assert.equal(m1001.resolvedStem, 'mini_100100_m_r');
+  assert.equal(m1001.mirrorX, false);
+  assert.ok(Array.isArray(m1001.atlases) && m1001.atlases.length >= 1);
+
+  const d1001 = JSON.parse(
+    api.handle('/_battle/api/skill-armature', new URLSearchParams('miniId=100100&kind=d&side=r')).body.toString('utf8')
+  );
+  assert.equal(d1001.ok, true);
+  assert.equal(d1001.resolvedStem, 'mini_100100_d_r');
+
+  // 2. skill-armature: .gz 130200 m
+  const m1302 = JSON.parse(
+    api.handle('/_battle/api/skill-armature', new URLSearchParams('miniId=130200&kind=m&side=r')).body.toString('utf8')
+  );
+  assert.equal(m1302.ok, true);
+  assert.ok(String(m1302.sourcePath).endsWith('.ExportJson.gz'));
+
+  // 3. skill-armature: skip=1 (mini_skip_m_r & enemy mirror mini_skip_d_l -> mini_skip_d_r)
+  const skipM = JSON.parse(
+    api.handle('/_battle/api/skill-armature', new URLSearchParams('miniId=100100&kind=m&side=r&skip=1')).body.toString('utf8')
+  );
+  assert.equal(skipM.ok, true);
+  assert.equal(skipM.skip, true);
+  assert.equal(skipM.resolvedStem, 'mini_skip_m_r');
+
+  const skipDL = JSON.parse(
+    api.handle('/_battle/api/skill-armature', new URLSearchParams('miniId=100100&kind=d&side=l&skip=1')).body.toString('utf8')
+  );
+  assert.equal(skipDL.ok, true);
+  assert.ok(skipDL.resolvedStem === 'mini_skip_d_l' || skipDL.resolvedStem === 'mini_skip_d_r');
+
+  // 4. skill-armature: enemy _l -> _r mirrorX: true & missing returns HTTP 200 { ok: false }
+  const m1001L = JSON.parse(
+    api.handle('/_battle/api/skill-armature', new URLSearchParams('miniId=100100&kind=m&side=l')).body.toString('utf8')
+  );
+  assert.equal(m1001L.ok, true);
+  assert.equal(m1001L.mirrorX, true);
+  assert.equal(m1001L.resolvedStem, 'mini_100100_m_r');
+
+  const missSkill = api.handle('/_battle/api/skill-armature', new URLSearchParams('miniId=999999&kind=m&side=r'));
+  assert.equal(missSkill.status, 200);
+  assert.equal(JSON.parse(missSkill.body.toString('utf8')).ok, false);
+
+  // 5. skill-movie: real 130200 m .usm decoded to WebM + missing 100100 m returns HTTP 200 { ok: false }
+  const movie1302Res = await api.handleAsync('/_battle/api/skill-movie', new URLSearchParams('miniId=130200&kind=m&side=r'));
+  assert.equal(movie1302Res.status, 200);
+  const movie1302 = JSON.parse(movie1302Res.body.toString('utf8'));
+  assert.equal(movie1302.ok, true);
+  assert.equal(movie1302.mirrorX, false);
+  assert.ok(Array.isArray(movie1302.parts) && movie1302.parts.length >= 1);
+  assert.ok(movie1302.parts[0].url.startsWith('/_media/file/'));
+
+  const movieMissRes = await api.handleAsync('/_battle/api/skill-movie', new URLSearchParams('miniId=100100&kind=m&side=r'));
+  assert.equal(movieMissRes.status, 200);
+  assert.equal(JSON.parse(movieMissRes.body.toString('utf8')).ok, false);
+
+  // 6. scene-armature: web_ef_reality_up, web_ef_memoria, Gacha.ExportJson.gz, and whitelist guard
+  const evoScene = JSON.parse(
+    api.handle('/_battle/api/scene-armature', new URLSearchParams('path=package/evolution/web_ef_reality_up.ExportJson')).body.toString('utf8')
+  );
+  assert.equal(evoScene.ok, true);
+  assert.ok(evoScene.atlases.length >= 1);
+  assert.ok(Object.keys(evoScene.particles).length >= 1);
+
+  const memScene = JSON.parse(
+    api.handle('/_battle/api/scene-armature', new URLSearchParams('path=package/memoria/web_ef_memoria.ExportJson')).body.toString('utf8')
+  );
+  assert.equal(memScene.ok, true);
+  assert.ok(memScene.atlases.length >= 1);
+  assert.ok(Object.keys(memScene.particles).length >= 1);
+
+  const gachaScene = JSON.parse(
+    api.handle('/_battle/api/scene-armature', new URLSearchParams('path=resource/image_native/scene/gacha_v2/Gacha.ExportJson.gz')).body.toString('utf8')
+  );
+  assert.equal(gachaScene.ok, true);
+  assert.ok(gachaScene.atlases.length >= 1);
+
+  const blockedScene = api.handle(
+    '/_battle/api/scene-armature',
+    new URLSearchParams('path=resource/image_native/bg/web/web_0015.ExportJson')
+  );
+  assert.equal(blockedScene.status, 200);
+  assert.equal(JSON.parse(blockedScene.body.toString('utf8')).ok, false);
 });

@@ -82,6 +82,49 @@
     C_COMBO_PLUS: 'Charge+层',
   };
 
+  // Exact SeNumberTable mapping for battle presentation spec §6.3 SE indices
+  const BATTLE_SE_BY_INDEX = {
+    46: '2001', // wave / title banner
+    52: '2008', // Combo trigger
+    53: '2010', // Charge +1
+    54: '2011', // Charge release
+    57: '2015', // Boss warning
+    68: '3003', // Girl active skill
+    69: '3004', // Connect start
+    70: '3005', // Magia cut-in
+    71: '3006', // Magia white flash release
+    76: '3103', // Enemy/witch skill
+    78: '3202', // Resurrect
+    79: '3203', // Dead buff
+    80: '3204', // Dead debuff
+  };
+
+  // Exact `QbDef::IndicateType` (0..11) badges per M4_BATTLE_PRESENTATION_SPEC.md §6.4
+  const INDICATE_TYPE_META = {
+    0: { badge: '异常', cls: 'debuff' },
+    1: { badge: '起手', cls: 'atk' },
+    2: { badge: '防御', cls: 'def' },
+    3: { badge: '命中', cls: 'atk' },
+    4: { badge: '受击', cls: 'def' },
+    5: { badge: '亡语+', cls: 'buff' },
+    6: { badge: '亡语-', cls: 'debuff' },
+    7: { badge: '反击', cls: 'atk' },
+    8: { badge: '反击无效', cls: 'def' },
+    9: { badge: '追击', cls: 'atk' },
+    10: { badge: 'COMBO', cls: 'combo' },
+    11: { badge: '反射', cls: 'buff' },
+  };
+
+  const CUTIN_COLOR_MAP = {
+    red: '#ff4b5c',
+    blue: '#3b9eff',
+    green: '#38c76b',
+    light: '#ffda57',
+    dark: '#a962ff',
+    void: '#b0b8cc',
+    default: '#f497d8',
+  };
+
   // Exact 287 SeNumberTable entries supported by magireco.acb (avoids 404 console noise for unknown SE IDs)
   const KNOWN_BATTLE_SE_SET = new Set([
     1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1101, 1102, 1103, 1104, 1105, 1106, 1111, 1121, 1122,
@@ -213,12 +256,13 @@
       // Mirror scripted battle state (1005)
       this.mirrorState = null;
 
-      // Stage 2A SD Armature & VFX state (M5.1)
+      // Stage 2A/2B SD Armature, VFX & Skill Director state (M5.1 + M5.2)
       const persistedCfg =
         root.MagiaDesktop && typeof root.MagiaDesktop.getBattleStageConfig === 'function'
           ? root.MagiaDesktop.getBattleStageConfig()
-          : { battleStageMode: 'sd' };
+          : { battleStageMode: 'sd', skipMagiaInAuto: false };
       this.stageMode = persistedCfg && persistedCfg.battleStageMode === 'card' ? 'card' : 'sd';
+      this.skipMagiaInAuto = Boolean(persistedCfg && persistedCfg.skipMagiaInAuto);
       this.battleClock =
         root.MagiaArmatureCore && typeof root.MagiaArmatureCore.BattleClock === 'function'
           ? new root.MagiaArmatureCore.BattleClock()
@@ -232,6 +276,15 @@
       this.sdLoadedUids = new Set();
       this.sdFallbackUids = new Set();
       this.activeTicketPlayback = null;
+      this.activeSkillDirector = null;
+      this.skillMovieState = {
+        active: false,
+        mirrorX: false,
+        queue: [],
+        resolveDone: null,
+        skipped: false,
+      };
+      this.lastVoiceNumByUid = new Map();
       this._rafId = 0;
       this._watchdogTimer = 0;
       this._lastTickMs = 0;
@@ -240,6 +293,7 @@
         active: false,
         mode: null,
         stageMode: this.stageMode,
+        skipMagiaInAuto: this.skipMagiaInAuto,
         questId: null,
         waveIndex: 0,
         totalWaves: 0,
@@ -262,6 +316,14 @@
         armatureFramesRendered: 0,
         frameEventsProcessed: 0,
         vfxTriggeredCount: 0,
+        magiaDirectorRuns: 0,
+        doppelDirectorRuns: 0,
+        skillMoviePlayedCount: 0,
+        skillMovieSkipCount: 0,
+        connectCutinCount: 0,
+        comboBannerCount: 0,
+        indicateCutinCount: 0,
+        bgmDuckingActive: false,
       };
 
       this._buildDom();
@@ -291,6 +353,7 @@
         '  <div class="battle-top-right">' +
         '    <button id="battleSkipPrologueBtn" type="button" class="battle-ctrl-btn danger hidden">跳过序章战斗</button>' +
         '    <button id="battleViewToggleBtn" type="button" class="battle-ctrl-btn" title="切换 SD 骨骼 / 精简卡片视图 (V)">SD 骨骼</button>' +
+        '    <button id="battleSkipMagiaBtn" type="button" class="battle-ctrl-btn" title="切换 Auto 模式下是否使用轻量必杀过场">Auto必杀</button>' +
         '    <button id="battleSkillDrawerBtn" type="button" class="battle-ctrl-btn">主动技能</button>' +
         '    <button id="battleAutoBtn" type="button" class="battle-ctrl-btn" title="切换自动战斗 (A / Space)">AUTO</button>' +
         '    <button id="battleSpeedBtn" type="button" class="battle-ctrl-btn" title="切换倍速 (S)">1x</button>' +
@@ -313,7 +376,14 @@
         '</section>' +
         '<section id="battleMirrorEl" class="battle-mirror-stage hidden"></section>' +
         '<svg id="battleFxSvg" class="battle-fx-svg" viewBox="0 0 1024 576"></svg>' +
+        '<div id="battleIndicateLayer" class="battle-indicate-layer"></div>' +
         '<div id="battlePopupsLayer" class="battle-popups-layer"></div>' +
+        '<div id="battleCutinLayer" class="battle-cutin-layer hidden"></div>' +
+        '<div id="battleSkillMovieOverlay" class="battle-skill-movie-overlay hidden">' +
+        '  <video id="battleSkillMovieVideo" class="battle-skill-movie-video" playsinline></video>' +
+        '  <canvas id="battleSkillMovieFreeze" class="battle-skill-movie-freeze hidden" width="1024" height="576"></canvas>' +
+        '  <div class="battle-skill-movie-skip-hint">点击任意处跳过必杀演出</div>' +
+        '</div>' +
         '<div id="battleBannerEl" class="battle-banner hidden"></div>' +
         '<section id="battleBottomDeck" class="battle-bottom-deck">' +
         '  <div class="battle-deck-top-row">' +
@@ -345,6 +415,7 @@
         modePill: this.rootEl.querySelector('#battleModePill'),
         skipPrologueBtn: this.rootEl.querySelector('#battleSkipPrologueBtn'),
         viewToggleBtn: this.rootEl.querySelector('#battleViewToggleBtn'),
+        skipMagiaBtn: this.rootEl.querySelector('#battleSkipMagiaBtn'),
         skillDrawerBtn: this.rootEl.querySelector('#battleSkillDrawerBtn'),
         autoBtn: this.rootEl.querySelector('#battleAutoBtn'),
         speedBtn: this.rootEl.querySelector('#battleSpeedBtn'),
@@ -359,7 +430,12 @@
         playerCountLabel: this.rootEl.querySelector('#battlePlayerCountLabel'),
         mirrorEl: this.rootEl.querySelector('#battleMirrorEl'),
         fxSvg: this.rootEl.querySelector('#battleFxSvg'),
+        indicateLayer: this.rootEl.querySelector('#battleIndicateLayer'),
         popupsLayer: this.rootEl.querySelector('#battlePopupsLayer'),
+        cutinLayer: this.rootEl.querySelector('#battleCutinLayer'),
+        skillMovieOverlay: this.rootEl.querySelector('#battleSkillMovieOverlay'),
+        skillMovieVideo: this.rootEl.querySelector('#battleSkillMovieVideo'),
+        skillMovieFreeze: this.rootEl.querySelector('#battleSkillMovieFreeze'),
         banner: this.rootEl.querySelector('#battleBannerEl'),
         bottomDeck: this.rootEl.querySelector('#battleBottomDeck'),
         magiaBar: this.rootEl.querySelector('#battleMagiaBar'),
@@ -378,6 +454,30 @@
       this.els.speedBtn.addEventListener('click', () => this.cycleSpeed());
       this.els.pauseBtn.addEventListener('click', () => this.togglePauseModal());
       this.els.viewToggleBtn.addEventListener('click', () => this.toggleStageMode());
+      if (this.els.skipMagiaBtn) {
+        this.els.skipMagiaBtn.addEventListener('click', () => this.toggleSkipMagiaInAuto());
+      }
+      if (this.els.skillMovieOverlay) {
+        this.els.skillMovieOverlay.addEventListener('pointerup', (e) => {
+          e.stopPropagation();
+          this.skipActiveSkillPresentation();
+        });
+      }
+      if (this.els.cutinLayer) {
+        this.els.cutinLayer.addEventListener('pointerup', (e) => {
+          if (this.activeSkillDirector) {
+            e.stopPropagation();
+            this.skipActiveSkillPresentation();
+          }
+        });
+      }
+      if (this.els.sdStage) {
+        this.els.sdStage.addEventListener('pointerup', () => {
+          if (this.activeSkillDirector && this.activeSkillDirector.allowTapSkip) {
+            this.skipActiveSkillPresentation();
+          }
+        });
+      }
       this.els.skillDrawerBtn.addEventListener('click', () => this.toggleSkillDrawer());
       this.els.skillDrawerCloseBtn.addEventListener('click', () => this.closeSkillDrawer());
       this.els.undoBtn.addEventListener('click', () => this.cancelLastDisc());
@@ -514,14 +614,48 @@
           },
           onVoice: (cmd, ctx) => {
             const av = ctx && ctx.avatar;
-            if (!av || !cmd.voiceId || !this.mediaRuntime || typeof this.mediaRuntime.playVoice !== 'function') return;
-            const unit = this._findUnitByUniqueId(av.uniqueId);
-            if (!unit || !unit.charId) return;
+            if (!cmd.voiceId || !this.mediaRuntime || typeof this.mediaRuntime.playVoice !== 'function') return;
+            const unit = av ? this._findUnitByUniqueId(av.uniqueId) : this.activeSkillDirector && this.activeSkillDirector.unit;
+            const charId = cmd.voiceCharId || (unit && unit.charId) || 0;
+            if (!charId) return;
             const pad = String(cmd.voiceId).padStart(2, '0');
-            const vName = `vo_char_${unit.charId}_00_${pad}`;
+            const vName = `vo_char_${charId}_00_${pad}`;
             if (root.MagiaDesktop && root.MagiaDesktop.hasVoice && root.MagiaDesktop.hasVoice(vName)) {
               void this.mediaRuntime.playVoice(vName);
             }
+          },
+          onCutIn: (cmd, ctx) => {
+            const dir = this.activeSkillDirector;
+            const av = ctx && ctx.avatar;
+            const unit = (dir && dir.unit) || (av && this._findUnitByUniqueId(av.uniqueId));
+            this._showSkillCutin(
+              unit,
+              (dir && dir.skillName) || '',
+              (dir && dir.kind) || 'm',
+              cmd.cutInType || cmd.name || 'default'
+            );
+            this._playSeSafe(BATTLE_SE_BY_INDEX[70]);
+          },
+          onNameAnime: () => {
+            const dir = this.activeSkillDirector;
+            if (!dir) return;
+            this._showSkillNameBanner(dir.unit, dir.skillName, dir.kind);
+            if (dir.skillAsset && this.armatureRenderer) {
+              const nameClip = dir.side === 'l' ? 'name_l' : 'name_r';
+              if (dir.skillAsset.armature.movements.has(nameClip)) {
+                this.armatureRenderer.playSkillOverlay(dir.skillAsset, nameClip, {
+                  zOrder: 240,
+                  sourceAvatar: dir.actorAv,
+                  loop: false,
+                });
+              }
+            }
+          },
+          onPlayMovie: () => {
+            this._handleSkillPlayMovieEvent();
+          },
+          onStopMovie: () => {
+            this._handleSkillStopMovieEvent();
           },
           onShake: (cmd) => {
             if (this.armatureRenderer) {
@@ -938,12 +1072,31 @@
       return this.setStageMode(this.stageMode === 'sd' ? 'card' : 'sd', true);
     }
 
+    setSkipMagiaInAuto(enabled, persist = true) {
+      const next = Boolean(enabled);
+      this.skipMagiaInAuto = next;
+      this.diagnostics.skipMagiaInAuto = next;
+      if (persist && root.MagiaDesktop && typeof root.MagiaDesktop.setBattleStageConfig === 'function') {
+        root.MagiaDesktop.setBattleStageConfig({ skipMagiaInAuto: next });
+      }
+      this._applyStageModeUi();
+      return next;
+    }
+
+    toggleSkipMagiaInAuto() {
+      return this.setSkipMagiaInAuto(!this.skipMagiaInAuto, true);
+    }
+
     _applyStageModeUi() {
       if (!this.els) return;
       const isSd = this.stageMode === 'sd';
       if (this.els.viewToggleBtn) {
         this.els.viewToggleBtn.textContent = isSd ? 'SD 骨骼' : '精简卡片';
         this.els.viewToggleBtn.classList.toggle('active', isSd);
+      }
+      if (this.els.skipMagiaBtn) {
+        this.els.skipMagiaBtn.textContent = this.skipMagiaInAuto ? 'Auto略必杀:开' : 'Auto略必杀:关';
+        this.els.skipMagiaBtn.classList.toggle('active', this.skipMagiaInAuto);
       }
       const inBattleBoard = Boolean(this.engine && this.mode !== 'mirror' && !this.resumeModalState);
       if (this.els.sdStage) {
@@ -955,6 +1108,648 @@
       const pauseToggle = this.els.modalBackdrop && this.els.modalBackdrop.querySelector('#battlePauseViewToggleBtn');
       if (pauseToggle) {
         pauseToggle.textContent = isSd ? '切换视图：精简卡片' : '切换视图：SD 骨骼';
+      }
+      const pauseSkipToggle =
+        this.els.modalBackdrop && this.els.modalBackdrop.querySelector('#battlePauseSkipMagiaBtn');
+      if (pauseSkipToggle) {
+        pauseSkipToggle.textContent = this.skipMagiaInAuto
+          ? 'Auto 跳过必杀动画：开启'
+          : 'Auto 跳过必杀动画：关闭';
+      }
+    }
+
+    // =========================================================================
+    // M5.2: 19-Type Battle Voice Pool (M4_BATTLE_PRESENTATION_SPEC.md §6.3)
+    // =========================================================================
+
+    _playUnitVoiceType(unit, voiceType) {
+      if (!unit || !unit.charId || !this.mediaRuntime || typeof this.mediaRuntime.playVoice !== 'function') {
+        return null;
+      }
+      const vt = Number(voiceType) || 0;
+      if (vt < 1 || vt > 19) return null;
+      const rarity = Number(unit.rarity) || 3;
+      const delta = Math.max(0, rarity - 3);
+
+      let pool = [];
+      const range = (a, b) => {
+        const out = [];
+        for (let i = a; i <= b; i++) out.push(i);
+        return out;
+      };
+      if (vt === 1) pool = [42];
+      else if (vt === 2) pool = range(43, 43 + delta);
+      else if (vt === 3) pool = range(47, 49 + delta);
+      else if (vt === 4) pool = [51];
+      else if (vt === 5) pool = [52];
+      else if (vt === 6) pool = [53, 54, 55];
+      else if (vt === 7) pool = [56, 57, 58];
+      else if (vt === 8) pool = [59, 60];
+      else if (vt === 9) pool = [61, 62];
+      else if (vt === 10) pool = range(63, 65 + delta);
+      else if (vt === 11) pool = [67];
+      else if (vt === 12) pool = [68];
+      else if (vt === 13) pool = [69];
+      else if (vt >= 14 && vt <= 18) pool = [70 + (vt - 14)];
+      else if (vt === 19) pool = [75];
+
+      if (pool.length === 0) return null;
+      const lastNum = this.lastVoiceNumByUid.get(unit.uniqueId);
+      let chosen = pool[0];
+      if (pool.length > 1) {
+        for (let tries = 0; tries < 20; tries++) {
+          const cand = pool[Math.floor(Math.random() * pool.length)];
+          chosen = cand;
+          if (cand !== lastNum) break;
+        }
+      }
+      this.lastVoiceNumByUid.set(unit.uniqueId, chosen);
+
+      const prefix = unit.voicePrefix ? String(unit.voicePrefix).padStart(2, '0') : '00';
+      const pad = String(chosen).padStart(2, '0');
+      const vName = `vo_char_${unit.charId}_${prefix}_${pad}`;
+      if (root.MagiaDesktop && typeof root.MagiaDesktop.hasVoice === 'function' && !root.MagiaDesktop.hasVoice(vName)) {
+        return null;
+      }
+      void this.mediaRuntime.playVoice(vName);
+      return vName;
+    }
+
+    // =========================================================================
+    // M5.2: Magia / Doppel Director, Skill Movie (.usm), Connect & QbUiCutin
+    // =========================================================================
+
+    _setBgmDucking(ducked) {
+      const next = Boolean(ducked);
+      this.diagnostics.bgmDuckingActive = next;
+      if (this.mediaRuntime && typeof this.mediaRuntime.setBgmDucking === 'function') {
+        this.mediaRuntime.setBgmDucking(next, 0.2);
+      }
+    }
+
+    _getCandidateMiniIds(unit) {
+      const out = [];
+      const push = (v) => {
+        const s = String(v || '').replace(/\D/g, '');
+        if (s && s !== '0' && !out.includes(s)) out.push(s);
+      };
+      if (!unit) return out;
+      push(unit.miniCharId);
+      if (unit.charId) push(unit.charId * 100);
+      if (unit.cardId && unit.cardId >= 10000) push(Math.floor(unit.cardId / 10) * 100);
+      if (unit.cardId) push(unit.cardId);
+      return out;
+    }
+
+    _resolveUnitPortraitUrl(unit) {
+      if (!unit) return null;
+      const kind = unit.side === 1 ? 'enemy' : 'face';
+      const cached = this.unitArtMap.get(this._unitArtKey(unit, kind));
+      if (cached) return cached;
+      if (unit.cardId) {
+        return `/_battle/api/unit-art?cardId=${encodeURIComponent(String(unit.cardId))}&kind=card`;
+      }
+      return null;
+    }
+
+    _showSkillCutin(unit, skillName, kind, colorKey) {
+      const layer = this.els && this.els.cutinLayer;
+      if (!layer) return;
+      const accent = CUTIN_COLOR_MAP[String(colorKey || '').toLowerCase()] || CUTIN_COLOR_MAP.default;
+      const artUrl = this._resolveUnitPortraitUrl(unit);
+      const isDoppel = kind === 'd';
+      const charName = (unit && unit.name) || '';
+
+      layer.innerHTML =
+        `<div class="battle-skill-cutin ${isDoppel ? 'kind-doppel' : 'kind-magia'}" style="--cutin-accent:${accent}">` +
+        '  <div class="battle-skill-cutin-stripe">' +
+        (artUrl ? `<img class="battle-skill-cutin-art" src="${escapeHtml(artUrl)}" alt="" />` : '') +
+        '    <div class="battle-skill-cutin-meta">' +
+        `      <div class="battle-skill-cutin-tag">${isDoppel ? '✦ DOPPEL UNLEASH' : '★ MAGIA ACTIVATE'}</div>` +
+        `      <div class="battle-skill-cutin-title">${escapeHtml(skillName || (isDoppel ? 'Doppel' : 'Magia'))}</div>` +
+        (charName ? `      <div class="battle-skill-cutin-sub">${escapeHtml(charName)}</div>` : '') +
+        '    </div>' +
+        '  </div>' +
+        '</div>';
+      layer.classList.remove('hidden');
+    }
+
+    _showSkillNameBanner(unit, skillName, kind) {
+      const label = `${kind === 'd' ? '✦ DOPPEL' : '★ MAGIA'} · ${skillName || (unit && unit.name) || ''}`;
+      this._showBanner(label, kind === 'd' ? 'combo-PUELLA' : 'combo-ACCELE', 920);
+    }
+
+    _hideCutinLayer() {
+      if (this.els && this.els.cutinLayer) {
+        this.els.cutinLayer.classList.add('hidden');
+        this.els.cutinLayer.innerHTML = '';
+      }
+    }
+
+    _captureSkillMovieFreezeFrame() {
+      const video = this.els && this.els.skillMovieVideo;
+      const canvas = this.els && this.els.skillMovieFreeze;
+      if (!video || !canvas || video.readyState < 2) return;
+      try {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.save();
+        if (this.skillMovieState.mirrorX) {
+          ctx.translate(canvas.width, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        canvas.classList.remove('hidden');
+      } catch {}
+    }
+
+    /**
+     * Plays a decoded Magia/Doppel `.usm` -> `.webm` skill movie inside `#battleSkillMovieOverlay`.
+     * Supports enemy `mirrorX: true` (`scaleX(-1)`) and freeze-frame tap-to-skip with zero black flash.
+     */
+    async playSkillMovie(movieInfo, opts) {
+      const overlay = this.els && this.els.skillMovieOverlay;
+      const video = this.els && this.els.skillMovieVideo;
+      const freeze = this.els && this.els.skillMovieFreeze;
+      if (!overlay || !video || !movieInfo || !movieInfo.ok || !Array.isArray(movieInfo.parts) || movieInfo.parts.length === 0) {
+        return false;
+      }
+
+      const o = opts || {};
+      const maxDurationMs = Math.max(400, Number(o.maxDurationMs) || 12000);
+      const mirrorX = Boolean(movieInfo.mirrorX);
+
+      this._stopSkillMovie(false);
+      this.skillMovieState = {
+        active: true,
+        mirrorX,
+        queue: movieInfo.parts.slice(),
+        resolveDone: null,
+        skipped: false,
+      };
+      this.diagnostics.skillMoviePlayedCount += 1;
+
+      video.classList.toggle('mirror-x', mirrorX);
+      if (freeze) freeze.classList.add('hidden');
+      overlay.classList.remove('hidden');
+
+      const bgmVol =
+        this.mediaRuntime && this.mediaRuntime.volumes && typeof this.mediaRuntime.volumes.bgm === 'number'
+          ? this.mediaRuntime.volumes.bgm
+          : 0.8;
+      video.volume = Math.max(0, Math.min(1, bgmVol));
+      video.muted = false;
+
+      const playSinglePart = (part) =>
+        new Promise((resolve) => {
+          let settled = false;
+          const finish = (skipped) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(guardTimer);
+            video.onended = null;
+            video.onerror = null;
+            video.onplaying = null;
+            resolve(skipped);
+          };
+          this.skillMovieState.resolveDone = (skipped) => finish(Boolean(skipped));
+          const guardTimer = window.setTimeout(() => finish(false), maxDurationMs);
+          video.onplaying = () => {
+            if (freeze) freeze.classList.add('hidden');
+          };
+          video.onended = () => {
+            this._captureSkillMovieFreezeFrame();
+            finish(false);
+          };
+          video.onerror = () => finish(false);
+          video.src = part.url;
+          video.currentTime = 0;
+          const p = video.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              // Retry muted if autoplay policy blocked unmuted play in headless window
+              video.muted = true;
+              const p2 = video.play();
+              if (p2 && typeof p2.catch === 'function') {
+                p2.catch(() => finish(false));
+              }
+            });
+          }
+        });
+
+      for (const part of this.skillMovieState.queue) {
+        if (!this.skillMovieState.active || this.skillMovieState.skipped) break;
+        await playSinglePart(part);
+      }
+
+      // Brief 1-frame hold on freeze canvas to prevent black flash when returning to skeleton
+      if (this.skillMovieState.active) {
+        this._captureSkillMovieFreezeFrame();
+        await this._sleepRaw(45);
+      }
+      this._stopSkillMovie(false);
+      return true;
+    }
+
+    _stopSkillMovie(asSkip) {
+      const overlay = this.els && this.els.skillMovieOverlay;
+      const video = this.els && this.els.skillMovieVideo;
+      const freeze = this.els && this.els.skillMovieFreeze;
+      const st = this.skillMovieState;
+      if (asSkip && st.active && !st.skipped) {
+        st.skipped = true;
+        this.diagnostics.skillMovieSkipCount += 1;
+        this._captureSkillMovieFreezeFrame();
+      }
+      st.active = false;
+      const resolver = st.resolveDone;
+      st.resolveDone = null;
+      if (video) {
+        video.onended = null;
+        video.onerror = null;
+        video.onplaying = null;
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {}
+      }
+      if (freeze) freeze.classList.add('hidden');
+      if (overlay) overlay.classList.add('hidden');
+      if (resolver) resolver(Boolean(asSkip));
+    }
+
+    _handleSkillPlayMovieEvent() {
+      const dir = this.activeSkillDirector;
+      if (!dir || dir.skipped || dir.moviePlayed) return;
+      if (dir.movieInfo && dir.movieInfo.ok && Array.isArray(dir.movieInfo.parts) && dir.movieInfo.parts.length > 0) {
+        dir.moviePlayed = true;
+        dir.moviePromise = this.playSkillMovie(dir.movieInfo, {
+          maxDurationMs: this.autoEnabled ? 2200 : 12000,
+        });
+      }
+    }
+
+    _handleSkillStopMovieEvent() {
+      if (this.skillMovieState.active) {
+        this._stopSkillMovie(false);
+      }
+    }
+
+    skipActiveSkillPresentation() {
+      const dir = this.activeSkillDirector;
+      if (this.skillMovieState.active) {
+        this._stopSkillMovie(true);
+      }
+      if (dir && !dir.skipped) {
+        dir.skipped = true;
+        if (dir.inOverlay) dir.inOverlay.stop();
+        if (typeof dir.skipResolve === 'function') {
+          const fn = dir.skipResolve;
+          dir.skipResolve = null;
+          fn();
+        }
+        return true;
+      }
+      return false;
+    }
+
+    async _fetchSkillMovie(miniId, kind, side) {
+      try {
+        const url = `/_battle/api/skill-movie?miniId=${encodeURIComponent(String(miniId))}&kind=${kind}&side=${side}`;
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) return null;
+        const json = await res.json();
+        return json && json.ok ? json : null;
+      } catch {
+        return null;
+      }
+    }
+
+    async _playMagiaOrDoppelDirector(ticket, actorAv, seq) {
+      const api = getBattleApi();
+      const TT = api.TicketType;
+      const isDoppel = ticket.ticketType === TT.DOPPEL;
+      const kind = isDoppel ? 'd' : 'm';
+      const ar = ticket.actionResult;
+      const unit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
+      const side = unit && unit.side === 1 ? 'l' : 'r';
+      const skillName = ticket.artUnitName || (isDoppel ? 'Doppel' : 'Magia');
+
+      if (isDoppel) {
+        this.diagnostics.doppelDirectorRuns += 1;
+      } else {
+        this.diagnostics.magiaDirectorRuns += 1;
+      }
+
+      // 1. Duck BGM to 55% for the full Magia/Doppel sequence
+      this._setBgmDucking(true);
+
+      try {
+        // 2. Pre-launch presentation (Doppel meta + VoiceType 11; Magia white flash + SE 71)
+        if (isDoppel) {
+          this._playUnitVoiceType(unit, 11);
+          if (this.armatureRenderer) {
+            this.armatureRenderer.triggerFade(96, 36, 152, 'out', 16, 62);
+            if (actorAv) {
+              this.armatureRenderer.playClip(actorAv.id, 'meta', { loop: false });
+            }
+          }
+          if (actorAv && this.vfxPlayer) {
+            this.vfxPlayer.playNamedVfx('ef_battle1002', actorAv.worldX, -actorAv.worldY - 40, 'rear', actorAv.align);
+          }
+          await this._sleep(260);
+        } else {
+          this._playSeSafe(BATTLE_SE_BY_INDEX[71]);
+          this._playUnitVoiceType(unit, 15);
+          if (this.armatureRenderer) {
+            this.armatureRenderer.triggerFade(255, 255, 255, 'out', 16, 78);
+          }
+          if (actorAv && this.vfxPlayer) {
+            this.vfxPlayer.playNamedVfx('ef_battle1000', actorAv.worldX, -actorAv.worldY - 40, 'rear', actorAv.align);
+          }
+          await this._sleep(220);
+        }
+        if (seq !== this.sessionSeq || !this.active) return;
+
+        // 3. Auto lightweight skip path (`mini_skip_{m,d}_{r,l}`)
+        if (this.autoEnabled && this.skipMagiaInAuto) {
+          this.diagnostics.skillMovieSkipCount += 1;
+          const skipAsset = this.armatureRenderer
+            ? await this.armatureRenderer.loadSkillAsset('skip', kind, side, true)
+            : null;
+          if (seq !== this.sessionSeq || !this.active) return;
+
+          this.activeSkillDirector = {
+            kind,
+            side,
+            unit,
+            actorAv,
+            skillName,
+            skillAsset: skipAsset,
+            movieInfo: null,
+            moviePlayed: false,
+            moviePromise: null,
+            inOverlay: null,
+            skipped: false,
+            allowTapSkip: true,
+            skipResolve: null,
+          };
+          this._showSkillNameBanner(unit, skillName, kind);
+          if (skipAsset && this.armatureRenderer) {
+            if (skipAsset.armature.movements.has('action_in')) {
+              this.armatureRenderer.playSkillOverlay(skipAsset, 'action_in', {
+                zOrder: 200,
+                sourceAvatar: actorAv,
+                loop: false,
+              });
+            }
+            await this._sleep(160);
+            if (seq !== this.sessionSeq || !this.active) return;
+            if (skipAsset.armature.movements.has('action_out')) {
+              this.armatureRenderer.playSkillOverlay(skipAsset, 'action_out', {
+                zOrder: 210,
+                sourceAvatar: actorAv,
+                loop: false,
+              });
+            }
+          }
+          await this._sleep(240);
+          return;
+        }
+
+        // 4. Full Director: load character skill armature (`mini_<id>_{m,d}_{r,l}`) + probe `.usm` skill movie
+        const candidates = this._getCandidateMiniIds(unit);
+        let skillAsset = null;
+        let movieInfo = null;
+        for (const cand of candidates) {
+          const [sAsset, mInfo] = await Promise.all([
+            this.armatureRenderer && !skillAsset
+              ? this.armatureRenderer.loadSkillAsset(cand, kind, side, false)
+              : Promise.resolve(skillAsset),
+            !movieInfo ? this._fetchSkillMovie(cand, kind, side) : Promise.resolve(movieInfo),
+          ]);
+          if (sAsset) skillAsset = sAsset;
+          if (mInfo) movieInfo = mInfo;
+          if (skillAsset && movieInfo) break;
+        }
+        if (seq !== this.sessionSeq || !this.active) return;
+
+        const dir = {
+          kind,
+          side,
+          unit,
+          actorAv,
+          skillName,
+          skillAsset,
+          movieInfo,
+          moviePlayed: false,
+          moviePromise: null,
+          inOverlay: null,
+          skipped: false,
+          allowTapSkip: true,
+          skipResolve: null,
+        };
+        this.activeSkillDirector = dir;
+
+        // 5. Phase A: `action_in` (full-stage skeleton + nameAnime + cutIn + optional `.usm` playMovie)
+        const waitOverlayOrCap = (overlay, maxMs) =>
+          new Promise((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              window.clearTimeout(capTimer);
+              resolve();
+            };
+            dir.skipResolve = finish;
+            if (overlay) {
+              const prevComplete = overlay.onComplete;
+              overlay.onComplete = (mov, ov) => {
+                if (prevComplete) prevComplete(mov, ov);
+                finish();
+              };
+            }
+            const scale = this.battleClock ? Math.max(1, this.battleClock.getTimeScale()) : this.speedLevel;
+            const capTimer = window.setTimeout(finish, Math.max(220, Math.round(maxMs / scale)));
+          });
+
+        if (skillAsset && this.armatureRenderer && skillAsset.armature.movements.has('action_in')) {
+          this._showSkillNameBanner(unit, skillName, kind);
+          const inOv = this.armatureRenderer.playSkillOverlay(skillAsset, 'action_in', {
+            zOrder: 200,
+            sourceAvatar: actorAv,
+            loop: false,
+          });
+          dir.inOverlay = inOv;
+          const movDef = skillAsset.armature.movements.get('action_in');
+          const estMs = movDef ? Math.min(2400, Math.max(480, ((movDef.durationFrames || 60) / 60) * 1000)) : 900;
+          await waitOverlayOrCap(inOv, estMs);
+          if (inOv) inOv.stop();
+          if (dir.moviePromise) {
+            await dir.moviePromise;
+          }
+        } else {
+          // Graceful fallback when skill armature is missing: Cut-in + Banner + optional `.usm` movie
+          this._showSkillCutin(unit, skillName, kind, 'default');
+          this._showSkillNameBanner(unit, skillName, kind);
+          if (movieInfo && movieInfo.ok) {
+            dir.moviePlayed = true;
+            await this.playSkillMovie(movieInfo, { maxDurationMs: this.autoEnabled ? 2000 : 10000 });
+          } else {
+            await this._sleep(460);
+          }
+        }
+        if (seq !== this.sessionSeq || !this.active) return;
+
+        // Ensure movie overlay and cut-in are cleanly dismissed before `action_out`
+        if (this.skillMovieState.active) {
+          this._stopSkillMovie(false);
+        }
+        this._hideCutinLayer();
+
+        // 6. Phase B: `action_out` (segmented `attack` / `attack_efOnDaOff` / `attack_daOff` / `playField` / `vfx`)
+        if (skillAsset && this.armatureRenderer && skillAsset.armature.movements.has('action_out')) {
+          const outOv = this.armatureRenderer.playSkillOverlay(skillAsset, 'action_out', {
+            zOrder: 210,
+            sourceAvatar: actorAv,
+            loop: false,
+          });
+          const movDef = skillAsset.armature.movements.get('action_out');
+          const estMs = movDef ? Math.min(1800, Math.max(450, ((movDef.durationFrames || 45) / 60) * 1000)) : 750;
+          await waitOverlayOrCap(outOv, estMs);
+          if (outOv) outOv.stop();
+        } else if (actorAv && this.armatureRenderer) {
+          this.armatureRenderer.playClip(actorAv.id, 'attack_out', { loop: false });
+          await this._sleep(380);
+        } else {
+          await this._sleep(260);
+        }
+      } finally {
+        if (this.skillMovieState.active) {
+          this._stopSkillMovie(false);
+        }
+        if (this.armatureRenderer) {
+          this.armatureRenderer.clearSkillOverlays();
+        }
+        this._hideCutinLayer();
+        this.activeSkillDirector = null;
+        this._setBgmDucking(false);
+      }
+    }
+
+    async _playConnectDirector(ticket, actorAv, seq) {
+      this.diagnostics.connectCutinCount += 1;
+      const ar = ticket.actionResult;
+      const donorUnit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
+      const firstTarget = ar && Array.isArray(ar.results) && ar.results[0] ? ar.results[0].targetUniqueId : 0;
+      const recvUnit = firstTarget > 0 ? this._findUnitByUniqueId(firstTarget) : null;
+      const recvAv = this.armatureRenderer && firstTarget > 0 ? this.armatureRenderer.getAvatar(firstTarget) : null;
+
+      // 1. Donor VoiceType 12 (68) + Connect SE 69 (3004) + activate clip
+      this._playSeSafe(BATTLE_SE_BY_INDEX[69]);
+      this._playUnitVoiceType(donorUnit, 12);
+      if (actorAv && this.armatureRenderer) {
+        this.armatureRenderer.playClip(actorAv.id, 'activate', { loop: false });
+      }
+
+      // 2. Dual-portrait & nameplate slide-in on #battleCutinLayer (0.1s in -> hold -> 0.2s fade out)
+      const layer = this.els && this.els.cutinLayer;
+      if (layer) {
+        const donorArt = this._resolveUnitPortraitUrl(donorUnit);
+        const recvArt = this._resolveUnitPortraitUrl(recvUnit);
+        const skillTitle = ticket.artUnitName || 'CONNECT';
+        layer.innerHTML =
+          '<div class="battle-connect-cutin">' +
+          '  <div class="battle-connect-card left">' +
+          (donorArt ? `<img class="battle-connect-art" src="${escapeHtml(donorArt)}" alt="" />` : '') +
+          `    <div class="battle-connect-name">${escapeHtml((donorUnit && donorUnit.name) || 'Donor')}</div>` +
+          '  </div>' +
+          '  <div class="battle-connect-center">' +
+          '    <div class="battle-connect-badge">✦ CONNECT ✦</div>' +
+          `    <div class="battle-connect-skill">${escapeHtml(skillTitle)}</div>` +
+          '  </div>' +
+          '  <div class="battle-connect-card right">' +
+          (recvArt ? `<img class="battle-connect-art" src="${escapeHtml(recvArt)}" alt="" />` : '') +
+          `    <div class="battle-connect-name">${escapeHtml((recvUnit && recvUnit.name) || 'Partner')}</div>` +
+          '  </div>' +
+          '</div>';
+        layer.classList.remove('hidden');
+      }
+
+      // 3. Parabolic glowing Connect orb from donor to recipient
+      if (actorAv && recvAv && this.armatureRenderer && this.stageMode === 'sd') {
+        const alignMeta = ALIGN_META[(donorUnit && donorUnit.align) || 0] || ALIGN_META[0];
+        this.armatureRenderer.triggerConnectOrb(
+          actorAv.worldX,
+          actorAv.worldY + 46,
+          recvAv.worldX,
+          recvAv.worldY + 46,
+          alignMeta.color || '#ffd666',
+          0.42
+        );
+      } else if (donorUnit && recvUnit) {
+        this._drawTrajectories([[donorUnit.uniqueId, recvUnit.uniqueId]], '#ffd666');
+      }
+
+      await this._sleep(360);
+      if (seq !== this.sessionSeq || !this.active) {
+        this._hideCutinLayer();
+        return;
+      }
+
+      // 4. Recipient VoiceType 13 (69) + reaction clip + golden aura VFX
+      this._playUnitVoiceType(recvUnit, 13);
+      if (recvAv && this.armatureRenderer) {
+        this.armatureRenderer.playClip(recvAv.id, 'reaction', {
+          loop: false,
+          onComplete: () => this._restoreAvatarIdle(recvAv.uniqueId),
+        });
+        if (this.vfxPlayer) {
+          this.vfxPlayer.playNamedVfx('ef_battle1000', recvAv.worldX, -recvAv.worldY - 40, 'front', recvAv.align);
+        }
+      }
+
+      await this._sleep(260);
+      this._hideCutinLayer();
+    }
+
+    _emitIndicateCutins(indicateArts) {
+      const layer = this.els && this.els.indicateLayer;
+      if (!layer || !Array.isArray(indicateArts) || indicateArts.length === 0) return;
+      const seen = new Set();
+      let leftIdx = 0;
+      let rightIdx = 0;
+
+      for (const rec of indicateArts) {
+        if (!rec) continue;
+        const key = `${rec.indicateType}:${rec.unitUniqueId}:${rec.artUnitId || rec.artUnitName}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const unit = rec.unitUniqueId > 0 ? this._findUnitByUniqueId(rec.unitUniqueId) : null;
+        const side = unit && unit.side === 1 ? 'left' : 'right';
+        const meta = INDICATE_TYPE_META[rec.indicateType] || { badge: '被动', cls: 'buff' };
+        const slot = side === 'left' ? leftIdx++ : rightIdx++;
+        if (slot >= 4) continue;
+
+        const el = document.createElement('div');
+        el.className = `battle-indicate-pill side-${side} kind-${meta.cls}`;
+        el.style.top = `${10 + slot * 32}px`;
+        const unitLabel = unit && unit.name ? `${unit.name} · ` : '';
+        el.innerHTML =
+          `<span class="battle-indicate-badge">${escapeHtml(meta.badge)}</span>` +
+          `<span class="battle-indicate-text">${escapeHtml(unitLabel + (rec.artUnitName || '被动技能'))}</span>`;
+        layer.appendChild(el);
+        this.diagnostics.indicateCutinCount += 1;
+
+        const tid = window.setTimeout(() => {
+          this.pendingTimers.delete(tid);
+          if (el.parentNode) el.parentNode.removeChild(el);
+        }, 1250);
+        this.pendingTimers.add(tid);
       }
     }
 
@@ -2067,7 +2862,12 @@
       this.sessionSeq += 1;
       this._clearPendingTimers();
       this._stopStageLoop();
+      this._stopSkillMovie(false);
+      this._hideCutinLayer();
+      this._setBgmDucking(false);
       this.activeTicketPlayback = null;
+      this.activeSkillDirector = null;
+      this.lastVoiceNumByUid.clear();
       this.connectDrag = null;
       this.mirrorState = null;
       this.autoEnabled = false;
@@ -2106,6 +2906,7 @@
         this.els.modalBackdrop.innerHTML = '';
         this.els.banner.classList.add('hidden');
         this.els.popupsLayer.innerHTML = '';
+        if (this.els.indicateLayer) this.els.indicateLayer.innerHTML = '';
         if (this.els.sdHudLayer) this.els.sdHudLayer.innerHTML = '';
         this._clearFxSvg();
       }
@@ -3196,15 +3997,26 @@
       for (const report of reports || []) {
         if (seq !== this.sessionSeq) return;
 
-        // 1. Combo Banner
+        // 1. Combo Banner (Puella / Accele / Blast / Charge + SE 52 -> 2008)
         if (report.combo && (report.combo.sameColor !== 'NONE' || report.combo.isPuella)) {
           const parts = [];
-          if (report.combo.isPuella) parts.push('PUELLA COMBO');
-          if (report.combo.sameColor !== 'NONE') parts.push(`${report.combo.sameColor} COMBO`);
+          const hints = [];
+          if (report.combo.isPuella) {
+            parts.push('PUELLA COMBO');
+            hints.push('同角色伤害UP');
+          }
+          if (report.combo.sameColor !== 'NONE') {
+            parts.push(`${report.combo.sameColor} COMBO`);
+            if (report.combo.sameColor === 'ACCELE') hints.push('全队 MP +20');
+            else if (report.combo.sameColor === 'CHARGE') hints.push('Charge 增层强化');
+            else if (report.combo.sameColor === 'BLAST') hints.push('Blast 伤害UP');
+          }
           const cls = report.combo.sameColor !== 'NONE' ? `combo-${report.combo.sameColor}` : 'combo-PUELLA';
-          this._showBanner(parts.join(' · '), cls, 520);
-          this._playSeSafe('1004');
-          await this._sleep(260);
+          const label = hints.length > 0 ? `${parts.join(' · ')} (${hints.join(' / ')})` : parts.join(' · ');
+          this.diagnostics.comboBannerCount += 1;
+          this._showBanner(label, cls, 640);
+          this._playSeSafe(BATTLE_SE_BY_INDEX[52]);
+          await this._sleep(300);
           if (seq !== this.sessionSeq) return;
         }
 
@@ -3297,131 +4109,121 @@
           appliedDamageByHitIdx: new Map(),
         };
 
-        // Announce Magia / Doppel / Skill / Counter / Pursue
-        if (ticket.ticketType === TT.MAGIA || ticket.ticketType === TT.DOPPEL) {
-          this._showBanner(
-            `${ticket.ticketType === TT.DOPPEL ? '✦ DOPPEL' : '★ MAGIA'} · ${ticket.artUnitName || ''}`,
-            'combo-PUELLA',
-            620
-          );
-          this._playSeSafe('1006');
-          if (actorAv && this.vfxPlayer) {
-            this.vfxPlayer.playNamedVfx(
-              'ef_battle1000',
-              actorAv.worldX,
-              -actorAv.worldY - 40,
-              'rear',
-              actorAv.align
-            );
-          }
-        } else if (ticket.ticketType === TT.SKILL && ticket.artUnitName) {
-          this._showBanner(`SKILL · ${ticket.artUnitName}`, 'combo-ACCELE', 440);
-          this._playSeSafe('1004');
-          if (actorAv && this.vfxPlayer) {
-            this.vfxPlayer.playNamedVfx(
-              actorAv.side === 'player' ? 'ef_battle1000' : 'ef_battle1002',
-              actorAv.worldX,
-              -actorAv.worldY - 36,
-              'rear',
-              actorAv.align
-            );
-          }
-        } else if (ticket.ticketType === TT.ATTACK_COUNTER) {
-          this._spawnUnitPopup(ar.actorUniqueId, 'COUNTER!', 'tag');
-        } else if (ticket.ticketType === TT.ATTACK_PURSUE) {
-          this._spawnUnitPopup(ar.actorUniqueId, 'PURSUE!', 'tag');
+        // Emit QbUiCutin passive/memoria trigger mini-pills for IndicateType 0..11
+        if (ar && Array.isArray(ar.indicateArts) && ar.indicateArts.length > 0) {
+          this._emitIndicateCutins(ar.indicateArts);
         }
 
-        // Play SD Armature action sequence when available
-        if (actorAv && this.armatureRenderer) {
-          actorAv.zBias = 5120;
-          if (ticket.ticketType === TT.SKILL || ticket.ticketType === TT.CONNECT) {
-            this.armatureRenderer.playClip(actorAv.id, 'activate', { loop: false });
-            await this._sleep(260);
-          } else if (ticket.ticketType === TT.DOPPEL) {
-            this.armatureRenderer.playClip(actorAv.id, 'meta', { loop: false });
-            await this._sleep(260);
-            if (seq !== this.sessionSeq) return;
-            this.armatureRenderer.playClip(actorAv.id, 'attack_out', { loop: false });
-            await this._sleep(360);
-          } else if (
-            ticket.ticketType === TT.ATTACK ||
-            ticket.ticketType === TT.MAGIA ||
-            ticket.ticketType === TT.ATTACK_COUNTER ||
-            ticket.ticketType === TT.ATTACK_PURSUE
-          ) {
-            const dType = ar ? ar.discType : 0;
-            const isBlastH = dType === DT.BLAST_HORIZONTAL || dType === DT.RANGE_H;
-            const isBlastV = dType === DT.BLAST_VERTICAL || dType === DT.RANGE_V;
-            const isBlastS = dType === DT.BLAST_SLASH || dType === DT.RANGE_S;
-            const isBlastB = dType === DT.BLAST_BACKSLASH || dType === DT.RANGE_B;
-
-            let inClip = 'attack_in';
-            let outClip = 'attack_out';
-            if (isBlastH) {
-              inClip = 'attackh_in';
-              outClip = 'attackh_out';
-            } else if (isBlastV) {
-              inClip = 'attackv_in';
-              outClip = 'attackv_out';
-            } else if (isBlastS) {
-              inClip = 'attacks_in';
-              outClip = 'attacks_out';
-            } else if (isBlastB) {
-              inClip = 'attackb_in';
-              outClip = 'attackb_out';
-            }
-
-            // Phase 1: attack_in windup (emits vfx_attacks / se_4000 etc.)
-            this.armatureRenderer.playClip(actorAv.id, inClip, { loop: false });
-            await this._sleep(210);
-            if (seq !== this.sessionSeq) return;
-
-            // Melee dash/jump toward target if moveType is 1 or 2
-            const moveTypes = actorAv.asset && actorAv.asset.armature && actorAv.asset.armature.attackMoveTypes;
-            const mType = isBlastH
-              ? moveTypes && moveTypes.horizontal
-              : isBlastV
-                ? moveTypes && moveTypes.vertical
-                : moveTypes && moveTypes.normal;
-            if (mType === 1 || mType === 2) {
-              const targetPos = this._resolvePrimaryHitWorldPos();
-              if (targetPos) {
-                const offsetX = actorAv.side === 'player' ? 112 : -112;
-                this.armatureRenderer.moveAvatarTo(
-                  actorAv.id,
-                  targetPos.x + offsetX,
-                  targetPos.y,
-                  0.18,
-                  mType === 2 ? 120 : 0
-                );
-              }
-            }
-
-            // Phase 2: attack_out strike (emits vfx_*Out, shake, playUnit/playField, attack* frame events)
-            this.armatureRenderer.playClip(actorAv.id, outClip, { loop: false });
-            await this._sleep(420);
-            if (seq !== this.sessionSeq) return;
-          } else {
-            await this._sleep(180);
-          }
+        // Dispatch Magia/Doppel Director, Connect Director, Skill, or Attack playback
+        if (ticket.ticketType === TT.MAGIA || ticket.ticketType === TT.DOPPEL) {
+          await this._playMagiaOrDoppelDirector(ticket, actorAv, seq);
+        } else if (ticket.ticketType === TT.CONNECT) {
+          await this._playConnectDirector(ticket, actorAv, seq);
         } else {
-          // Card mode or SD fallback unit: draw tactical trajectory + brief beat
-          const trajectoryPairs = [];
-          for (const hit of hits) {
-            if (hit.targetUniqueId > 0) {
-              this.hitUids.add(hit.targetUniqueId);
-              if (ar && ar.actorUniqueId > 0 && ar.actorUniqueId !== hit.targetUniqueId) {
-                trajectoryPairs.push([ar.actorUniqueId, hit.targetUniqueId]);
+          if (ticket.ticketType === TT.SKILL && ticket.artUnitName) {
+            this._showBanner(`SKILL · ${ticket.artUnitName}`, 'combo-ACCELE', 440);
+            this._playSeSafe(actorAv && actorAv.side === 'enemy' ? BATTLE_SE_BY_INDEX[76] : BATTLE_SE_BY_INDEX[68]);
+            const actorUnit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
+            this._playUnitVoiceType(actorUnit, 4);
+            if (actorAv && this.vfxPlayer) {
+              this.vfxPlayer.playNamedVfx(
+                actorAv.side === 'player' ? 'ef_battle1000' : 'ef_battle1002',
+                actorAv.worldX,
+                -actorAv.worldY - 36,
+                'rear',
+                actorAv.align
+              );
+            }
+          } else if (ticket.ticketType === TT.ATTACK_COUNTER) {
+            this._spawnUnitPopup(ar.actorUniqueId, 'COUNTER!', 'tag');
+          } else if (ticket.ticketType === TT.ATTACK_PURSUE) {
+            this._spawnUnitPopup(ar.actorUniqueId, 'PURSUE!', 'tag');
+          }
+
+          // Play SD Armature action sequence when available
+          if (actorAv && this.armatureRenderer) {
+            actorAv.zBias = 5120;
+            if (ticket.ticketType === TT.SKILL) {
+              this.armatureRenderer.playClip(actorAv.id, 'activate', { loop: false });
+              await this._sleep(260);
+            } else if (
+              ticket.ticketType === TT.ATTACK ||
+              ticket.ticketType === TT.ATTACK_COUNTER ||
+              ticket.ticketType === TT.ATTACK_PURSUE
+            ) {
+              const dType = ar ? ar.discType : 0;
+              const isBlastH = dType === DT.BLAST_HORIZONTAL || dType === DT.RANGE_H;
+              const isBlastV = dType === DT.BLAST_VERTICAL || dType === DT.RANGE_V;
+              const isBlastS = dType === DT.BLAST_SLASH || dType === DT.RANGE_S;
+              const isBlastB = dType === DT.BLAST_BACKSLASH || dType === DT.RANGE_B;
+
+              let inClip = 'attack_in';
+              let outClip = 'attack_out';
+              if (isBlastH) {
+                inClip = 'attackh_in';
+                outClip = 'attackh_out';
+              } else if (isBlastV) {
+                inClip = 'attackv_in';
+                outClip = 'attackv_out';
+              } else if (isBlastS) {
+                inClip = 'attacks_in';
+                outClip = 'attacks_out';
+              } else if (isBlastB) {
+                inClip = 'attackb_in';
+                outClip = 'attackb_out';
+              }
+
+              // Phase 1: attack_in windup (emits vfx_attacks / se_4000 etc.)
+              this.armatureRenderer.playClip(actorAv.id, inClip, { loop: false });
+              await this._sleep(210);
+              if (seq !== this.sessionSeq) return;
+
+              // Melee dash/jump toward target if moveType is 1 or 2
+              const moveTypes = actorAv.asset && actorAv.asset.armature && actorAv.asset.armature.attackMoveTypes;
+              const mType = isBlastH
+                ? moveTypes && moveTypes.horizontal
+                : isBlastV
+                  ? moveTypes && moveTypes.vertical
+                  : moveTypes && moveTypes.normal;
+              if (mType === 1 || mType === 2) {
+                const targetPos = this._resolvePrimaryHitWorldPos();
+                if (targetPos) {
+                  const offsetX = actorAv.side === 'player' ? 112 : -112;
+                  this.armatureRenderer.moveAvatarTo(
+                    actorAv.id,
+                    targetPos.x + offsetX,
+                    targetPos.y,
+                    0.18,
+                    mType === 2 ? 120 : 0
+                  );
+                }
+              }
+
+              // Phase 2: attack_out strike (emits vfx_*Out, shake, playUnit/playField, attack* frame events)
+              this.armatureRenderer.playClip(actorAv.id, outClip, { loop: false });
+              await this._sleep(420);
+              if (seq !== this.sessionSeq) return;
+            } else {
+              await this._sleep(180);
+            }
+          } else {
+            // Card mode or SD fallback unit: draw tactical trajectory + brief beat
+            const trajectoryPairs = [];
+            for (const hit of hits) {
+              if (hit.targetUniqueId > 0) {
+                this.hitUids.add(hit.targetUniqueId);
+                if (ar && ar.actorUniqueId > 0 && ar.actorUniqueId !== hit.targetUniqueId) {
+                  trajectoryPairs.push([ar.actorUniqueId, hit.targetUniqueId]);
+                }
               }
             }
+            if (trajectoryPairs.length > 0) {
+              const dMeta = discMeta(ar.discType);
+              this._drawTrajectories(trajectoryPairs, dMeta.color);
+              this._playSeSafe('1002');
+            }
+            await this._sleep(220);
           }
-          if (trajectoryPairs.length > 0) {
-            const dMeta = discMeta(ar.discType);
-            this._drawTrajectories(trajectoryPairs, dMeta.color);
-            this._playSeSafe('1002');
-          }
-          await this._sleep(220);
         }
 
         if (seq !== this.sessionSeq || !this.active) return;
@@ -3481,6 +4283,10 @@
             if (snap.isDead && !prevDeadSet.has(snap.uniqueId)) {
               tAv.dead = true;
               this.armatureRenderer.playClip(tAv.id, 'dead', { loop: false });
+              const deadUnit = this._findUnitByUniqueId(snap.uniqueId);
+              if (deadUnit && deadUnit.side === 0) {
+                this._playUnitVoiceType(deadUnit, 19);
+              }
               if (this.vfxPlayer) {
                 this.vfxPlayer.playKeyframe(tAv, 'dead', tAv.align);
               }
@@ -3767,13 +4573,17 @@
             ? '结束回放'
             : '撤退 (RETIRE)';
       const viewToggleLabel = this.stageMode === 'sd' ? '切换视图：精简卡片' : '切换视图：SD 骨骼';
+      const skipMagiaLabel = this.skipMagiaInAuto
+        ? 'Auto 跳过必杀动画：开启'
+        : 'Auto 跳过必杀动画：关闭';
 
       this.els.modalBackdrop.innerHTML =
         '<div class="battle-modal-card">' +
         `  <div class="battle-modal-title">暂停菜单 · ${escapeHtml(scenario.title || '战斗中')}</div>` +
         missionHtml +
-        '  <div class="battle-modal-actions">' +
+        '  <div class="battle-modal-actions" style="flex-wrap:wrap;">' +
         `    <button id="battlePauseViewToggleBtn" type="button" class="battle-modal-btn secondary">${viewToggleLabel}</button>` +
+        `    <button id="battlePauseSkipMagiaBtn" type="button" class="battle-modal-btn secondary">${skipMagiaLabel}</button>` +
         '    <button id="battlePauseResumeBtn" type="button" class="battle-modal-btn primary">继续战斗</button>' +
         `    <button id="battlePauseRetireBtn" type="button" class="battle-modal-btn danger">${retireLabel}</button>` +
         '  </div>' +
@@ -3782,6 +4592,9 @@
 
       this.els.modalBackdrop.querySelector('#battlePauseViewToggleBtn').onclick = () => {
         this.toggleStageMode();
+      };
+      this.els.modalBackdrop.querySelector('#battlePauseSkipMagiaBtn').onclick = () => {
+        this.toggleSkipMagiaInAuto();
       };
       this.els.modalBackdrop.querySelector('#battlePauseResumeBtn').onclick = () => this.closePauseModal();
       this.els.modalBackdrop.querySelector('#battlePauseRetireBtn').onclick = () => {
@@ -4011,6 +4824,7 @@
         active: this.active,
         mode: this.mode,
         stageMode: this.stageMode,
+        skipMagiaInAuto: this.skipMagiaInAuto,
         waveIndex: st ? st.waveIndex : this.diagnostics.waveIndex,
         totalWaves: st ? st.totalWaves : this.diagnostics.totalWaves,
         totalTurn: st ? st.totalTurn : this.diagnostics.totalTurn,
@@ -4031,6 +4845,10 @@
         vfxTriggeredCount: this.vfxPlayer
           ? this.vfxPlayer.triggeredCount
           : this.diagnostics.vfxTriggeredCount,
+        bgmDuckingActive:
+          this.mediaRuntime && typeof this.mediaRuntime.isBgmDucked === 'function'
+            ? this.mediaRuntime.isBgmDucked()
+            : this.diagnostics.bgmDuckingActive,
         renderedEnemyCards,
         renderedPlayerCards,
         renderedDiscCards: this.els ? this.els.discRow.querySelectorAll('.battle-disc-card').length : 0,

@@ -392,6 +392,18 @@
       this.activeOneShotRaf = null;
       this.activeOneShotSeq = 0;
       this.activeScene = null;
+      this.overlaySceneAnim = null;
+      this.displaySdState = {
+        active: false,
+        seq: 0,
+        canvas: null,
+        renderer: null,
+        rafId: 0,
+        timerId: 0,
+        lastMs: 0,
+        loadedCount: 0,
+        framesRendered: 0,
+      };
       this.miniCharMotion = 'wait';
 
       this.diagnostics = {
@@ -408,6 +420,11 @@
         topParticleCount: 0,
         lipSyncBeforeModelUpdates: 0,
         lipSyncPeakOpenY: 0,
+        displayMiniActive: false,
+        displayMiniLoadedCount: 0,
+        displayMiniFramesRendered: 0,
+        overlayArmatureLoadedCount: 0,
+        lastOverlayArmaturePath: null,
       };
 
       if (this.topIntroSkipCatcher) {
@@ -1949,7 +1966,125 @@
       this.hideCaption();
     }
 
-    // ================= 231/232/233 Gacha & 241/251 Growth Light Scenes =================
+    // ================= 231/232/233 Gacha & 241/251 Growth Light Scenes (M5.2 Armature + Particles) =================
+    _stopOverlaySceneAnim() {
+      const anim = this.overlaySceneAnim;
+      if (!anim) return;
+      anim.stopped = true;
+      if (anim.rafId) cancelAnimationFrame(anim.rafId);
+      if (anim.timerId) clearInterval(anim.timerId);
+      if (anim.renderer) anim.renderer.clearAvatars();
+      this.overlaySceneAnim = null;
+    }
+
+    _mountOverlaySceneArmature(relPath, preferredClips) {
+      this._stopOverlaySceneAnim();
+      if (!this.stageOverlayScene || typeof root.BattleArmatureRenderer !== 'function' || !root.MagiaArmatureCore) {
+        return;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.className = 'overlay-scene-armature-canvas';
+      canvas.width = 1024;
+      canvas.height = 576;
+      this.stageOverlayScene.insertBefore(canvas, this.stageOverlayScene.firstChild);
+
+      const renderer = new root.BattleArmatureRenderer({
+        canvas,
+        showGridPads: false,
+        defaultCamX: 0,
+        defaultCamY: 0,
+      });
+
+      const anim = {
+        stopped: false,
+        canvas,
+        renderer,
+        emitters: [],
+        rafId: 0,
+        timerId: 0,
+        lastMs: performance.now(),
+      };
+      this.overlaySceneAnim = anim;
+
+      void (async () => {
+        const asset = await renderer.loadSceneAsset(relPath);
+        if (anim.stopped || !asset || !asset.armature) return;
+
+        // Pick best available movement clip
+        let chosenClip = null;
+        for (const cand of preferredClips || []) {
+          if (asset.armature.movements.has(cand)) {
+            chosenClip = cand;
+            break;
+          }
+        }
+        if (!chosenClip) {
+          const first = asset.armature.movements.keys().next().value;
+          chosenClip = first || null;
+        }
+        if (chosenClip) {
+          renderer.playSkillOverlay(asset, chosenClip, {
+            x: 0,
+            y: 0,
+            scale: 1.0,
+            loop: true,
+            zOrder: 50,
+          });
+        }
+
+        // Load companion Cocos2d glitter/star particle plists when present
+        const particleDefs = asset.particles && typeof asset.particles === 'object' ? Object.values(asset.particles) : [];
+        for (const pDef of particleDefs.slice(0, 6)) {
+          if (!pDef || !pDef.config) continue;
+          const texSrc = pDef.textureDataUrl || pDef.textureUrl;
+          if (!texSrc) continue;
+          const img = await new Promise((resolve) => {
+            const im = new Image();
+            im.onload = () => resolve(im);
+            im.onerror = () => resolve(null);
+            im.src = texSrc;
+          });
+          if (anim.stopped || !img) continue;
+          const em = new CocosParticleEmitter(pDef.config, img);
+          em.syncActive(true, performance.now());
+          anim.emitters.push(em);
+        }
+
+        if (anim.stopped) return;
+        this.diagnostics.overlayArmatureLoadedCount += 1;
+        this.diagnostics.lastOverlayArmaturePath = asset.sourcePath || relPath;
+
+        const tick = (nowMs) => {
+          if (anim.stopped) return;
+          const dt = Math.min(0.08, Math.max(0.001, (nowMs - anim.lastMs) / 1000));
+          anim.lastMs = nowMs;
+          renderer.update(dt);
+          renderer.render();
+          const ctx = canvas.getContext('2d');
+          if (ctx && anim.emitters.length > 0) {
+            ctx.save();
+            ctx.translate(512, 288);
+            for (const em of anim.emitters) {
+              em.updateAndDraw(ctx, 0, 0, nowMs);
+            }
+            ctx.restore();
+          }
+        };
+
+        const loop = (now) => {
+          if (anim.stopped) return;
+          tick(now);
+          anim.rafId = requestAnimationFrame(loop);
+        };
+        anim.rafId = requestAnimationFrame(loop);
+        anim.timerId = setInterval(() => {
+          if (anim.stopped) return;
+          const now = performance.now();
+          if (now - anim.lastMs >= 32) tick(now);
+        }, 40);
+      })();
+    }
+
     pushGacha(code, payload, onFinish) {
       this.popOverlayScene();
       const rootObj = payload && typeof payload === 'object' ? payload : {};
@@ -1972,11 +2107,11 @@
       const title = code === 232 ? '礼物箱获得演出' : '扭蛋召唤演出';
       const cardsHtml = items
         .slice(0, 10)
-        .map((it) => {
+        .map((it, idx) => {
           const rank = /RANK_(\d+)/.exec(String(it.rarity || ''))?.[1] || '1';
           const stars = '★'.repeat(Math.min(5, Number(rank) || 1));
           const label = it.type === 'CARD' ? `魔法少女 #${it.cardId || it.charaId || ''}` : `记忆 #${it.pieceId || ''}`;
-          return `<div class="light-card rank-${rank}">
+          return `<div class="light-card rank-${rank}" style="animation-delay:${idx * 55}ms">
             <div class="light-stars">${stars}</div>
             <div class="light-label">${label}</div>
             ${it.isNew ? '<span class="light-new">NEW</span>' : ''}
@@ -1985,7 +2120,7 @@
         .join('');
 
       this.stageOverlayScene.innerHTML = `
-        <div class="light-scene-card">
+        <div class="light-scene-card" style="position:relative;z-index:2;">
           <div class="light-scene-head">
             <span>${title} (${items.length} 项)</span>
             <button id="lightSceneSkipBtn" type="button">跳过进入结算 ▸</button>
@@ -1995,6 +2130,11 @@
         </div>
       `;
       this.stageOverlayScene.classList.remove('hidden');
+      this._mountOverlaySceneArmature('resource/image_native/scene/gacha_v2/Gacha.ExportJson.gz', [
+        'GachaIN',
+        'Gacha',
+        'GachaINLoop',
+      ]);
       const skipBtn = this.stageOverlayScene.querySelector('#lightSceneSkipBtn');
       if (skipBtn) skipBtn.addEventListener('click', (e) => { e.stopPropagation(); finish(); });
       this.stageOverlayScene.onclick = finish;
@@ -2021,10 +2161,14 @@
 
       let title = '养成强化演出';
       let summary = '';
+      let sceneArmaturePath = null;
+      let sceneClips = ['main'];
       if (code === 241) {
         const inner = payload?.evolution || payload || {};
         title = '魔法少女觉醒';
         summary = `${inner.result?.name || '魔法少女'} ★${inner.current?.rarity || '?'} → ★${inner.result?.rarity || '?'}`;
+        sceneArmaturePath = 'package/evolution/web_ef_reality_up.ExportJson';
+        sceneClips = ['main', 'star'];
       } else if (code === 251) {
         const inner = payload?.memoria || payload || {};
         const st = inner.status || {};
@@ -2036,10 +2180,12 @@
         if (this.mediaRuntime) void this.mediaRuntime.playSe(seNum);
         title = isLb ? '记忆结晶限界突破' : '记忆结晶强化';
         summary = `Lv.${cur.level || 1} → Lv.${res.level || 1}（突破 ${cur.lbCount || 0} → ${res.lbCount || 0}）`;
+        sceneArmaturePath = 'package/memoria/web_ef_memoria.ExportJson';
+        sceneClips = ['main'];
       }
 
       this.stageOverlayScene.innerHTML = `
-        <div class="light-scene-card">
+        <div class="light-scene-card" style="position:relative;z-index:2;">
           <div class="light-scene-head">
             <span>${title}</span>
             <button id="lightSceneSkipBtn" type="button">跳过 ▸</button>
@@ -2049,12 +2195,16 @@
         </div>
       `;
       this.stageOverlayScene.classList.remove('hidden');
+      if (sceneArmaturePath) {
+        this._mountOverlaySceneArmature(sceneArmaturePath, sceneClips);
+      }
       const skipBtn = this.stageOverlayScene.querySelector('#lightSceneSkipBtn');
       if (skipBtn) skipBtn.addEventListener('click', (e) => { e.stopPropagation(); finish(); });
       this.stageOverlayScene.onclick = finish;
     }
 
     popOverlayScene() {
+      this._stopOverlaySceneAnim();
       this.activeScene = null;
       if (this.stageOverlayScene) {
         this.stageOverlayScene.onclick = null;
@@ -2063,31 +2213,272 @@
       }
     }
 
-    // ================= 430–491 / 600–631 Display Overlays =================
+    // ================= 430–491 / 600–631 Display Overlays (M5.2 SD Mini Preview) =================
+    _ensureDisplaySdRenderer() {
+      if (!this.stageDisplayFx || typeof root.BattleArmatureRenderer !== 'function' || !root.MagiaArmatureCore) {
+        return null;
+      }
+      const st = this.displaySdState;
+      if (!st.canvas) {
+        const canvas = document.createElement('canvas');
+        canvas.className = 'stage-display-sd-canvas';
+        canvas.width = 1024;
+        canvas.height = 576;
+        this.stageDisplayFx.innerHTML = '';
+        this.stageDisplayFx.appendChild(canvas);
+        st.canvas = canvas;
+        st.renderer = new root.BattleArmatureRenderer({
+          canvas,
+          showGridPads: false,
+          defaultCamX: 0,
+          defaultCamY: 0,
+        });
+      }
+      return st.renderer;
+    }
+
+    _startDisplaySdLoop() {
+      const st = this.displaySdState;
+      if (!st.renderer) return;
+      st.active = true;
+      this.diagnostics.displayMiniActive = true;
+      if (this.stageDisplayFx) this.stageDisplayFx.classList.remove('hidden');
+      if (st.rafId || st.timerId) return;
+      st.lastMs = performance.now();
+
+      const tick = (nowMs) => {
+        if (!st.active || !st.renderer) return;
+        const dt = Math.min(0.08, Math.max(0.001, (nowMs - st.lastMs) / 1000));
+        st.lastMs = nowMs;
+        st.renderer.update(dt);
+        st.renderer.render();
+        st.framesRendered = st.renderer.framesRendered;
+        this.diagnostics.displayMiniFramesRendered = st.framesRendered;
+      };
+      const loop = (now) => {
+        if (!st.active) {
+          st.rafId = 0;
+          return;
+        }
+        tick(now);
+        st.rafId = requestAnimationFrame(loop);
+      };
+      st.rafId = requestAnimationFrame(loop);
+      st.timerId = setInterval(() => {
+        if (!st.active) {
+          clearInterval(st.timerId);
+          st.timerId = 0;
+          return;
+        }
+        const now = performance.now();
+        if (now - st.lastMs >= 32) tick(now);
+      }, 40);
+    }
+
+    _stopDisplaySdPreview() {
+      const st = this.displaySdState;
+      st.seq += 1;
+      st.active = false;
+      st.loadedCount = 0;
+      if (st.rafId) {
+        cancelAnimationFrame(st.rafId);
+        st.rafId = 0;
+      }
+      if (st.timerId) {
+        clearInterval(st.timerId);
+        st.timerId = 0;
+      }
+      if (st.renderer) {
+        st.renderer.clearAvatars();
+        const ctx = st.canvas && st.canvas.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, 1024, 576);
+      }
+      this.diagnostics.displayMiniActive = false;
+      this.diagnostics.displayMiniLoadedCount = 0;
+      if (this.stageDisplayFx) {
+        this.stageDisplayFx.classList.add('hidden');
+      }
+    }
+
+    _extractMiniIdCandidates(item) {
+      const out = [];
+      const push = (v) => {
+        const s = String(v || '').replace(/\D/g, '');
+        if (s && s !== '0' && !out.includes(s)) out.push(s);
+      };
+      if (!item || typeof item !== 'object') return out;
+      push(item.id);
+      push(item.miniId);
+      push(item.miniCharaNo);
+      push(item.miniCharId);
+      if (item.charaId) push(Number(item.charaId) * 100);
+      if (item.charId) push(Number(item.charId) * 100);
+      if (item.cardId && Number(item.cardId) >= 10000) push(Math.floor(Number(item.cardId) / 10) * 100);
+      push(item.cardId);
+      return out;
+    }
+
+    _playAnimeQueueOnAvatar(renderer, avatarId, animeList) {
+      const list = Array.isArray(animeList) && animeList.length > 0 ? animeList.map((s) => String(s || 'wait')) : ['wait'];
+      const playStep = (idx) => {
+        const clip = list[idx] || 'wait';
+        const isLast = idx >= list.length - 1;
+        renderer.playClip(avatarId, clip, {
+          loop: isLast,
+          onComplete: isLast ? null : () => playStep(idx + 1),
+        });
+      };
+      playStep(0);
+    }
+
+    async _mountDisplayMiniItems(items, opts) {
+      const renderer = this._ensureDisplaySdRenderer();
+      if (!renderer || !root.MagiaArmatureCore) return;
+      const st = this.displaySdState;
+      const seq = ++st.seq;
+      renderer.clearAvatars();
+      st.loadedCount = 0;
+
+      const invertY = Boolean(opts && opts.invertY);
+      const defaultSide = (opts && opts.side) || 'player';
+      const useFormationGrid = Boolean(opts && opts.useFormationGrid);
+
+      const tasks = items.map(async (item, idx) => {
+        const cands = this._extractMiniIdCandidates(item);
+        const side = item.isReverse || defaultSide === 'enemy' ? 'l' : 'r';
+        let asset = null;
+        for (const c of cands) {
+          asset = await renderer.loadMiniAsset(c, side);
+          if (asset) break;
+        }
+        if (seq !== st.seq || !asset) return;
+
+        let worldX = 0;
+        let worldY = -40;
+        if (useFormationGrid && !Number.isFinite(Number(item.x))) {
+          const pos = Number(item.pos || item.place || item.position || idx + 1) || 5;
+          const gp = root.MagiaArmatureCore.getGridWorldPos(defaultSide === 'enemy' ? 'enemy' : 'player', pos);
+          worldX = gp.worldX;
+          worldY = gp.worldY;
+        } else {
+          const rawX = Number.isFinite(Number(item.x)) ? Number(item.x) : 512;
+          const rawY = Number.isFinite(Number(item.y)) ? Number(item.y) : 288;
+          const cocosY = invertY ? 576 - rawY : rawY;
+          worldX = rawX - 512;
+          worldY = cocosY - 288;
+        }
+
+        const scale = Number.isFinite(Number(item.scale)) && Number(item.scale) > 0
+          ? Number(item.scale) * 0.62
+          : root.MagiaArmatureCore.FIELD_UNIT_SCALE;
+
+        const avId = `display_${idx}`;
+        const av = renderer.mountAvatar(avId, asset, {
+          uniqueId: idx + 1,
+          side: defaultSide === 'enemy' ? 'enemy' : 'player',
+          pos: Number(item.pos || item.place || 5),
+          posList: [Number(item.pos || item.place || 5)],
+          initialClip: 'wait',
+        });
+        av.homeWorldX = worldX;
+        av.homeWorldY = worldY;
+        av.worldX = worldX;
+        av.worldY = worldY;
+        av.baseScale = scale;
+        av.instance.x = worldX;
+        av.instance.y = worldY;
+        av.instance.scale = scale;
+
+        const animeList = Array.isArray(item.animeList)
+          ? item.animeList
+          : item.motion
+            ? [item.motion]
+            : ['wait'];
+        this._playAnimeQueueOnAvatar(renderer, avId, animeList);
+        st.loadedCount += 1;
+      });
+
+      await Promise.all(tasks);
+      if (seq !== st.seq) return;
+      this.diagnostics.displayMiniLoadedCount = st.loadedCount;
+      if (st.loadedCount > 0) {
+        this._startDisplaySdLoop();
+        renderer.render();
+        st.framesRendered = renderer.framesRendered;
+        this.diagnostics.displayMiniFramesRendered = st.framesRendered;
+      }
+    }
+
+    _extractFormationItems(payloadObj) {
+      if (!payloadObj) return [];
+      if (Array.isArray(payloadObj)) return payloadObj;
+      if (Array.isArray(payloadObj.charaList)) return payloadObj.charaList;
+      if (Array.isArray(payloadObj.unitList)) return payloadObj.unitList;
+      if (Array.isArray(payloadObj.formationList)) return payloadObj.formationList;
+      if (Array.isArray(payloadObj.miniList)) return payloadObj.miniList;
+      if (Array.isArray(payloadObj.list)) return payloadObj.list;
+      if (Array.isArray(payloadObj.idList)) {
+        return payloadObj.idList.map((id, i) => ({
+          id,
+          pos: Array.isArray(payloadObj.placeList) ? payloadObj.placeList[i] : i + 1,
+        }));
+      }
+      if (payloadObj.id || payloadObj.miniCharaNo || payloadObj.charaId || payloadObj.cardId) {
+        return [payloadObj];
+      }
+      return [];
+    }
+
     handleDisplayCommand(code, payloadRaw, payloadObj, callbacks) {
       if (code === 430) {
         if (!payloadObj) {
           this.miniCharMotion = String(payloadRaw || 'wait');
+          if (this.displaySdState.active && this.displaySdState.renderer) {
+            for (const av of this.displaySdState.renderer.avatars.values()) {
+              this.displaySdState.renderer.playClip(av.id, this.miniCharMotion, { loop: this.miniCharMotion === 'wait' });
+            }
+          }
           return;
         }
+        void this._mountDisplayMiniItems([payloadObj], { invertY: true, side: 'player' });
         const fadeMs = Math.max(0, Number(payloadObj.fade || 0) * 1000);
         if (fadeMs === 0) callbacks?.emitNoArg('nativeCallback', 0);
         else setTimeout(() => callbacks?.emitNoArg('nativeCallback', 0), Math.min(fadeMs, 400));
         return;
       }
-      if (code === 431) {
-        // Cascading stop: stops DisplayMiniChar + 450/460/465/467
+      if (code === 431 || code === 433 || code === 601 || code === 611 || code === 621) {
+        // Cascading stop & clean loop teardown (zero leaks)
         this.miniCharMotion = 'wait';
-        if (this.mediaRuntime) this.mediaRuntime.stopSurround();
-        if (this.stageDisplayFx) this.stageDisplayFx.classList.add('hidden');
+        if (code === 431 && this.mediaRuntime) this.mediaRuntime.stopSurround();
+        this._stopDisplaySdPreview();
         return;
       }
       if (code === 432) {
+        const items = this._extractFormationItems(payloadObj);
+        if (items.length > 0) {
+          void this._mountDisplayMiniItems(items, { invertY: false, side: 'player' });
+        }
         callbacks?.emitNoArg('nativeCallback', 10);
+        return;
+      }
+      if (code === 600 || code === 610 || code === 620) {
+        const items = this._extractFormationItems(payloadObj);
+        if (items.length > 0) {
+          void this._mountDisplayMiniItems(items, {
+            invertY: false,
+            side: code === 610 ? 'enemy' : 'player',
+            useFormationGrid: code === 600 || code === 610,
+          });
+        }
         return;
       }
       if (code === 450) {
         this.miniCharMotion = 'stance_on';
+        if (this.displaySdState.active && this.displaySdState.renderer) {
+          for (const av of this.displaySdState.renderer.avatars.values()) {
+            this.displaySdState.renderer.playClip(av.id, 'stance_on', { loop: true });
+          }
+        }
         if (this.mediaRuntime) {
           void this.mediaRuntime.playSe(1102);
           void this.mediaRuntime.playSurround('1103_chara_lvup_Loop', true);
@@ -2096,6 +2487,11 @@
       }
       if (code === 451) {
         this.miniCharMotion = 'reaction';
+        if (this.displaySdState.active && this.displaySdState.renderer) {
+          for (const av of this.displaySdState.renderer.avatars.values()) {
+            this.displaySdState.renderer.playClip(av.id, 'reaction', { loop: false });
+          }
+        }
         return;
       }
       if (code === 452) {
@@ -2130,6 +2526,9 @@
         miniCharMotion: this.miniCharMotion,
         live2dX: this.live2dX,
         topIntroActive: Boolean(this.topDirector && this.topDirector.introRunning),
+        displayMiniActive: this.displaySdState.active,
+        displayMiniLoadedCount: this.displaySdState.loadedCount,
+        displayMiniFramesRendered: this.displaySdState.framesRendered,
       };
     }
   }

@@ -111,20 +111,26 @@ const desktopHostApi = {
   },
   getBattleStageConfig: () => {
     try {
-      return JSON.parse(String(syncCall('getBattleStageConfig') || '{"battleStageMode":"sd"}')) as {
+      return JSON.parse(
+        String(syncCall('getBattleStageConfig') || '{"battleStageMode":"sd","skipMagiaInAuto":false}')
+      ) as {
         battleStageMode: 'sd' | 'card';
+        skipMagiaInAuto: boolean;
       };
     } catch {
-      return { battleStageMode: 'sd' as const };
+      return { battleStageMode: 'sd' as const, skipMagiaInAuto: false };
     }
   },
-  setBattleStageConfig: (patch: { battleStageMode?: 'sd' | 'card' }) => {
+  setBattleStageConfig: (patch: { battleStageMode?: 'sd' | 'card'; skipMagiaInAuto?: boolean }) => {
     try {
-      return JSON.parse(String(syncCall('setBattleStageConfig', patch) || '{"battleStageMode":"sd"}')) as {
+      return JSON.parse(
+        String(syncCall('setBattleStageConfig', patch) || '{"battleStageMode":"sd","skipMagiaInAuto":false}')
+      ) as {
         battleStageMode: 'sd' | 'card';
+        skipMagiaInAuto: boolean;
       };
     } catch {
-      return { battleStageMode: 'sd' as const };
+      return { battleStageMode: 'sd' as const, skipMagiaInAuto: false };
     }
   },
   getFontCharWhitelist: () => String(syncCall('getFontCharWhitelist') ?? ''),
