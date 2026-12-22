@@ -191,28 +191,35 @@
     }
   }
 
+  function getUiTex() {
+    return root.MagiaBattleUiTextures || {
+      uiSpriteUrl: (f) => `/_battle/api/ui-sprite?frame=${encodeURIComponent(String(f || ''))}`,
+      skillIconUrl: (id) => `/_battle/api/skill-icon?id=${encodeURIComponent(String(id || '0000'))}`,
+      tipsBgUrl: () => '/_battle/api/tips-bg',
+      alignIconUrl: () => '/_battle/api/ui-sprite?frame=icon_void.png',
+      qusAttUrl: () => '/_battle/api/ui-sprite?frame=qus_att_void.png',
+      statusIconUrl: (id) => `/_battle/api/ui-sprite?frame=icon_status_${id || 1000}.png`,
+      resolveStatusIconId: () => 1001,
+      getDiscTextureSpec: () => ({
+        kind: 'blast_h',
+        cls: 'type-blast',
+        label: 'Blast',
+        dir: '•',
+        color: '#ff5d96',
+        baseFrame: 'ui_command_11.png',
+        txFrame: 'ui_command_tx_01.png',
+        qusFrame: 'qus_command_blast_h.png',
+      }),
+      questEmblemFrame: () => 'qb_menu_top_02.png',
+      renderSpriteDigitsHtml: (v) => `<span>${v}</span>`,
+      renderTargetRangeGridHtml: () => '',
+    };
+  }
+
   function discMeta(discType) {
     const api = getBattleApi();
     const DT = api.DiscType || {};
-    if (discType === DT.ACCELE || discType === DT.MPUP || discType === 6) {
-      return { cls: 'type-accele', label: 'Accele', dir: 'MP+', color: '#45a8ff' };
-    }
-    if (discType === DT.CHARGE || discType === 7) {
-      return { cls: 'type-charge', label: 'Charge', dir: '⚡+1', color: '#ff5d78' };
-    }
-    if (discType === DT.BLAST_HORIZONTAL || discType === DT.RANGE_H || discType === 2) {
-      return { cls: 'type-blast', label: 'Blast', dir: '↔ 横', color: '#ff9638' };
-    }
-    if (discType === DT.BLAST_VERTICAL || discType === DT.RANGE_V || discType === 3) {
-      return { cls: 'type-blast', label: 'Blast', dir: '↕ 纵', color: '#ff9638' };
-    }
-    if (discType === DT.BLAST_SLASH || discType === DT.RANGE_S || discType === 4) {
-      return { cls: 'type-blast', label: 'Blast', dir: '⤢ 斜', color: '#ff9638' };
-    }
-    if (discType === DT.BLAST_BACKSLASH || discType === DT.RANGE_B || discType === 5) {
-      return { cls: 'type-blast', label: 'Blast', dir: '⤡ 反斜', color: '#ff9638' };
-    }
-    return { cls: 'type-blast', label: 'Blast', dir: '•', color: '#ff9638' };
+    return getUiTex().getDiscTextureSpec(discType, DT);
   }
 
   class DesktopBattleStage {
@@ -270,9 +277,23 @@
       const persistedCfg =
         root.MagiaDesktop && typeof root.MagiaDesktop.getBattleStageConfig === 'function'
           ? root.MagiaDesktop.getBattleStageConfig()
-          : { battleStageMode: 'sd', skipMagiaInAuto: false };
+          : {
+              battleStageMode: 'sd',
+              skipMagiaInAuto: false,
+              autoUseMagia: true,
+              autoUseSkill: true,
+              autoUseConnect: true,
+            };
       this.stageMode = persistedCfg && persistedCfg.battleStageMode === 'card' ? 'card' : 'sd';
       this.skipMagiaInAuto = Boolean(persistedCfg && persistedCfg.skipMagiaInAuto);
+      this.autoUseMagia = persistedCfg ? persistedCfg.autoUseMagia !== false : true;
+      this.autoUseSkill = persistedCfg ? persistedCfg.autoUseSkill !== false : true;
+      this.autoUseConnect = persistedCfg ? persistedCfg.autoUseConnect !== false : true;
+      // Bottom 3-state Android deck mode: 'deck' | 'magia' | 'skill'
+      this.deckMode = 'deck';
+      this.subModalKind = null; // null | 'pause' | 'auto' | 'help' | 'skillConfirm' | 'fieldArt'
+      this.unitDetailOpen = false;
+      this.unitDetailUid = null;
       this.battleClock =
         root.MagiaArmatureCore && typeof root.MagiaArmatureCore.BattleClock === 'function'
           ? new root.MagiaArmatureCore.BattleClock()
@@ -347,6 +368,7 @@
 
     _buildDom() {
       if (!this.rootEl) return;
+      const tex = getUiTex();
       this.rootEl.innerHTML =
         '<div class="battle-bg-layer">' +
         '  <img id="battleBgImg" class="battle-bg-img hidden" alt="" />' +
@@ -354,23 +376,30 @@
         '</div>' +
         '<header class="battle-top-bar">' +
         '  <div class="battle-top-left">' +
+        `    <button id="battlePauseBtn" type="button" class="battle-ctrl-btn battle-tex-menu-btn" title="暂停菜单 / 任务 / 详情 / 自动设定 (Esc)" aria-label="MENU"><img class="battle-btn-bg" src="${tex.uiSpriteUrl('qb_menu_01.png')}" alt="MENU" draggable="false" /><span class="battle-card-only-label">暂停</span></button>` +
         '    <span id="battleTitleEl" class="battle-title">战斗舞台</span>' +
-        '    <span id="battleWavePill" class="battle-pill wave">WAVE 1/1</span>' +
-        '    <span id="battleTurnPill" class="battle-pill">TURN 1</span>' +
-        '    <span id="battleChargePill" class="battle-pill charge">⚡ Charge ×0</span>' +
+        `    <span id="battleWavePill" class="battle-pill wave battle-tex-wave"><img class="battle-plate-bg" src="${tex.uiSpriteUrl('hd_battle.png')}" alt="" draggable="false" /><span id="battleWaveVal" class="battle-plate-val">1/1</span></span>` +
+        `    <span id="battleTurnPill" class="battle-pill battle-tex-turn"><img id="battleTurnBgImg" class="battle-plate-bg" src="${tex.uiSpriteUrl('hd_turn.png')}" alt="" draggable="false" /><span id="battleTurnVal" class="battle-plate-val">1</span></span>` +
         '    <span id="battleModePill" class="battle-pill mode hidden"></span>' +
         '  </div>' +
         '  <div class="battle-top-right">' +
-        '    <span id="battleChestPill" class="battle-pill chest">🧰 0</span>' +
+        `    <span id="battleChestPill" class="battle-pill chest battle-tex-chest"><img class="battle-plate-bg" src="${tex.uiSpriteUrl('hd_treasure.png')}" alt="" draggable="false" /><img class="battle-chest-ico" src="${tex.uiSpriteUrl('hd_treasure_box2.png')}" alt="" draggable="false" /><span id="battleChestVal" class="battle-chest-val">0</span></span>` +
         '    <button id="battleSkipPrologueBtn" type="button" class="battle-ctrl-btn danger hidden">跳过序章战斗</button>' +
-        '    <button id="battleViewToggleBtn" type="button" class="battle-ctrl-btn" title="切换 SD 骨骼 / 精简卡片视图 (V)">SD 骨骼</button>' +
-        '    <button id="battleSkipMagiaBtn" type="button" class="battle-ctrl-btn" title="切换 Auto 模式下是否使用轻量必杀过场">Auto必杀</button>' +
-        '    <button id="battleSkillDrawerBtn" type="button" class="battle-ctrl-btn">主动技能</button>' +
-        '    <button id="battleAutoBtn" type="button" class="battle-ctrl-btn" title="切换自动战斗 (A / Space)">AUTO</button>' +
-        '    <button id="battleSpeedBtn" type="button" class="battle-ctrl-btn" title="切换倍速 (S)">1x</button>' +
-        '    <button id="battlePauseBtn" type="button" class="battle-ctrl-btn" title="暂停 / 任务 / 撤退 (Esc)">暂停</button>' +
+        '    <button id="battleViewToggleBtn" type="button" class="battle-ctrl-btn battle-desktop-only-btn" title="切换 SD 骨骼 / 精简卡片视图 (V)">SD 骨骼</button>' +
+        '    <button id="battleSkipMagiaBtn" type="button" class="battle-ctrl-btn battle-desktop-only-btn" title="切换 Auto 模式下是否使用轻量必杀过场">Auto略必杀</button>' +
+        `    <button id="battleAutoBtn" type="button" class="battle-ctrl-btn battle-tex-auto-btn" title="切换自动战斗 (A / Space)" aria-label="AUTO"><img id="battleAutoImg" class="battle-btn-bg" src="${tex.uiSpriteUrl('hd_menu_auto_off.png')}" alt="AUTO" draggable="false" /><span class="battle-card-only-label">AUTO</span></button>` +
+        `    <button id="battleSpeedBtn" type="button" class="battle-ctrl-btn battle-tex-speed-btn" title="切换倍速 (S)" aria-label="倍速"><img id="battleSpeedImg" class="battle-btn-bg" src="${tex.uiSpriteUrl('rapid_button_01.png')}" alt="" draggable="false" /><span id="battleSpeedLabel" class="battle-speed-label">x1.0</span></button>` +
         '  </div>' +
         '</header>' +
+        // Top-Center Selected 3-Disc Queue + Lead Disc Bonus Banner (Android `entryMngr`)
+        '<div id="battleSelectedQueue" class="battle-selected-queue hidden"></div>' +
+        // Top-Center Large Boss Wide HP/MP Bar (`boss_hp_bg.png`)
+        '<div id="battleBossHpBar" class="battle-boss-hp-bar hidden"></div>' +
+        // Right-Side Charge Counter (`UI_CHARGE_POS`) & Field Art Button (`fieldArtButton`)
+        '<div id="battleChargePill" class="battle-charge-widget hidden"></div>' +
+        `<button id="battleFieldArtBtn" type="button" class="battle-field-art-btn hidden" title="场地效果"><img src="${tex.uiSpriteUrl('field_art_button.png')}" alt="场地效果" draggable="false" /></button>` +
+        // Subtle Official AUTO BATTLE floating ribbon
+        `<div id="battleAutoBanner" class="battle-auto-banner hidden"><img class="battle-auto-banner-bg" src="${tex.uiSpriteUrl('autobattle_00.png')}" alt="" draggable="false" /><img class="battle-auto-banner-txt" src="${tex.uiSpriteUrl('autobattle_01.png')}" alt="AUTO" draggable="false" /></div>` +
         '<section id="battleSdStage" class="battle-sd-stage">' +
         '  <canvas id="battleSdCanvas" class="battle-sd-canvas" width="1024" height="576"></canvas>' +
         '  <div id="battleSdHudLayer" class="battle-sd-hud-layer"></div>' +
@@ -396,24 +425,31 @@
         '  <div class="battle-skill-movie-skip-hint">点击任意处跳过必杀演出</div>' +
         '</div>' +
         '<div id="battleBannerEl" class="battle-banner hidden"></div>' +
+        // Bottom 3-State Official Android Command Deck (`DECK` / `MAGIA` / `SKILL`)
         '<section id="battleBottomDeck" class="battle-bottom-deck">' +
         '  <div class="battle-deck-top-row">' +
-        '    <div id="battleMagiaBar" class="battle-magia-bar"></div>' +
+        '    <div id="battleCardMagiaBar" class="battle-magia-bar"></div>' +
         '    <div class="battle-deck-actions">' +
         '      <span id="battleQueueIndicator" class="battle-queue-indicator">已选 0 / 3</span>' +
         '      <button id="battleUndoBtn" type="button" class="battle-ctrl-btn" title="取消上一枚行动盘 (Backspace)">撤销</button>' +
         '      <button id="battleCommitBtn" type="button" class="battle-ctrl-btn active hidden">执行回合</button>' +
         '    </div>' +
         '  </div>' +
+        `  <button id="battleMagiaOrbBtn" type="button" class="battle-orb-btn battle-orb-magia" title="展开 Magia / Doppel 必杀盘 (M)"><img id="battleMagiaOrbImg" src="${tex.uiSpriteUrl('magia_disable.png')}" alt="MAGIA" draggable="false" /></button>` +
         '  <div id="battleDiscRow" class="battle-disc-row"></div>' +
+        '  <div id="battleMagiaBar" class="battle-magia-strip hidden"></div>' +
+        `  <button id="battleSkillDrawerBtn" type="button" class="battle-orb-btn battle-orb-skill" title="展开主动技能栏"><img id="battleSkillOrbImg" src="${tex.uiSpriteUrl('skill_b01.png')}" alt="SKILL" draggable="false" /><span class="battle-card-only-label">主动技能</span></button>` +
         '</section>' +
+        // Bottom-Anchored Official Android Skill Strip (`faceMngr`, replaces blocking center box)
         '<div id="battleSkillDrawer" class="battle-skill-drawer hidden">' +
         '  <div class="battle-skill-drawer-head">' +
-        '    <span>主动技能（记忆结晶 / 精神强化，支持选盘中途释放）</span>' +
-        '    <button id="battleSkillDrawerCloseBtn" type="button" class="battle-ctrl-btn">关闭</button>' +
+        '    <span>主动技能（点击技能图标查看详情或发动）</span>' +
+        '    <button id="battleSkillDrawerCloseBtn" type="button" class="battle-ctrl-btn">返回行动盘</button>' +
         '  </div>' +
         '  <div id="battleSkillDrawerBody" class="battle-skill-drawer-body"></div>' +
         '</div>' +
+        // Fullscreen Official Unit Detail Screen (`qus_*`)
+        '<div id="battleUnitDetailOverlay" class="battle-unit-detail-overlay hidden"></div>' +
         '<div id="battleTooltip" class="battle-tooltip hidden"></div>' +
         '<div id="battleModalBackdrop" class="battle-modal-backdrop hidden"></div>' +
         '<div id="battleTipsOverlay" class="battle-tips-overlay hidden"></div>';
@@ -422,16 +458,30 @@
         bgImg: this.rootEl.querySelector('#battleBgImg'),
         title: this.rootEl.querySelector('#battleTitleEl'),
         wavePill: this.rootEl.querySelector('#battleWavePill'),
+        waveVal: this.rootEl.querySelector('#battleWaveVal'),
         turnPill: this.rootEl.querySelector('#battleTurnPill'),
+        turnBgImg: this.rootEl.querySelector('#battleTurnBgImg'),
+        turnVal: this.rootEl.querySelector('#battleTurnVal'),
         chargePill: this.rootEl.querySelector('#battleChargePill'),
         chestPill: this.rootEl.querySelector('#battleChestPill'),
+        chestVal: this.rootEl.querySelector('#battleChestVal'),
         modePill: this.rootEl.querySelector('#battleModePill'),
+        selectedQueue: this.rootEl.querySelector('#battleSelectedQueue'),
+        bossHpBar: this.rootEl.querySelector('#battleBossHpBar'),
+        fieldArtBtn: this.rootEl.querySelector('#battleFieldArtBtn'),
+        autoBanner: this.rootEl.querySelector('#battleAutoBanner'),
         skipPrologueBtn: this.rootEl.querySelector('#battleSkipPrologueBtn'),
         viewToggleBtn: this.rootEl.querySelector('#battleViewToggleBtn'),
         skipMagiaBtn: this.rootEl.querySelector('#battleSkipMagiaBtn'),
         skillDrawerBtn: this.rootEl.querySelector('#battleSkillDrawerBtn'),
+        skillOrbImg: this.rootEl.querySelector('#battleSkillOrbImg'),
+        magiaOrbBtn: this.rootEl.querySelector('#battleMagiaOrbBtn'),
+        magiaOrbImg: this.rootEl.querySelector('#battleMagiaOrbImg'),
         autoBtn: this.rootEl.querySelector('#battleAutoBtn'),
+        autoImg: this.rootEl.querySelector('#battleAutoImg'),
         speedBtn: this.rootEl.querySelector('#battleSpeedBtn'),
+        speedImg: this.rootEl.querySelector('#battleSpeedImg'),
+        speedLabel: this.rootEl.querySelector('#battleSpeedLabel'),
         pauseBtn: this.rootEl.querySelector('#battlePauseBtn'),
         sdStage: this.rootEl.querySelector('#battleSdStage'),
         sdCanvas: this.rootEl.querySelector('#battleSdCanvas'),
@@ -452,6 +502,7 @@
         banner: this.rootEl.querySelector('#battleBannerEl'),
         bottomDeck: this.rootEl.querySelector('#battleBottomDeck'),
         magiaBar: this.rootEl.querySelector('#battleMagiaBar'),
+        cardMagiaBar: this.rootEl.querySelector('#battleCardMagiaBar'),
         queueIndicator: this.rootEl.querySelector('#battleQueueIndicator'),
         undoBtn: this.rootEl.querySelector('#battleUndoBtn'),
         commitBtn: this.rootEl.querySelector('#battleCommitBtn'),
@@ -459,6 +510,7 @@
         skillDrawer: this.rootEl.querySelector('#battleSkillDrawer'),
         skillDrawerCloseBtn: this.rootEl.querySelector('#battleSkillDrawerCloseBtn'),
         skillDrawerBody: this.rootEl.querySelector('#battleSkillDrawerBody'),
+        unitDetailOverlay: this.rootEl.querySelector('#battleUnitDetailOverlay'),
         tooltip: this.rootEl.querySelector('#battleTooltip'),
         modalBackdrop: this.rootEl.querySelector('#battleModalBackdrop'),
         tipsOverlay: this.rootEl.querySelector('#battleTipsOverlay'),
@@ -470,6 +522,12 @@
       this.els.viewToggleBtn.addEventListener('click', () => this.toggleStageMode());
       if (this.els.skipMagiaBtn) {
         this.els.skipMagiaBtn.addEventListener('click', () => this.toggleSkipMagiaInAuto());
+      }
+      if (this.els.magiaOrbBtn) {
+        this.els.magiaOrbBtn.addEventListener('click', () => this.toggleMagiaDeckMode());
+      }
+      if (this.els.fieldArtBtn) {
+        this.els.fieldArtBtn.addEventListener('click', () => this.openFieldArtModal());
       }
       if (this.els.skillMovieOverlay) {
         this.els.skillMovieOverlay.addEventListener('pointerup', (e) => {
@@ -505,11 +563,17 @@
       this.els.commitBtn.addEventListener('click', () => void this._commitManualTurn());
       this.els.skipPrologueBtn.addEventListener('click', () => this.skipPrologueBattle());
 
-      // Right-click on disc row cancels last selected disc
+      // Right-click on disc row or selected queue cancels last selected disc
       this.els.discRow.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         this.cancelLastDisc();
       });
+      if (this.els.selectedQueue) {
+        this.els.selectedQueue.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          this.cancelLastDisc();
+        });
+      }
 
       // Keep battle stage clicks physically isolated from underlying #gameFrame
       this.rootEl.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -537,15 +601,27 @@
 
         if (e.key === 'Escape') {
           e.preventDefault();
-          if (this.skillDrawerOpen) {
-            this.closeSkillDrawer();
+          if (this.unitDetailOpen) {
+            this.closeUnitDetail();
+          } else if (this.subModalKind === 'auto' || this.subModalKind === 'help') {
+            this.openPauseModal();
+          } else if (this.subModalKind === 'skillConfirm' || this.subModalKind === 'fieldArt') {
+            this._closeSubModal();
+          } else if (this.skillDrawerOpen || this.deckMode !== 'deck') {
+            this.setDeckMode('deck');
           } else {
             this.togglePauseModal();
           }
           return;
         }
-        if (this.pauseModalOpen) return;
+        if (this.pauseModalOpen || this.unitDetailOpen || this.subModalKind) return;
         if (this.mode === 'mirror') return;
+
+        if (e.key === 'm' || e.key === 'M') {
+          e.preventDefault();
+          this.toggleMagiaDeckMode();
+          return;
+        }
 
         if (e.key === 'a' || e.key === 'A' || e.key === ' ') {
           e.preventDefault();
@@ -1104,8 +1180,127 @@
       return next;
     }
 
+    updateAutoSettings(patch, persist = true) {
+      if (!patch || typeof patch !== 'object') return;
+      if (typeof patch.skipMagiaInAuto === 'boolean') {
+        this.skipMagiaInAuto = patch.skipMagiaInAuto;
+        this.diagnostics.skipMagiaInAuto = patch.skipMagiaInAuto;
+      }
+      if (typeof patch.autoUseMagia === 'boolean') this.autoUseMagia = patch.autoUseMagia;
+      if (typeof patch.autoUseSkill === 'boolean') this.autoUseSkill = patch.autoUseSkill;
+      if (typeof patch.autoUseConnect === 'boolean') this.autoUseConnect = patch.autoUseConnect;
+      if (persist && root.MagiaDesktop && typeof root.MagiaDesktop.setBattleStageConfig === 'function') {
+        root.MagiaDesktop.setBattleStageConfig({
+          skipMagiaInAuto: this.skipMagiaInAuto,
+          autoUseMagia: this.autoUseMagia,
+          autoUseSkill: this.autoUseSkill,
+          autoUseConnect: this.autoUseConnect,
+        });
+      }
+      this._applyStageModeUi();
+    }
+
     toggleSkipMagiaInAuto() {
       return this.setSkipMagiaInAuto(!this.skipMagiaInAuto, true);
+    }
+
+    setDeckMode(mode) {
+      const next = mode === 'magia' || mode === 'skill' ? mode : 'deck';
+      if (this.isAnimating && next !== 'deck') return;
+      this.deckMode = next;
+      this.skillDrawerOpen = next === 'skill';
+      this._syncDeckModeUi();
+      if (next === 'skill') {
+        this._renderSkillDrawer();
+      } else if (next === 'magia') {
+        this._renderMagiaBar();
+      } else {
+        this._renderDiscHand();
+      }
+    }
+
+    toggleMagiaDeckMode() {
+      if (!this.engine || this.isAnimating) return;
+      if (this.deckMode === 'magia') {
+        this._playSeSafe('1003');
+        this.setDeckMode('deck');
+        return;
+      }
+      if (!this._hasAnyReadyMagia()) {
+        this._playSeSafe('1003');
+        return;
+      }
+      this._playSeSafe('1002');
+      this.setDeckMode('magia');
+    }
+
+    _hasAnyReadyMagia() {
+      if (!this.engine) return false;
+      const consumeDoppelMp = this.engine.model.consumeDoppelMp || 1500;
+      for (const u of this.engine.model.playerCamp.getBodyUnits()) {
+        if (!u.isDead && (u.canCastDoppel(consumeDoppelMp) || u.canCastMagia())) return true;
+      }
+      return false;
+    }
+
+    _hasAnyReadyActiveSkill() {
+      if (!this.engine) return false;
+      for (const u of this.engine.model.playerCamp.getBodyUnits()) {
+        if (u.isDead) continue;
+        const actives = u.getActiveMemorias();
+        for (let i = 0; i < actives.length; i++) {
+          if (u.canCastActiveSkill(i)) return true;
+        }
+      }
+      return false;
+    }
+
+    _syncDeckModeUi() {
+      if (!this.els) return;
+      const tex = getUiTex();
+      const mode = this.deckMode || 'deck';
+      const isSd = this.stageMode === 'sd';
+      const anyMagia = this._hasAnyReadyMagia();
+      const anySkill = this._hasAnyReadyActiveSkill();
+
+      if (this.els.bottomDeck) {
+        this.els.bottomDeck.dataset.deckMode = mode;
+      }
+      if (this.els.discRow) {
+        this.els.discRow.classList.toggle('hidden', isSd && mode !== 'deck');
+      }
+      if (this.els.magiaBar) {
+        this.els.magiaBar.classList.toggle('hidden', !(isSd && mode === 'magia'));
+      }
+      if (this.els.skillDrawer) {
+        this.els.skillDrawer.classList.toggle('hidden', mode !== 'skill');
+      }
+      if (this.els.magiaOrbBtn && this.els.magiaOrbImg) {
+        const hideMagiaOrb = mode === 'skill';
+        this.els.magiaOrbBtn.classList.toggle('hidden', hideMagiaOrb);
+        this.els.magiaOrbBtn.classList.toggle('is-ready', mode === 'deck' && anyMagia);
+        this.els.magiaOrbBtn.classList.toggle('is-back', mode === 'magia');
+        const frame =
+          mode === 'magia'
+            ? 'magia_b_back.png'
+            : anyMagia
+              ? 'magia_b.png'
+              : 'magia_disable.png';
+        this.els.magiaOrbImg.src = tex.uiSpriteUrl(frame);
+      }
+      if (this.els.skillDrawerBtn && this.els.skillOrbImg) {
+        const hideSkillOrb = isSd && mode === 'magia';
+        this.els.skillDrawerBtn.classList.toggle('hidden', hideSkillOrb);
+        this.els.skillDrawerBtn.classList.toggle('is-ready', mode === 'deck' && anySkill);
+        this.els.skillDrawerBtn.classList.toggle('is-back', mode === 'skill');
+        const frame =
+          mode === 'skill'
+            ? 'ui_disk_bt.png'
+            : anySkill
+              ? 'skill_b02.png'
+              : 'skill_b01.png';
+        this.els.skillOrbImg.src = tex.uiSpriteUrl(frame);
+      }
     }
 
     _applyStageModeUi() {
@@ -2186,9 +2381,11 @@
     _showTipsOverlay(tips) {
       const el = this.els && this.els.tipsOverlay;
       if (!el || !tips || (!tips.title && !tips.text)) return;
+      const tex = getUiTex();
       const title = this._t(String(tips.title || 'Tips'));
       const rawText = String(tips.text || '').replace(/@/g, '\n');
       const textHtml = escapeHtml(this._t(rawText)).replace(/\n/g, '<br/>');
+      el.style.backgroundImage = `url("${tex.tipsBgUrl()}")`;
       el.innerHTML =
         '<div class="battle-tips-card">' +
         `  <div class="battle-tips-badge">TIPS · ${escapeHtml(title)}</div>` +
@@ -2391,23 +2588,27 @@
       this.els.bottomDeck.classList.add('hidden');
       this.els.mirrorEl.classList.add('hidden');
       this.els.title.textContent = '检测到中断战斗存档';
-      this.els.wavePill.textContent = `WAVE ${waveIdx}/${totalWaves}`;
-      this.els.turnPill.textContent = `TURN ${displayTurn}`;
+      if (this.els.waveVal) this.els.waveVal.textContent = `${waveIdx}/${totalWaves}`;
+      if (this.els.turnVal) this.els.turnVal.textContent = `${displayTurn}`;
 
+      const tex = getUiTex();
       this.diagnostics.resumeModalOpen = true;
       const decision = await new Promise((resolve) => {
         this.resumeModalState = { resolve };
         this.els.modalBackdrop.innerHTML =
-          '<div class="battle-modal-card">' +
-          '  <div class="battle-modal-title">未完成的战斗</div>' +
-          '  <div class="battle-modal-body">' +
-          `    关卡：<strong>${escapeHtml(title)}</strong><br/>` +
-          `    进度：WAVE ${waveIdx}/${totalWaves} · 第 ${displayTurn} 回合<br/>` +
-          '    是否继续进行未完成的战斗？' +
-          '  </div>' +
-          '  <div class="battle-modal-actions">' +
-          '    <button id="battleResumeAbandonBtn" type="button" class="battle-modal-btn danger">退出本场</button>' +
-          '    <button id="battleResumeContinueBtn" type="button" class="battle-modal-btn primary">继续战斗</button>' +
+          `<div class="battle-modal-card battle-popup-official">` +
+          `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
+          '  <div class="battle-popup-content">' +
+          '    <div class="battle-popup-header-title">未完成的战斗</div>' +
+          '    <div class="battle-modal-body">' +
+          `      <div class="battle-resume-quest-name">${escapeHtml(title)}</div>` +
+          `      <div class="battle-resume-progress">WAVE ${waveIdx}/${totalWaves} · 第 ${displayTurn} 回合</div>` +
+          '      <div class="battle-resume-prompt">是否继续进行未完成的战斗？</div>' +
+          '    </div>' +
+          '    <div class="battle-modal-actions">' +
+          `      <button id="battleResumeAbandonBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn02_01.png')}" alt="" draggable="false" /><span class="dark">放弃</span></button>` +
+          `      <button id="battleResumeContinueBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn01_01.png')}" alt="" draggable="false" /><span class="light">继续</span></button>` +
+          '    </div>' +
           '  </div>' +
           '</div>';
         this.els.modalBackdrop.classList.remove('hidden');
@@ -2555,24 +2756,28 @@
       this.els.bottomDeck.classList.add('hidden');
       this.els.mirrorEl.classList.add('hidden');
       this.els.title.textContent = modalTitle;
-      this.els.wavePill.textContent = isPreparationOnly ? '未扣体预约' : '离线恢复';
-      this.els.turnPill.textContent = kindLabel;
+      if (this.els.waveVal) this.els.waveVal.textContent = isPreparationOnly ? '预约' : '恢复';
+      if (this.els.turnVal) this.els.turnVal.textContent = kindLabel;
 
+      const tex = getUiTex();
       this.diagnostics.resumeModalOpen = true;
       const decision = await new Promise((resolve) => {
         this.resumeModalState = { resolve };
         this.els.modalBackdrop.innerHTML =
-          '<div class="battle-modal-card">' +
-          `  <div class="battle-modal-title">${escapeHtml(modalTitle)}</div>` +
-          '  <div class="battle-modal-body">' +
-          `    记录：<strong>${escapeHtml(detailLine)}</strong><br/>` +
-          `    ${modalHint}` +
-          '  </div>' +
-          '  <div class="battle-modal-actions">' +
-          `    <button id="battleResumeAbandonBtn" type="button" class="battle-modal-btn danger">${escapeHtml(cancelLabel)}</button>` +
+          `<div class="battle-modal-card battle-popup-official">` +
+          `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
+          '  <div class="battle-popup-content">' +
+          `    <div class="battle-popup-header-title">${escapeHtml(modalTitle)}</div>` +
+          '    <div class="battle-modal-body">' +
+          `      <div class="battle-resume-quest-name">${escapeHtml(detailLine)}</div>` +
+          `      <div class="battle-resume-prompt">${modalHint}</div>` +
+          '    </div>' +
+          '    <div class="battle-modal-actions">' +
+          `      <button id="battleResumeAbandonBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn02_01.png')}" alt="" draggable="false" /><span class="dark">${escapeHtml(cancelLabel)}</span></button>` +
           (canRestart
-            ? `    <button id="battleResumeContinueBtn" type="button" class="battle-modal-btn primary">${escapeHtml(restartLabel)}</button>`
+            ? `      <button id="battleResumeContinueBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn01_01.png')}" alt="" draggable="false" /><span class="light">${escapeHtml(restartLabel)}</span></button>`
             : '') +
+          '    </div>' +
           '  </div>' +
           '</div>';
         this.els.modalBackdrop.classList.remove('hidden');
@@ -2816,8 +3021,8 @@
       this.els.autoBtn.classList.add('hidden');
       this.els.speedBtn.classList.add('hidden');
       this.els.title.textContent = '第二部 · 镜界决战回放';
-      this.els.wavePill.textContent = 'MIRROR BATTLE';
-      this.els.turnPill.textContent = `0 / ${targetHits}`;
+      if (this.els.waveVal) this.els.waveVal.textContent = 'MIRROR';
+      if (this.els.turnVal) this.els.turnVal.textContent = `0/${targetHits}`;
       this.els.chargePill.classList.add('hidden');
       this.els.modePill.textContent = '剧情回放';
       this.els.modePill.classList.remove('hidden');
@@ -2833,7 +3038,7 @@
     _renderMirrorStage() {
       const st = this.mirrorState;
       if (!st || !this.els.mirrorEl) return;
-      this.els.turnPill.textContent = `${st.hits} / ${st.targetHits}`;
+      if (this.els.turnVal) this.els.turnVal.textContent = `${st.hits}/${st.targetHits}`;
       const pct = Math.min(100, Math.round((st.hits / st.targetHits) * 100));
       const done = st.hits >= st.targetHits;
 
@@ -2954,14 +3159,18 @@
       this.isAnimating = false;
       this.isSettling = false;
       this.skillDrawerOpen = false;
+      this.deckMode = 'deck';
+      this.subModalKind = null;
+      this.unitDetailOpen = false;
+      this.unitDetailUid = null;
       this.pauseModalOpen = false;
       this.continueModalOpen = false;
       this.playedStoryIds.clear();
       this.actingUid = null;
       this.hitUids.clear();
       this.chestDropCount = 0;
-      if (this.els && this.els.chestPill) {
-        this.els.chestPill.textContent = '🧰 0';
+      if (this.els && this.els.chestVal) {
+        this.els.chestVal.textContent = '0';
       }
 
       this.diagnostics.mode = mode;
@@ -3061,6 +3270,10 @@
       this.isAnimating = false;
       this.isSettling = false;
       this.skillDrawerOpen = false;
+      this.deckMode = 'deck';
+      this.subModalKind = null;
+      this.unitDetailOpen = false;
+      this.unitDetailUid = null;
       this.pauseModalOpen = false;
       this.continueModalOpen = false;
       if (this.resumeModalState) {
@@ -3070,6 +3283,9 @@
         this.battleClock.reset();
       }
       if (this.armatureRenderer) {
+        this.armatureRenderer.connectEligiblePosSet.clear();
+        this.armatureRenderer.connectHoverPos = null;
+        this.armatureRenderer.selectedActorPosSet.clear();
         this.armatureRenderer.clearAvatars();
       }
       this.sdLoadedUids.clear();
@@ -3091,6 +3307,20 @@
         this.els.skillDrawer.classList.add('hidden');
         this.els.modalBackdrop.classList.add('hidden');
         this.els.modalBackdrop.innerHTML = '';
+        if (this.els.unitDetailOverlay) {
+          this.els.unitDetailOverlay.classList.add('hidden');
+          this.els.unitDetailOverlay.innerHTML = '';
+        }
+        if (this.els.selectedQueue) {
+          this.els.selectedQueue.classList.add('hidden');
+          this.els.selectedQueue.innerHTML = '';
+        }
+        if (this.els.bossHpBar) {
+          this.els.bossHpBar.classList.add('hidden');
+          this.els.bossHpBar.innerHTML = '';
+        }
+        if (this.els.fieldArtBtn) this.els.fieldArtBtn.classList.add('hidden');
+        if (this.els.autoBanner) this.els.autoBanner.classList.add('hidden');
         this.els.banner.classList.add('hidden');
         this.els.popupsLayer.innerHTML = '';
         if (this.els.indicateLayer) this.els.indicateLayer.innerHTML = '';
@@ -3130,6 +3360,8 @@
       const tokens = [];
       for (const u of this.engine.model.playerCamp.getBodyUnits()) {
         tokens.push(this._unitArtKey(u, 'face'));
+        tokens.push(this._unitArtKey(u, 'disc'));
+        tokens.push(this._unitArtKey(u, 'bust'));
       }
       for (const u of this.engine.model.enemyCamp.getBodyUnits()) {
         tokens.push(this._unitArtKey(u, 'enemy'));
@@ -3197,21 +3429,62 @@
 
     _renderAll() {
       if (!this.engine) return;
+      const tex = getUiTex();
       const st = this.engine.getBattleState();
       const scenario = this.engine.model.rawInput.scenario || {};
       const titleText =
         [scenario.title, scenario.titleExtend].filter(Boolean).map((s) => this._t(s)).join(' · ') ||
         (this.mode === 'arena' ? '镜层对战' : '战术战斗');
 
-      this.els.title.textContent = titleText;
-      this.els.wavePill.textContent = `WAVE ${st.waveIndex + 1}/${st.totalWaves}`;
-      const limitStr = this.engine.model.limitTurn > 0 ? `/${this.engine.model.limitTurn}` : '';
-      this.els.turnPill.textContent = `TURN ${st.totalTurn + (this.isAnimating ? 0 : 1)}${limitStr}`;
-      this.els.chargePill.textContent = `⚡ Charge ×${st.playerChargeCount}`;
+      if (this.els.title) this.els.title.textContent = titleText;
+      if (this.els.waveVal) {
+        this.els.waveVal.textContent = `${st.waveIndex + 1}/${st.totalWaves}`;
+      }
+      const displayTurn = Math.min(99, st.totalTurn + (this.isAnimating ? 0 : 1));
+      const limitTurn = Number(this.engine.model.limitTurn) || 0;
+      if (this.els.turnVal) {
+        this.els.turnVal.textContent = limitTurn > 0 ? `${displayTurn}/${limitTurn}` : String(displayTurn);
+      }
+      if (this.els.turnBgImg) {
+        const turnFrame =
+          limitTurn > 0
+            ? displayTurn >= limitTurn
+              ? 'hd_turn_ex2.png'
+              : 'hd_turn_ex1.png'
+            : 'hd_turn.png';
+        this.els.turnBgImg.src = tex.uiSpriteUrl(turnFrame);
+        if (this.els.turnPill) {
+          this.els.turnPill.classList.toggle('is-limit', limitTurn > 0);
+        }
+      }
+      if (this.els.chestVal) {
+        this.els.chestVal.textContent = String(this.chestDropCount || 0);
+      }
 
+      // Official Charge Counter (`UI_CHARGE_POS` right side; shown only when charge > 0 in SD mode)
+      this._renderChargeWidget(st.playerChargeCount);
+      this._renderFieldArtButton();
+      this._renderSelectedQueue();
+      this._renderBossHpBar();
+
+      // Official AUTO & Rapid Speed button states
       this.els.autoBtn.classList.toggle('active', this.autoEnabled);
-      this.els.autoBtn.textContent = this.autoEnabled ? 'AUTO ON' : 'AUTO';
-      this.els.speedBtn.textContent = `${this.speedLevel}x`;
+      if (this.els.autoImg) {
+        this.els.autoImg.src = tex.uiSpriteUrl(
+          this.autoEnabled ? 'hd_menu_auto_on.png' : 'hd_menu_auto_off.png'
+        );
+      }
+      if (this.els.autoBanner) {
+        this.els.autoBanner.classList.toggle('hidden', !(this.autoEnabled && this.stageMode === 'sd'));
+      }
+      if (this.els.speedImg) {
+        this.els.speedImg.src = tex.uiSpriteUrl(
+          this.speedLevel > 1 ? 'rapid_button_02.png' : 'rapid_button_01.png'
+        );
+      }
+      if (this.els.speedLabel) {
+        this.els.speedLabel.textContent = `x${this.speedLevel}.0`;
+      }
 
       this.diagnostics.waveIndex = st.waveIndex;
       this.diagnostics.totalWaves = st.totalWaves;
@@ -3221,13 +3494,235 @@
       this.diagnostics.isAnimating = this.isAnimating;
 
       this._applyStageModeUi();
+      this._syncDeckModeUi();
       this._renderBattlefield();
       this._renderMagiaBar();
       this._renderDiscHand();
 
-      if (this.skillDrawerOpen) {
+      if (this.skillDrawerOpen || this.deckMode === 'skill') {
         this._renderSkillDrawer();
       }
+    }
+
+    _renderChargeWidget(chargeCount) {
+      const el = this.els && this.els.chargePill;
+      if (!el) return;
+      const count = Math.max(0, Number(chargeCount) || 0);
+      if (this.stageMode === 'card') {
+        el.classList.remove('hidden');
+        el.classList.add('is-card-pill');
+        el.innerHTML = `⚡ Charge ×${count}`;
+        return;
+      }
+      el.classList.remove('is-card-pill');
+      if (count <= 0) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+      }
+      const tex = getUiTex();
+      el.classList.remove('hidden');
+      el.innerHTML =
+        `<img class="battle-charge-bg" src="${tex.uiSpriteUrl('qb_cg_mk_01.png')}" alt="" draggable="false" />` +
+        `<img class="battle-charge-tx" src="${tex.uiSpriteUrl('qb_cg_tx.png')}" alt="Charge" draggable="false" />` +
+        `<div class="battle-charge-num">${tex.renderSpriteDigitsHtml(count, 'qb_charge_nm', 24)}</div>`;
+    }
+
+    _renderFieldArtButton() {
+      const btn = this.els && this.els.fieldArtBtn;
+      if (!btn || !this.engine) return;
+      const fields = this._getActiveFieldArts();
+      btn.classList.toggle('hidden', fields.length === 0 || this.stageMode !== 'sd');
+    }
+
+    _getActiveFieldArts() {
+      if (!this.engine || !this.engine.model) return [];
+      const m = this.engine.model;
+      const raw =
+        (Array.isArray(m.fieldArts) && m.fieldArts) ||
+        (Array.isArray(m.activeFieldArts) && m.activeFieldArts) ||
+        (m.rawInput && m.rawInput.scenario && Array.isArray(m.rawInput.scenario.fieldArtList) && m.rawInput.scenario.fieldArtList) ||
+        [];
+      return raw.filter(Boolean);
+    }
+
+    _renderSelectedQueue() {
+      const el = this.els && this.els.selectedQueue;
+      if (!el || !this.engine) return;
+      const selected = this.engine.getSelectedCommands();
+      if (selected.length === 0 || this.stageMode !== 'sd') {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+      }
+      const tex = getUiTex();
+      const hand = this.engine.getHand();
+      const playerCamp = this.engine.model.playerCamp;
+      const firstCmd = selected[0];
+      let firstKind = '';
+      if (firstCmd && firstCmd.kind === 'DISC') {
+        const d0 = hand.find((d) => d.discId === firstCmd.discId);
+        if (d0) firstKind = discMeta(d0.discType).kind;
+      }
+      let bonusBannerText = '';
+      let bonusTagText = '';
+      let bonusTagCls = '';
+      if (firstKind === 'accele') {
+        bonusBannerText = '所有行动盘Magia获得量提升中';
+        bonusTagText = 'Magia提升';
+        bonusTagCls = 'accele';
+      } else if (firstKind.startsWith('blast')) {
+        bonusBannerText = '所有行动盘伤害提升中';
+        bonusTagText = '伤害提升';
+        bonusTagCls = 'blast';
+      } else if (firstKind === 'charge') {
+        bonusBannerText = '所有行动盘Charge数提升中';
+        bonusTagText = 'Charge+';
+        bonusTagCls = 'charge';
+      }
+
+      const itemsHtml = selected
+        .map((cmd, i) => {
+          let owner = null;
+          let baseFrame = 'ui_command_11.png';
+          let txFrame = 'ui_command_tx_01.png';
+          let badgeHtml = '';
+          if (cmd.kind === 'DISC') {
+            const d = hand.find((x) => x.discId === cmd.discId);
+            if (d) {
+              owner =
+                cmd.connectReceiverPos !== undefined
+                  ? playerCamp.getUnitByPos(cmd.connectReceiverPos)
+                  : playerCamp.getUnitById(d.ownerUniqueId);
+              const meta = discMeta(d.discType);
+              baseFrame = meta.baseFrame;
+              txFrame = meta.txFrame;
+            }
+          } else if (cmd.kind === 'MAGIA' || cmd.kind === 'DOPPEL') {
+            owner = playerCamp.getUnitByPos(cmd.casterPos);
+            baseFrame = cmd.kind === 'DOPPEL' ? 'doppel_d_01.png' : 'magia_d_01.png';
+            txFrame = cmd.kind === 'DOPPEL' ? 'ui_command_tx_06.png' : 'ui_command_tx_05.png';
+          }
+          if (i > 0 && bonusTagText) {
+            badgeHtml = `<span class="battle-sq-bonus-tag ${bonusTagCls}">${bonusTagText}</span>`;
+          }
+          const artUrl = owner
+            ? this.unitArtMap.get(this._unitArtKey(owner, 'disc')) ||
+              this.unitArtMap.get(this._unitArtKey(owner, 'face')) ||
+              ''
+            : '';
+          const arrowHtml =
+            i < selected.length - 1
+              ? `<img class="battle-sq-arrow" src="${tex.uiSpriteUrl('ui_arrow_cm.png')}" alt="" draggable="false" />`
+              : '';
+          return (
+            `<button type="button" class="battle-sq-disc" data-sel-idx="${i}" title="点击取消该行动盘">` +
+            badgeHtml +
+            `  <img class="battle-sq-base" src="${tex.uiSpriteUrl(baseFrame)}" alt="" draggable="false" />` +
+            (artUrl ? `  <img class="battle-sq-face" src="${escapeHtml(artUrl)}" alt="" draggable="false" />` : '') +
+            `  <img class="battle-sq-tx" src="${tex.uiSpriteUrl(txFrame)}" alt="" draggable="false" />` +
+            '</button>' +
+            arrowHtml
+          );
+        })
+        .join('');
+
+      el.innerHTML =
+        `<div class="battle-sq-row">${itemsHtml}</div>` +
+        (bonusBannerText
+          ? `<div class="battle-sq-banner ${bonusTagCls}">${escapeHtml(bonusBannerText)}</div>`
+          : '');
+      el.classList.remove('hidden');
+
+      el.querySelectorAll('.battle-sq-disc').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (this.isAnimating || this.autoEnabled) return;
+          const idx = Number(btn.dataset.selIdx);
+          if (Number.isFinite(idx) && this.engine.cancelDisc(idx)) {
+            this._playSeSafe('1003');
+            this._renderAll();
+          }
+        });
+      });
+    }
+
+    _renderBossHpBar() {
+      const el = this.els && this.els.bossHpBar;
+      if (!el || !this.engine || this.stageMode !== 'sd') {
+        if (el) el.classList.add('hidden');
+        return;
+      }
+      const boss = this.engine.model.enemyCamp
+        .getBodyUnits()
+        .find((u) => {
+          const snap = this.shadowByUid.get(u.uniqueId) || u.toShadowSnapshot();
+          return !snap.isDead && (u.bossType >= 2 || (u.partUnits && u.partUnits.length > 0));
+        });
+      if (!boss) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+      }
+      const tex = getUiTex();
+      const snap = this.shadowByUid.get(boss.uniqueId) || boss.toShadowSnapshot();
+      const hpPct = snap.maxHp > 0 ? Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100)) : 0;
+      const barrierPct =
+        snap.maxHp > 0 && snap.barrierHp > 0
+          ? Math.max(2, Math.min(100, (snap.barrierHp / snap.maxHp) * 100))
+          : 0;
+      const hasMp = snap.maxMp > 0;
+      const isDoppelTier = snap.mp >= 1000;
+      const mpPct = hasMp
+        ? isDoppelTier
+          ? Math.min(100, ((snap.mp - 1000) / Math.max(1000, snap.maxMp - 1000)) * 100 || 100)
+          : Math.min(100, (snap.mp / 1000) * 100)
+        : 0;
+      const statusIcons = this._collectUnitStatusIconIds(boss, snap).slice(0, 7);
+      const hasSelected = this.engine.getSelectedCommands().length > 0;
+      el.classList.toggle('shifted', hasSelected);
+      el.innerHTML =
+        '<div class="battle-boss-bar-inner">' +
+        `  <div class="battle-boss-name-plate"><img src="${tex.uiSpriteUrl('boss_hp_name.png')}" alt="" draggable="false" /><span>${escapeHtml(this._t(boss.name || 'BOSS'))}</span></div>` +
+        '  <div class="battle-boss-gauge-wrap">' +
+        `    <img class="battle-boss-bg" src="${tex.uiSpriteUrl(hasMp ? 'boss_hp_bg.png' : 'boss_hp_bg_02.png')}" alt="" draggable="false" />` +
+        `    <img class="battle-boss-align" src="${tex.alignIconUrl(snap.align)}" alt="" draggable="false" />` +
+        '    <div class="battle-boss-hp-clip">' +
+        `      <div class="battle-boss-bar-fill" style="width:${hpPct.toFixed(1)}%"><img src="${tex.uiSpriteUrl('boss_hp_bar01.png')}" alt="" draggable="false" /></div>` +
+        (barrierPct > 0
+          ? `      <div class="battle-boss-bar-fill barrier" style="width:${barrierPct.toFixed(1)}%"><img src="${tex.uiSpriteUrl('boss_hp_bar01_ex.png')}" alt="" draggable="false" /></div>`
+          : '') +
+        '    </div>' +
+        (hasMp
+          ? '<div class="battle-boss-mp-clip">' +
+            `  <div class="battle-boss-bar-fill" style="width:${mpPct.toFixed(1)}%"><img src="${tex.uiSpriteUrl(isDoppelTier ? 'boss_hp_bar03.png' : 'boss_hp_bar02.png')}" alt="" draggable="false" /></div>` +
+            '</div>'
+          : '') +
+        `    <span class="battle-boss-hp-txt">${formatNum(snap.hp)} / ${formatNum(snap.maxHp)}</span>` +
+        '  </div>' +
+        (statusIcons.length > 0
+          ? `<div class="battle-boss-status-row">${statusIcons.map((id) => `<img src="${tex.statusIconUrl(id, false)}" alt="" draggable="false" />`).join('')}</div>`
+          : '') +
+        '</div>';
+      el.classList.remove('hidden');
+    }
+
+    _collectUnitStatusIconIds(unit, snap) {
+      const tex = getUiTex();
+      const ids = [];
+      const seen = new Set();
+      if (snap && snap.barrierHp > 0) {
+        ids.push(1090);
+        seen.add(1090);
+      }
+      for (const act of (unit && unit.artActs) || []) {
+        if (act.isRemoved || act.isInvalid) continue;
+        const id = tex.resolveStatusIconId(act);
+        if (id > 0 && !seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      }
+      return ids;
     }
 
     _renderBattlefield() {
@@ -3244,11 +3739,36 @@
       const hudLayer = this.els && this.els.sdHudLayer;
       const core = root.MagiaArmatureCore;
       if (!hudLayer || !core || !this.engine) return;
+      const tex = getUiTex();
       hudLayer.innerHTML = '';
 
       const lockedPos = this.engine.getLockedTargetPos();
+      const selected = this.engine.getSelectedCommands();
+      const hand = this.engine.getHand();
+      const activePlayerPosSet = new Set();
+      for (const cmd of selected) {
+        if (cmd.kind === 'DISC') {
+          if (cmd.connectReceiverPos !== undefined) {
+            activePlayerPosSet.add(cmd.connectReceiverPos);
+          } else {
+            const d = hand.find((x) => x.discId === cmd.discId);
+            if (d) {
+              const owner = this.engine.model.playerCamp.getUnitById(d.ownerUniqueId);
+              if (owner) activePlayerPosSet.add(owner.pos);
+            }
+          }
+        } else if (cmd.kind === 'MAGIA' || cmd.kind === 'DOPPEL') {
+          activePlayerPosSet.add(cmd.casterPos);
+        }
+      }
+      if (this.actingUid) {
+        const actor = this.engine.model.playerCamp.getUnitById(this.actingUid);
+        if (actor) activePlayerPosSet.add(actor.pos);
+      }
+
       if (this.armatureRenderer) {
         this.armatureRenderer.lockedTargetPos = lockedPos;
+        this.armatureRenderer.selectedActorPosSet = activePlayerPosSet;
       }
 
       let livingEnemy = 0;
@@ -3269,13 +3789,13 @@
           const isLocked = side === 'enemy' && lockedPos !== null && posList.includes(lockedPos);
           const isFallback = this.sdFallbackUids.has(body.uniqueId) || !this.sdLoadedUids.has(body.uniqueId);
 
-          // Compute exact parallelogram screen anchor & sync golden floor CP ring
           const av = this.armatureRenderer && this.armatureRenderer.getAvatar(body.uniqueId);
           let screenPt = null;
+          let barPt = null;
           if (av) {
             av.cp = snap.cp || 0;
             screenPt = this.armatureRenderer.worldToScreen(av.homeWorldX, av.homeWorldY);
-            // Sync idle pose when not animating
+            barPt = this.armatureRenderer.getAvatarScreenPoint(body.uniqueId, 'point_bar');
             if (!this.isAnimating) {
               this._restoreAvatarIdle(body.uniqueId);
             }
@@ -3300,11 +3820,13 @@
             snap.maxHp > 0 && snap.barrierHp > 0
               ? Math.max(4, Math.min(100, (snap.barrierHp / snap.maxHp) * 100))
               : 0;
+          const hasMpBar = side === 'player' || snap.maxMp > 0;
           const mpMax = snap.maxMp > 0 ? snap.maxMp : 1000;
           const isDoppelTier = snap.mp >= 1000;
           const mpPct = isDoppelTier
             ? Math.min(100, ((snap.mp - 1000) / Math.max(1000, mpMax - 1000)) * 100 || 100)
             : Math.min(100, (snap.mp / 1000) * 100);
+          const mpDisplayVal = Math.floor(snap.mp / 10);
 
           const wrap = document.createElement('div');
           wrap.className = `battle-sd-unit-hud side-${side}`;
@@ -3325,19 +3847,14 @@
           const artKind = side === 'enemy' ? 'enemy' : 'face';
           const artUrl = this.unitArtMap.get(this._unitArtKey(body, artKind)) || null;
           const shortInitial = (body.name || '?').slice(0, 2);
-          const chips = this._buildUnitStatusChips(body, snap);
-          const cpHtml =
-            side === 'player'
-              ? `<div class="battle-cp-pips ${snap.cp >= 3 ? 'full' : ''}" title="Connect 充能 ${snap.cp}/3">` +
-                [1, 2, 3].map((i) => `<span class="battle-cp-pip ${snap.cp >= i ? 'on' : ''}"></span>`).join('') +
-                '</div>'
-              : '';
-          const mpHtml =
-            snap.maxMp > 0
-              ? '<div class="battle-bar-row">' +
-                `  <div class="battle-bar-track"><div class="battle-bar-fill mp ${isDoppelTier ? 'doppel' : ''}" style="width:${mpPct.toFixed(1)}%"></div></div>` +
-                `  <span class="battle-sd-bar-val">MP ${Math.floor(snap.mp / 10)}</span>` +
-                '</div>'
+
+          // Official 18x18 status icon row above the angled HP/MP gauge
+          const statusIds = this._collectUnitStatusIconIds(body, snap).slice(0, 5);
+          const statusIconsHtml =
+            statusIds.length > 0
+              ? `<div class="battle-sd-status-icons">${statusIds
+                  .map((id) => `<img src="${tex.statusIconUrl(id, false)}" alt="" draggable="false" />`)
+                  .join('')}</div>`
               : '';
 
           const fallbackInner = isFallback
@@ -3346,30 +3863,46 @@
               '</div>'
             : '';
 
-          const localUnitName = this._t(body.name || `Unit ${body.cardId}`);
-          wrap.innerHTML =
-            '<div class="battle-sd-hitbox">' +
-            (isLocked ? '<div class="battle-lock-reticle">TARGET</div>' : '') +
-            fallbackInner +
-            '</div>' +
-            '<div class="battle-sd-bar-plate">' +
-            '  <div class="battle-sd-plate-head">' +
-            `    <span class="battle-sd-align-dot align-${align.key}">${align.label}</span>` +
-            `    <span class="battle-sd-name">${escapeHtml(localUnitName)}</span>` +
-            `    <span class="battle-sd-bar-val">${formatNum(snap.hp)}</span>` +
-            '  </div>' +
-            '  <div class="battle-bar-row">' +
-            '    <div class="battle-bar-track">' +
-            `      <div class="battle-bar-fill hp ${side === 'enemy' ? 'enemy' : ''} ${hpPct <= 25 ? 'low' : ''}" style="width:${hpPct.toFixed(1)}%"></div>` +
-            (barrierPct > 0 ? `<div class="battle-bar-fill barrier" style="width:${barrierPct.toFixed(1)}%"></div>` : '') +
+          // Compute relative offset so the official gauge sits cleanly above the head without clipping top HUD
+          const headTopOffset = barPt
+            ? Math.max(-150, Math.min(-72, barPt.y - screenPt.y - 16))
+            : -102;
+
+          // Official Android angled HP/MP gauge (`hp_bg01/02` + `hp_bar01/01_ex/02/03` + `hp_sp_mark` + `hp_jem01/02`)
+          const gaugeHtml =
+            `<div class="battle-sd-bar-plate battle-official-hp-plate ${hasMpBar ? 'has-mp' : 'hp-only'}" style="transform:translateY(${(headTopOffset + 102).toFixed(1)}px)">` +
+            statusIconsHtml +
+            '  <div class="battle-hp-frame">' +
+            (side === 'player' && body.helper
+              ? `    <img class="battle-hp-sp-mark" src="${tex.uiSpriteUrl('hp_sp_mark.png')}" alt="SP" draggable="false" />`
+              : '') +
+            `    <img class="battle-hp-bg-img" src="${tex.uiSpriteUrl(hasMpBar ? 'hp_bg01.png' : 'hp_bg02.png')}" alt="" draggable="false" />` +
+            `    <img class="battle-hp-align-orb" src="${tex.alignIconUrl(snap.align)}" alt="${align.label}" draggable="false" />` +
+            '    <div class="battle-hp-bar-clip">' +
+            `      <div class="battle-hp-bar-fill" style="width:${hpPct.toFixed(1)}%"><img src="${tex.uiSpriteUrl('hp_bar01.png')}" alt="" draggable="false" /></div>` +
+            (barrierPct > 0
+              ? `      <div class="battle-hp-bar-fill barrier" style="width:${barrierPct.toFixed(1)}%"><img src="${tex.uiSpriteUrl('hp_bar01_ex.png')}" alt="" draggable="false" /></div>`
+              : '') +
             '    </div>' +
-            '  </div>' +
-            mpHtml +
-            '  <div class="battle-unit-bottom">' +
-            cpHtml +
-            `    <div class="battle-status-row">${chips.slice(0, 3).join('')}</div>` +
+            (hasMpBar
+              ? '    <div class="battle-mp-bar-clip">' +
+                `      <div class="battle-mp-bar-fill" style="width:${mpPct.toFixed(1)}%"><img src="${tex.uiSpriteUrl(isDoppelTier ? 'hp_bar03.png' : 'hp_bar02.png')}" alt="" draggable="false" /></div>` +
+                '    </div>' +
+                (mpDisplayVal > 0
+                  ? `    <div class="battle-mp-digits">${tex.renderSpriteDigitsHtml(mpDisplayVal, 'mp_nm', 12)}</div>`
+                  : '') +
+                (snap.mp >= 1000
+                  ? `    <img class="battle-mp-jem ${snap.mp >= 1500 ? 'doppel' : ''}" src="${tex.uiSpriteUrl(snap.mp >= 1500 ? 'hp_jem01.png' : 'hp_jem02.png')}" alt="" draggable="false" />`
+                  : '')
+              : '') +
             '  </div>' +
             '</div>';
+
+          wrap.innerHTML =
+            '<div class="battle-sd-hitbox">' +
+            fallbackInner +
+            '</div>' +
+            gaugeHtml;
 
           // Multi-part Boss sub-cell lock buttons inside SD hitbox
           if (side === 'enemy' && isMultiPart) {
@@ -3407,11 +3940,18 @@
             }
           };
 
+          const onUnitContextMenu = (ev) => {
+            ev.preventDefault();
+            if (!this.engine || this.isAnimating) return;
+            this.openUnitDetail(body.uniqueId);
+          };
+
           const hitboxEl = wrap.querySelector('.battle-sd-hitbox');
           const plateEl = wrap.querySelector('.battle-sd-bar-plate');
           for (const target of [hitboxEl, plateEl]) {
             if (!target) continue;
             target.addEventListener('click', onUnitClick);
+            target.addEventListener('contextmenu', onUnitContextMenu);
             target.addEventListener('mouseenter', (e) => this._showUnitTooltip(body, snap, e));
             target.addEventListener('mousemove', (e) => this._positionTooltip(e));
             target.addEventListener('mouseleave', () => this._hideTooltip());
@@ -3722,9 +4262,12 @@
     }
 
     _renderMagiaBar() {
-      const bar = this.els.magiaBar;
-      if (!bar || !this.engine) return;
-      bar.innerHTML = '';
+      const strip = this.els.magiaBar;
+      const cardBar = this.els.cardMagiaBar;
+      if (!this.engine) return;
+      const tex = getUiTex();
+      if (strip) strip.innerHTML = '';
+      if (cardBar) cardBar.innerHTML = '';
 
       const selected = this.engine.getSelectedCommands();
       const consumeDoppelMp = this.engine.model.consumeDoppelMp || 1500;
@@ -3740,16 +4283,16 @@
         const isSelected = selected.some(
           (c) => (c.kind === 'MAGIA' || c.kind === 'DOPPEL') && c.casterPos === u.pos
         );
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `battle-magia-btn ${canDoppel ? 'doppel' : ''} ${isSelected ? 'selected' : ''}`;
-        const skillName = this._t(
-          canDoppel
-            ? (u.doppelSkill && u.doppelSkill.name) || '魔女化身'
-            : (u.magiaSkill && u.magiaSkill.name) || 'Magia'
-        );
-        btn.textContent = `${canDoppel ? '✦ DOPPEL' : '★ MAGIA'} · ${this._t(u.name)} (${skillName})`;
-        btn.onclick = () => {
+        const skillObj = canDoppel ? u.doppelSkill : u.magiaSkill;
+        const skillName = this._t((skillObj && skillObj.name) || (canDoppel ? '魔女化身' : 'Magia'));
+        const targetCode =
+          (skillObj && skillObj.arts && skillObj.arts[0] && skillObj.arts[0].target) || 'ALL';
+        const discArtUrl =
+          this.unitArtMap.get(this._unitArtKey(u, 'disc')) ||
+          this.unitArtMap.get(this._unitArtKey(u, 'face')) ||
+          '';
+
+        const onSelectMagia = () => {
           if (this.isAnimating || this.autoEnabled) return;
           if (isSelected) {
             const idx = selected.findIndex(
@@ -3764,23 +4307,54 @@
             : this.engine.selectMagia(u.pos, this.engine.getLockedTargetPos() ?? undefined);
           if (ok) {
             this._playSeSafe('1004');
+            this.deckMode = 'deck';
             this._afterCommandSelected();
           }
         };
-        bar.appendChild(btn);
+
+        // 1. Official Android circular Magia/Doppel disc in bottom `MAGIA` mode (`magia_d_01` / `doppel_d_01`)
+        if (strip) {
+          const discBtn = document.createElement('button');
+          discBtn.type = 'button';
+          discBtn.className = `battle-magia-disc ${canDoppel ? 'is-doppel' : 'is-magia'} ${isSelected ? 'is-selected' : ''}`;
+          discBtn.title = `${this._t(u.name)} · ${skillName}`;
+          discBtn.innerHTML =
+            `<img class="battle-mdisc-base" src="${tex.uiSpriteUrl(canDoppel ? 'doppel_d_01.png' : 'magia_d_01.png')}" alt="" draggable="false" />` +
+            (discArtUrl ? `<img class="battle-mdisc-face" src="${escapeHtml(discArtUrl)}" alt="" draggable="false" />` : '') +
+            `<img class="battle-mdisc-align" src="${tex.alignIconUrl(u.align)}" alt="" draggable="false" />` +
+            `<img class="battle-mdisc-tx" src="${tex.uiSpriteUrl(canDoppel ? 'ui_command_tx_06.png' : 'ui_command_tx_05.png')}" alt="${canDoppel ? 'Doppel' : 'Magia'}" draggable="false" />` +
+            `<div class="battle-mdisc-range">${tex.renderTargetRangeGridHtml(targetCode, 26)}</div>` +
+            (u.helper
+              ? `<img class="battle-mdisc-support" src="${tex.uiSpriteUrl('ui_support_icon.png')}" alt="Support" draggable="false" />`
+              : '');
+          discBtn.onclick = onSelectMagia;
+          strip.appendChild(discBtn);
+        }
+
+        // 2. Compact pill button for Card Mode top bar
+        if (cardBar) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `battle-magia-btn ${canDoppel ? 'doppel' : ''} ${isSelected ? 'selected' : ''}`;
+          btn.textContent = `${canDoppel ? '✦ DOPPEL' : '★ MAGIA'} · ${this._t(u.name)} (${skillName})`;
+          btn.onclick = onSelectMagia;
+          cardBar.appendChild(btn);
+        }
       }
 
-      if (!anyReady) {
+      if (!anyReady && cardBar) {
         const hint = document.createElement('span');
         hint.style.cssText = 'font-size:11px;color:#b8a7cc;';
         hint.textContent = '提示：点选 3 枚行动盘出击 · 满 3 格 CP 可拖拽连携 Connect · 按 1-5 快捷选盘';
-        bar.appendChild(hint);
+        cardBar.appendChild(hint);
       }
+      this._syncDeckModeUi();
     }
 
     _renderDiscHand() {
       const row = this.els.discRow;
       if (!row || !this.engine) return;
+      const tex = getUiTex();
       row.innerHTML = '';
 
       const hand = this.engine.getHand();
@@ -3793,7 +4367,9 @@
       );
       const actionableAllies = playerCamp.getLivingBodies().filter((u) => u.isEnabledArt());
 
-      this.els.queueIndicator.textContent = `已选 ${selected.length} / 3`;
+      if (this.els.queueIndicator) {
+        this.els.queueIndicator.textContent = `已选 ${selected.length} / 3`;
+      }
       const maxSelectable = Math.min(
         3,
         hand.filter((d) => {
@@ -3806,6 +4382,8 @@
             .length
       );
       this.els.commitBtn.classList.toggle('hidden', !(selected.length > 0 && selected.length < 3 && selected.length >= maxSelectable));
+
+      const isSd = this.stageMode === 'sd';
 
       hand.forEach((disc, idx) => {
         const owner = playerCamp.getUnitById(disc.ownerUniqueId);
@@ -3820,44 +4398,76 @@
         );
 
         const card = document.createElement('div');
-        card.className = `battle-disc-card ${meta.cls}`;
+        card.className = `battle-disc-card ${meta.cls} ${isSd ? 'is-official-disc' : ''}`;
         card.dataset.discId = String(disc.discId);
         card.dataset.discIdx = String(idx);
         if (selIdx >= 0) card.classList.add('is-selected');
         if (canStartConnectDrag && selIdx < 0) card.classList.add('can-connect');
 
-        const artUrl = owner ? this.unitArtMap.get(this._unitArtKey(owner, 'face')) || null : null;
+        const discArtUrl = owner
+          ? this.unitArtMap.get(this._unitArtKey(owner, 'disc')) ||
+            this.unitArtMap.get(this._unitArtKey(owner, 'face')) ||
+            null
+          : null;
+        const faceArtUrl = owner ? this.unitArtMap.get(this._unitArtKey(owner, 'face')) || discArtUrl : null;
         const align = owner ? ALIGN_META[owner.align] || ALIGN_META[0] : ALIGN_META[0];
         const ownerNameLocal = owner ? this._t(owner.name || 'Unknown') : 'Unknown';
         const shortInitial = ownerNameLocal.slice(0, 2);
 
-        let connectPill = '';
-        if (selCmd && selCmd.connectDonorPos !== undefined) {
-          if (selCmd.connectReceiverPos !== undefined) {
-            const receiver = playerCamp.getUnitByPos(selCmd.connectReceiverPos);
-            connectPill = `<div class="battle-disc-connect-pill">🔗 Connect → ${escapeHtml(receiver ? this._t(receiver.name) : '')}</div>`;
-          } else {
-            const donor = playerCamp.getUnitByPos(selCmd.connectDonorPos);
-            connectPill = `<div class="battle-disc-connect-pill">🔗 Connect ← ${escapeHtml(donor ? this._t(donor.name) : '')}</div>`;
+        if (isSd) {
+          // 8-Layer Official Android Circular Faceted Command Disc
+          const cpVal = owner ? Math.max(0, Math.min(3, Number(owner.cp) || 0)) : 0;
+          const cpFrame = `connect_0${cpVal}.png`;
+          const connectTag =
+            selCmd && selCmd.connectDonorPos !== undefined
+              ? '<div class="battle-disc-connect-ribbon">CONNECT</div>'
+              : '';
+          card.innerHTML =
+            `<span class="battle-disc-type-label sr-only">${meta.label}</span>` +
+            `<img class="battle-odisc-base" src="${tex.uiSpriteUrl(meta.baseFrame)}" alt="" draggable="false" />` +
+            '<div class="battle-odisc-face-mask">' +
+            (discArtUrl
+              ? `<img class="battle-odisc-face" src="${escapeHtml(discArtUrl)}" alt="${escapeHtml(ownerNameLocal)}" draggable="false" />`
+              : `<span class="battle-odisc-fallback">${escapeHtml(shortInitial)}</span>`) +
+            '</div>' +
+            `<img class="battle-odisc-cp" src="${tex.uiSpriteUrl(cpFrame)}" alt="CP ${cpVal}/3" draggable="false" />` +
+            `<img class="battle-odisc-align" src="${tex.alignIconUrl(owner ? owner.align : 0)}" alt="${align.label}" draggable="false" />` +
+            `<img class="battle-odisc-tx ${meta.kind}" src="${tex.uiSpriteUrl(meta.txFrame)}" alt="${meta.label}" draggable="false" />` +
+            (owner && owner.helper
+              ? `<img class="battle-odisc-support" src="${tex.uiSpriteUrl('ui_support_icon.png')}" alt="Support" draggable="false" />`
+              : '') +
+            connectTag +
+            (selIdx >= 0 ? `<div class="battle-disc-order-badge">${selIdx + 1}</div>` : '') +
+            `<span class="battle-disc-keyhint">${idx + 1}</span>`;
+        } else {
+          // Card Mode compact rectangular disc
+          let connectPill = '';
+          if (selCmd && selCmd.connectDonorPos !== undefined) {
+            if (selCmd.connectReceiverPos !== undefined) {
+              const receiver = playerCamp.getUnitByPos(selCmd.connectReceiverPos);
+              connectPill = `<div class="battle-disc-connect-pill">🔗 Connect → ${escapeHtml(receiver ? this._t(receiver.name) : '')}</div>`;
+            } else {
+              const donor = playerCamp.getUnitByPos(selCmd.connectDonorPos);
+              connectPill = `<div class="battle-disc-connect-pill">🔗 Connect ← ${escapeHtml(donor ? this._t(donor.name) : '')}</div>`;
+            }
+          } else if (canStartConnectDrag) {
+            connectPill = '<div class="battle-disc-connect-pill">✦ 拖向队友 Connect</div>';
           }
-        } else if (canStartConnectDrag) {
-          connectPill = '<div class="battle-disc-connect-pill">✦ 拖向队友 Connect</div>';
+          card.innerHTML =
+            (selIdx >= 0 ? `<div class="battle-disc-order-badge">${selIdx + 1}</div>` : '') +
+            '<div class="battle-disc-head">' +
+            `  <span class="battle-disc-type-label">${meta.label}</span>` +
+            `  <span class="battle-disc-dir">${meta.dir}</span>` +
+            '</div>' +
+            '<div class="battle-disc-owner">' +
+            `  <div class="battle-disc-avatar" style="background:${align.color}44;">` +
+            (faceArtUrl ? `<img src="${escapeHtml(faceArtUrl)}" alt="" />` : `<span>${escapeHtml(shortInitial)}</span>`) +
+            '  </div>' +
+            `  <div class="battle-disc-owner-name">${escapeHtml(ownerNameLocal)}</div>` +
+            '</div>' +
+            connectPill +
+            `<span class="battle-disc-keyhint">[${idx + 1}]</span>`;
         }
-
-        card.innerHTML =
-          (selIdx >= 0 ? `<div class="battle-disc-order-badge">${selIdx + 1}</div>` : '') +
-          '<div class="battle-disc-head">' +
-          `  <span class="battle-disc-type-label">${meta.label}</span>` +
-          `  <span class="battle-disc-dir">${meta.dir}</span>` +
-          '</div>' +
-          '<div class="battle-disc-owner">' +
-          `  <div class="battle-disc-avatar" style="background:${align.color}44;">` +
-          (artUrl ? `<img src="${escapeHtml(artUrl)}" alt="" />` : `<span>${escapeHtml(shortInitial)}</span>`) +
-          '  </div>' +
-          `  <div class="battle-disc-owner-name">${escapeHtml(ownerNameLocal)}</div>` +
-          '</div>' +
-          connectPill +
-          `<span class="battle-disc-keyhint">[${idx + 1}]</span>`;
 
         // Pointer down initiates official Connect drag from full-CP donor's disc to any living teammate
         card.addEventListener('pointerdown', (e) => {
@@ -3895,20 +4505,29 @@
 
     _showConnectDragPreview(donorUnit, hoveredUnit) {
       if (!this.rootEl || !donorUnit) return;
+      const tex = getUiTex();
       let el = this.rootEl.querySelector('#battleConnectPreview');
       if (!el) {
         el = document.createElement('div');
         el.id = 'battleConnectPreview';
-        el.className = 'battle-connect-drag-preview';
+        el.className = 'battle-connect-drag-preview official-connect-info';
         this.rootEl.appendChild(el);
       }
       const cSkill = donorUnit.connectSkill;
       const skillName = this._t((cSkill && cSkill.name) || 'Connect');
-      const skillDesc = this._t((cSkill && cSkill.description) || '拖至任意存活队友身上发动连携');
-      const targetHint = hoveredUnit ? ` → ${this._t(hoveredUnit.name)}` : '（拖至队友身上松手发动）';
+      const skillDesc = this._t((cSkill && cSkill.description) || '拖至队友身上松手发动连携');
+      const iconId = (cSkill && cSkill.icon) || '0000';
+      const targetHint = hoveredUnit ? ` → ${this._t(hoveredUnit.name)}` : '';
       el.innerHTML =
-        `<div class="battle-connect-drag-preview-title">✦ 连携 · ${escapeHtml(skillName)}${escapeHtml(targetHint)}</div>` +
-        `<div class="battle-connect-drag-preview-desc">${escapeHtml(skillDesc)}</div>`;
+        `<img class="battle-connect-info-bg" src="${tex.uiSpriteUrl('ui_connect_bg.png')}" alt="" draggable="false" />` +
+        `<div class="battle-connect-info-hdr">连携${escapeHtml(targetHint)}</div>` +
+        '<div class="battle-connect-info-body">' +
+        `  <img class="battle-connect-info-icon" src="${tex.skillIconUrl(iconId)}" alt="" draggable="false" />` +
+        '  <div class="battle-connect-info-text">' +
+        `    <div class="battle-connect-info-name">${escapeHtml(skillName)}</div>` +
+        `    <div class="battle-connect-info-desc">${escapeHtml(skillDesc)}</div>` +
+        '  </div>' +
+        '</div>';
       el.classList.remove('hidden');
     }
 
@@ -3936,13 +4555,14 @@
 
       this.rootEl.classList.add('is-connect-dragging');
 
-      // Highlight valid living actionable ally drop targets (works in both SD and Card view)
+      // Highlight valid living actionable ally drop targets (green official ground markers in SD view!)
       const playerSelector =
         this.stageMode === 'sd' ? '.battle-sd-unit-hud.side-player' : '.battle-unit-card.side-player';
       const playerCards = this.rootEl.querySelectorAll(playerSelector);
       let hoveredPos = null;
       let hoveredUnit = null;
-      const pad = 14;
+      const eligiblePosSet = new Set();
+      const pad = 16;
       playerCards.forEach((el) => {
         const pos = Number(el.dataset.pos);
         const unit = this.engine.model.playerCamp.getUnitByPos(pos);
@@ -3952,6 +4572,7 @@
           unit.isEnabledArt() &&
           drag.owner &&
           unit.uniqueId !== drag.owner.uniqueId;
+        if (valid) eligiblePosSet.add(pos);
         el.classList.toggle('connect-drop-ready', Boolean(valid));
         const r = el.getBoundingClientRect();
         const over =
@@ -3966,13 +4587,17 @@
           hoveredUnit = unit;
         }
       });
+      if (this.armatureRenderer) {
+        this.armatureRenderer.connectEligiblePosSet = eligiblePosSet;
+        this.armatureRenderer.connectHoverPos = hoveredPos;
+      }
       drag.hoveredPos = hoveredPos;
       this._showConnectDragPreview(drag.owner, hoveredUnit);
 
-      // Draw glowing SVG Bezier Connect line
+      // Draw glowing SVG Bezier Connect arc
       const midX = (drag.startX + drag.curX) / 2;
       const midY = Math.min(drag.startY, drag.curY) - 42;
-      const color = hoveredPos !== null ? '#7df9ff' : '#ffe066';
+      const color = hoveredPos !== null ? '#72ff9d' : '#ffe066';
       this.els.fxSvg.innerHTML =
         `<path d="M ${drag.startX} ${drag.startY} Q ${midX} ${midY} ${drag.curX} ${drag.curY}" ` +
         `stroke="${color}" stroke-width="5" stroke-linecap="round" fill="none" opacity="0.92" />` +
@@ -3982,12 +4607,15 @@
     _finishConnectDrag(e) {
       const drag = this.connectDrag;
       if (drag && drag.moved) {
-        // Suppress synthetic click events fired after pointerup on both source disc and target unit!
         this._suppressClickUntil = performance.now() + 280;
       }
       this.connectDrag = null;
       this._clearFxSvg();
       this._hideConnectDragPreview();
+      if (this.armatureRenderer) {
+        this.armatureRenderer.connectEligiblePosSet.clear();
+        this.armatureRenderer.connectHoverPos = null;
+      }
       if (this.rootEl) {
         this.rootEl.classList.remove('is-connect-dragging');
       }
@@ -4078,30 +4706,117 @@
     }
 
     toggleSkillDrawer() {
-      if (this.skillDrawerOpen) this.closeSkillDrawer();
-      else this.openSkillDrawer();
+      if (this.skillDrawerOpen || this.deckMode === 'skill') {
+        this._playSeSafe('1003');
+        this.closeSkillDrawer();
+      } else {
+        this._playSeSafe('1002');
+        this.openSkillDrawer();
+      }
     }
 
     openSkillDrawer(focusPos) {
       if (!this.engine || this.isAnimating) return;
+      this.deckMode = 'skill';
       this.skillDrawerOpen = true;
-      this.els.skillDrawer.classList.remove('hidden');
+      this._syncDeckModeUi();
       this._renderSkillDrawer(focusPos);
     }
 
     closeSkillDrawer() {
       this.skillDrawerOpen = false;
-      this.els.skillDrawer.classList.add('hidden');
+      if (this.deckMode === 'skill') {
+        this.deckMode = 'deck';
+      }
+      this._syncDeckModeUi();
+      if (this.subModalKind === 'skillConfirm') {
+        this._closeSubModal();
+      }
     }
 
     _renderSkillDrawer(focusPos) {
       const body = this.els.skillDrawerBody;
       if (!body || !this.engine) return;
+      const tex = getUiTex();
       body.innerHTML = '';
 
       const units = this.engine.model.playerCamp.getBodyUnits().filter((u) => !u.isDead);
-      let totalSkills = 0;
+      if (units.length === 0) {
+        body.innerHTML =
+          '<div class="battle-skill-empty">当前暂无存活角色。</div>';
+        return;
+      }
 
+      if (this.stageMode === 'sd') {
+        // Official Android Bottom-Anchored Character Bust + Circular Skill Slots (`v6_14_attack_cutin.png`)
+        const strip = document.createElement('div');
+        strip.className = 'battle-skill-char-strip';
+        for (const u of units) {
+          const actives = u.getActiveMemorias();
+          const bustUrl =
+            this.unitArtMap.get(this._unitArtKey(u, 'bust')) ||
+            this.unitArtMap.get(this._unitArtKey(u, 'face')) ||
+            '';
+          const card = document.createElement('div');
+          card.className = `battle-skill-char-card ${focusPos && focusPos === u.pos ? 'is-focused' : ''}`;
+
+          const topSlotSk = actives[2] || null;
+          const botSlot0 = actives[0] || null;
+          const botSlot1 = actives[1] || null;
+
+          const makeSlotBtn = (sk, idx, extraCls) => {
+            if (!sk) {
+              return (
+                `<div class="battle-skill-slot is-locked ${extraCls || ''}">` +
+                `  <img class="battle-skill-slot-img" src="${tex.uiSpriteUrl('ui_skill_icon02.png')}" alt="未解放" draggable="false" />` +
+                '</div>'
+              );
+            }
+            const canCast = u.canCastActiveSkill(idx);
+            const cd = Math.max(0, Number(sk.cooldown) || 0);
+            return (
+              `<button type="button" class="battle-skill-slot ${canCast ? 'is-ready' : 'is-cd'} ${extraCls || ''}" ` +
+              `data-pos="${u.pos}" data-skill-idx="${idx}" title="${escapeHtml(this._t(sk.name || '主动技能'))}">` +
+              `  <img class="battle-skill-slot-img" src="${tex.skillIconUrl(sk.icon)}" alt="" draggable="false" />` +
+              (!canCast && cd > 0
+                ? `  <div class="battle-skill-cd-badge">${tex.renderSpriteDigitsHtml(cd, 'ui_skill_nm', 18)}</div>`
+                : '') +
+              '</button>'
+            );
+          };
+
+          card.innerHTML =
+            '<div class="battle-skill-char-bust">' +
+            (bustUrl ? `<img src="${escapeHtml(bustUrl)}" alt="${escapeHtml(this._t(u.name))}" draggable="false" />` : '') +
+            (u.helper
+              ? `<img class="battle-skill-char-support" src="${tex.uiSpriteUrl('ui_support_icon.png')}" alt="Support" draggable="false" />`
+              : '') +
+            '</div>' +
+            '<div class="battle-skill-slots-stack">' +
+            `  <div class="battle-skill-slots-top">${makeSlotBtn(topSlotSk, 2, 'slot-top')}</div>` +
+            `  <div class="battle-skill-slots-bot">${makeSlotBtn(botSlot0, 0, 'slot-bot')}${makeSlotBtn(botSlot1, 1, 'slot-bot')}</div>` +
+            '</div>';
+
+          card.querySelectorAll('button.battle-skill-slot').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const cPos = Number(btn.dataset.pos);
+              const sIdx = Number(btn.dataset.skillIdx);
+              const caster = this.engine && this.engine.model.playerCamp.getUnitByPos(cPos);
+              const sk = caster && caster.getActiveMemorias()[sIdx];
+              if (caster && sk) {
+                this._playSeSafe('1002');
+                this._openSkillConfirmModal(caster, sk, sIdx);
+              }
+            });
+          });
+          strip.appendChild(card);
+        }
+        body.appendChild(strip);
+        return;
+      }
+
+      // Card Mode compact list fallback
+      let totalSkills = 0;
       for (const u of units) {
         const actives = u.getActiveMemorias();
         if (actives.length === 0) continue;
@@ -4109,9 +4824,7 @@
 
         const grp = document.createElement('div');
         grp.className = 'battle-skill-unit-group';
-        if (focusPos && focusPos === u.pos) {
-          grp.style.borderColor = '#ffe082';
-        }
+        if (focusPos && focusPos === u.pos) grp.style.borderColor = '#ffe082';
         grp.innerHTML = `<div class="battle-skill-unit-title">${escapeHtml(this._t(u.name))} (格位 #${u.pos})</div>`;
 
         actives.forEach((sk, idx) => {
@@ -4119,6 +4832,7 @@
           const item = document.createElement('div');
           item.className = 'battle-skill-item';
           item.innerHTML =
+            `<img class="battle-skill-list-ico" src="${tex.skillIconUrl(sk.icon)}" alt="" draggable="false" />` +
             '<div class="battle-skill-info">' +
             `  <div class="battle-skill-name">${escapeHtml(this._t(sk.name || `主动技能 #${sk.id}`))}</div>` +
             `  <div class="battle-skill-desc">${escapeHtml(this._t(sk.description || `冷却 ${sk.cost} 回合`))}</div>` +
@@ -4137,7 +4851,62 @@
 
       if (totalSkills === 0) {
         body.innerHTML =
-          '<div style="padding:18px;text-align:center;color:#bfb0d4;font-size:12px;">当前存活角色暂无可发动的主动技能。</div>';
+          '<div style="padding:18px;text-align:center;color:#7a6070;font-size:12px;">当前存活角色暂无可发动的主动技能。</div>';
+      }
+    }
+
+    _openSkillConfirmModal(unit, skill, skillIndex) {
+      if (!this.engine || !this.els.modalBackdrop) return;
+      const tex = getUiTex();
+      const canCast = unit.canCastActiveSkill(skillIndex) && !this.isAnimating;
+      const cdTotal = Math.max(0, Number(skill.cost || skill.cooldown || 0));
+      const cdRemain = Math.max(0, Number(skill.cooldown) || 0);
+      const cdLabel = cdRemain > 0 ? `${cdRemain} / ${cdTotal}` : String(cdTotal);
+
+      this.subModalKind = 'skillConfirm';
+      this.els.modalBackdrop.innerHTML =
+        '<div class="battle-modal-card battle-popup-official battle-skill-confirm-modal">' +
+        `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
+        '  <div class="battle-popup-content">' +
+        '    <div class="battle-popup-header-title">使用技能</div>' +
+        '    <div class="battle-skc-body">' +
+        `      <div class="battle-skc-icon-wrap"><img src="${tex.skillIconUrl(skill.icon)}" alt="" draggable="false" /></div>` +
+        '      <div class="battle-skc-details">' +
+        `        <div class="battle-skc-name">${escapeHtml(this._t(skill.name || `主动技能 #${skill.id}`))}</div>` +
+        '        <div class="battle-skc-cd-row">' +
+        `          <img class="battle-skc-tag-img" src="${tex.uiSpriteUrl('skill_title_02.png')}" alt="冷却回合数" draggable="false" />` +
+        `          <span class="battle-skc-cd-val">${escapeHtml(cdLabel)}</span>` +
+        '        </div>' +
+        `        <img class="battle-skc-tag-img" src="${tex.uiSpriteUrl('skill_title_01.png')}" alt="技能内容" draggable="false" />` +
+        `        <div class="battle-skc-desc">${escapeHtml(this._t(skill.description || '发动主动技能效果'))}</div>` +
+        '      </div>' +
+        '    </div>' +
+        '    <div class="battle-modal-actions">' +
+        `      <button id="battleSkillConfirmCancelBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn02_01.png')}" alt="" draggable="false" /><span class="dark">取消</span></button>` +
+        `      <button id="battleSkillConfirmCastBtn" type="button" class="battle-official-btn ${canCast ? '' : 'is-disabled'}" ${canCast ? '' : 'disabled'}><img src="${tex.uiSpriteUrl(canCast ? 'common_btn01_01.png' : 'common_btn01_03.png')}" alt="" draggable="false" /><span class="light">发动</span></button>` +
+        '    </div>' +
+        '  </div>' +
+        '</div>';
+      this.els.modalBackdrop.classList.remove('hidden');
+
+      this.els.modalBackdrop.querySelector('#battleSkillConfirmCancelBtn').onclick = () => {
+        this._playSeSafe('1003');
+        this._closeSubModal();
+      };
+      const castBtn = this.els.modalBackdrop.querySelector('#battleSkillConfirmCastBtn');
+      if (castBtn && canCast) {
+        castBtn.onclick = () => {
+          this._closeSubModal();
+          void this.castSkillByPos(unit.pos, skillIndex);
+        };
+      }
+    }
+
+    _closeSubModal() {
+      this.subModalKind = null;
+      if (this.els && this.els.modalBackdrop && !this.pauseModalOpen && !this.continueModalOpen && !this.resumeModalState) {
+        this.els.modalBackdrop.classList.add('hidden');
+        this.els.modalBackdrop.innerHTML = '';
       }
     }
 
@@ -4174,11 +4943,19 @@
     }
 
     setAuto(enabled) {
+      const tex = getUiTex();
       this.autoEnabled = Boolean(enabled);
       this.diagnostics.autoEnabled = this.autoEnabled;
       if (this.els && this.els.autoBtn) {
         this.els.autoBtn.classList.toggle('active', this.autoEnabled);
-        this.els.autoBtn.textContent = this.autoEnabled ? 'AUTO ON' : 'AUTO';
+      }
+      if (this.els && this.els.autoImg) {
+        this.els.autoImg.src = tex.uiSpriteUrl(
+          this.autoEnabled ? 'hd_menu_auto_on.png' : 'hd_menu_auto_off.png'
+        );
+      }
+      if (this.els && this.els.autoBanner) {
+        this.els.autoBanner.classList.toggle('hidden', !(this.autoEnabled && this.stageMode === 'sd'));
       }
       if (this.autoEnabled && this.active && this.engine && !this.isAnimating && !this.isSettling && !this.pauseModalOpen) {
         void this._runAutoLoop();
@@ -4191,13 +4968,19 @@
     }
 
     setSpeed(level) {
+      const tex = getUiTex();
       this.speedLevel = level === 3 ? 3 : level === 2 ? 2 : 1;
       if (this.battleClock) {
         this.battleClock.setRapidScale(this.speedLevel);
       }
       this.diagnostics.speedLevel = this.speedLevel;
-      if (this.els && this.els.speedBtn) {
-        this.els.speedBtn.textContent = `${this.speedLevel}x`;
+      if (this.els && this.els.speedImg) {
+        this.els.speedImg.src = tex.uiSpriteUrl(
+          this.speedLevel > 1 ? 'rapid_button_02.png' : 'rapid_button_01.png'
+        );
+      }
+      if (this.els && this.els.speedLabel) {
+        this.els.speedLabel.textContent = `x${this.speedLevel}.0`;
       }
     }
 
@@ -4233,7 +5016,11 @@
         this.isAnimating = true;
         this.diagnostics.isAnimating = true;
         const waveBefore = this.engine.model.currentWaveIndex;
-        const reports = this.engine.stepAutoTurn();
+        const reports = this.engine.stepAutoTurn({
+          useMagia: this.autoUseMagia,
+          useSkill: this.autoUseSkill,
+          useConnect: this.autoUseConnect,
+        });
         await this._playTurnReports(reports, waveBefore, seq);
         if (seq !== this.sessionSeq || !this.active || !this.engine || this.engine.isFinished()) {
           break;
@@ -4652,8 +5439,8 @@
 
     _spawnChestDrop(deadUniqueId) {
       this.chestDropCount += 1;
-      if (this.els && this.els.chestPill) {
-        this.els.chestPill.textContent = `🧰 ${this.chestDropCount}`;
+      if (this.els && this.els.chestVal) {
+        this.els.chestVal.textContent = String(this.chestDropCount);
       }
       const center = this._getUnitCenterLogical(deadUniqueId);
       if (!center || !this.els || !this.els.popupsLayer) return;
@@ -4661,13 +5448,12 @@
       el.className = 'battle-chest-drop';
       el.style.left = `${center.x.toFixed(1)}px`;
       el.style.top = `${center.y.toFixed(1)}px`;
-      el.innerHTML = '<img src="/_battle/api/ui-sprite?frame=hd_treasure_box2.png" alt="🧰" onerror="this.replaceWith(document.createTextNode(\'🧰\'))" />';
+      el.innerHTML = '<img src="/_battle/api/ui-sprite?frame=lb_box01.png" alt="🧰" onerror="this.replaceWith(document.createTextNode(\'🧰\'))" />';
       this.els.popupsLayer.appendChild(el);
-      // Fly toward top-right chest counter
       requestAnimationFrame(() => {
-        el.style.left = '760px';
-        el.style.top = '22px';
-        el.style.transform = 'scale(0.65)';
+        el.style.left = '789px';
+        el.style.top = '26px';
+        el.style.transform = 'scale(0.55)';
         el.style.opacity = '0.2';
       });
       const tid = window.setTimeout(() => {
@@ -4736,21 +5522,27 @@
         return;
       }
       if (hit.isHeal && hit.damage > 0) {
-        this._spawnUnitPopup(hit.targetUniqueId, `+${formatNum(hit.damage)}`, 'heal');
+        this._spawnSpriteNumberPopup(hit.targetUniqueId, hit.damage, 'kai_nm', 'heal', '+', 24);
       } else if (!hit.isHeal && hit.damage > 0) {
         let cls = 'dmg';
         let prefix = '';
+        let spritePrefix = 'da_nm';
+        let heightPx = 26;
         if (hit.isCritical) {
           cls = 'crit';
           prefix = 'CRIT ';
+          heightPx = 32;
         } else if (hit.alignmentRate > 1.05) {
           cls = 'weak';
           prefix = 'WEAK ';
+          heightPx = 30;
         } else if (hit.alignmentRate < 0.95) {
           cls = 'resist';
           prefix = 'RESIST ';
+          spritePrefix = 'da_b_nm';
+          heightPx = 22;
         }
-        this._spawnUnitPopup(hit.targetUniqueId, `${prefix}-${formatNum(hit.damage)}`, cls);
+        this._spawnSpriteNumberPopup(hit.targetUniqueId, hit.damage, spritePrefix, cls, prefix, heightPx);
       }
 
       if (hit.isGuts) this._spawnUnitPopup(hit.targetUniqueId, 'GUTS!', 'tag', 18);
@@ -4759,8 +5551,27 @@
       if (hit.isReflected) this._spawnUnitPopup(hit.targetUniqueId, 'REFLECT', 'tag', -18);
       if (hit.isResisted) this._spawnUnitPopup(hit.targetUniqueId, 'RESIST', 'miss', -18);
       if (hit.healMp > 0) {
-        this._spawnUnitPopup(hit.targetUniqueId, `+${Math.round(hit.healMp / 10)} MP`, 'tag', 22);
+        this._spawnSpriteNumberPopup(hit.targetUniqueId, Math.round(hit.healMp / 10), 'da_mp_nm', 'tag', 'MP+', 18, 22);
       }
+    }
+
+    _spawnSpriteNumberPopup(uniqueId, value, spritePrefix, cls, badgeText, heightPx, offsetY = 0) {
+      const center = this._getUnitCenterLogical(uniqueId);
+      if (!center || !this.els.popupsLayer) return;
+      const tex = getUiTex();
+      const el = document.createElement('div');
+      el.className = `battle-float-text battle-float-sprite ${cls || 'dmg'}`;
+      el.innerHTML =
+        (badgeText ? `<span class="battle-float-badge">${escapeHtml(badgeText)}</span>` : '') +
+        tex.renderSpriteDigitsHtml(value, spritePrefix, heightPx);
+      el.style.left = `${center.x + (Math.random() * 18 - 9)}px`;
+      el.style.top = `${center.y + offsetY}px`;
+      this.els.popupsLayer.appendChild(el);
+      const tid = window.setTimeout(() => {
+        this.pendingTimers.delete(tid);
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 720);
+      this.pendingTimers.add(tid);
     }
 
     _getUnitCenterLogical(uniqueId) {
@@ -4944,65 +5755,95 @@
 
     openPauseModal() {
       if (!this.engine) return;
+      const tex = getUiTex();
       this.pauseModalOpen = true;
+      this.subModalKind = 'pause';
       if (this.battleClock) this.battleClock.setPaused(true);
-      const api = getBattleApi();
+
       const scenario = this.engine.model.rawInput.scenario || {};
       const missions = Array.isArray(scenario.missionList) ? scenario.missionList : [];
+      const isArena = Boolean(this.sessionMeta && this.sessionMeta.isArena);
+      const emblemFrame = tex.questEmblemFrame(scenario.questType, isArena);
+      const questTitle = this._t(scenario.title || (isArena ? '镜层对战' : '战斗任务'));
+      const diffVal = scenario.difficulty != null ? String(scenario.difficulty) : '-';
+      const apVal = scenario.cost != null ? String(scenario.cost) : '-';
 
-      const missionHtml =
-        missions.length > 0
-          ? '<div class="battle-mission-list">' +
-            missions
-              .map((m) => {
-                const rawDesc = (m && m.description) || '';
-                const translated = this._t(rawDesc);
-                return (
-                  '<div class="battle-mission-item">' +
-                  `  <span class="battle-mission-star">${m && m.clear ? '★' : '☆'}</span>` +
-                  `  <span>${escapeHtml(translated || rawDesc || '完成战斗')}</span>` +
-                  '</div>'
-                );
-              })
-              .join('') +
-            '</div>'
-          : '';
+      const hasMissions = missions.length > 0;
+      const missionRowsHtml = hasMissions
+        ? [0, 1, 2]
+            .map((i) => {
+              const m = missions[i];
+              if (!m) return '<div class="battle-pause-mission-row is-empty"></div>';
+              const rawDesc = (m && m.description) || '';
+              const translated = this._t(rawDesc) || rawDesc || '完成战斗';
+              return (
+                `<div class="battle-pause-mission-row battle-mission-item">` +
+                `  <span class="battle-pause-mission-text">${escapeHtml(translated)}</span>` +
+                (m.clear
+                  ? `  <img class="battle-pause-mission-clear" src="${tex.uiSpriteUrl('qb_menu_top_12.png')}" alt="CLEAR" draggable="false" />`
+                  : '') +
+                '</div>'
+              );
+            })
+            .join('')
+        : '';
 
-      const retireLabel =
-        this.mode === 'prologue'
-          ? '跳过序章战斗'
-          : this.mode === 'replay'
-            ? '结束回放'
-            : '放弃';
-      const viewToggleLabel = this.stageMode === 'sd' ? '切换视图：精简卡片' : '切换视图：SD 骨骼';
-      const skipMagiaLabel = this.skipMagiaInAuto
-        ? 'Auto 跳过必杀动画：开启'
-        : 'Auto 跳过必杀动画：关闭';
+      const viewToggleLabel = this.stageMode === 'sd' ? '视图：SD 骨骼 (V)' : '视图：精简卡片 (V)';
 
       this.els.modalBackdrop.innerHTML =
-        '<div class="battle-modal-card">' +
-        `  <div class="battle-modal-title">暂停菜单 · ${escapeHtml(this._t(scenario.title || '战斗中'))}</div>` +
-        '  <div class="battle-attr-chart">' +
-        '    <span>属性克制：火 ▶ 木 ▶ 水 ▶ 火</span>' +
-        '    <span>光 ◀▶ 暗</span>' +
-        '  </div>' +
-        missionHtml +
-        '  <div class="battle-modal-actions" style="flex-wrap:wrap;">' +
-        `    <button id="battlePauseViewToggleBtn" type="button" class="battle-modal-btn secondary">${viewToggleLabel}</button>` +
-        `    <button id="battlePauseSkipMagiaBtn" type="button" class="battle-modal-btn secondary">${skipMagiaLabel}</button>` +
-        '    <button id="battlePauseResumeBtn" type="button" class="battle-modal-btn primary">继续战斗</button>' +
-        `    <button id="battlePauseRetireBtn" type="button" class="battle-modal-btn danger">${retireLabel}</button>` +
+        '<div class="battle-modal-card battle-popup-official battle-pause-menu-official">' +
+        `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
+        `  <button id="battlePauseResumeBtn" type="button" class="battle-popup-close-x" title="继续战斗 (Esc)"><img src="${tex.uiSpriteUrl('common_window_close_01_01.png')}" alt="×" draggable="false" /></button>` +
+        '  <div class="battle-pause-grid">' +
+        '    <div class="battle-pause-left">' +
+        `      <img class="battle-pause-left-bg" src="${tex.uiSpriteUrl('qb_menu_top_13.png')}" alt="" draggable="false" />` +
+        `      <img class="battle-pause-emblem" src="${tex.uiSpriteUrl(emblemFrame)}" alt="" draggable="false" />` +
+        `      <div class="battle-pause-quest-title">${escapeHtml(questTitle)}</div>` +
+        '      <div class="battle-pause-meta-list">' +
+        `        <div class="battle-pause-meta-pill"><img src="${tex.uiSpriteUrl('qb_menu_top_08.png')}" alt="" draggable="false" /><span class="lbl">难度</span><span class="val">${escapeHtml(diffVal)}</span></div>` +
+        `        <div class="battle-pause-meta-pill"><img src="${tex.uiSpriteUrl('qb_menu_top_08.png')}" alt="" draggable="false" /><span class="lbl">消耗AP</span><span class="val">${escapeHtml(apVal)}</span></div>` +
+        '      </div>' +
+        `      <button id="battlePauseViewToggleBtn" type="button" class="battle-pause-view-pill">${viewToggleLabel}</button>` +
+        '    </div>' +
+        '    <div class="battle-pause-right">' +
+        '      <div class="battle-pause-missions-box">' +
+        `        <img class="battle-pause-missions-bg" src="${tex.uiSpriteUrl(hasMissions ? 'qb_menu_top_14.png' : 'qb_menu_top_17.png')}" alt="" draggable="false" />` +
+        '        <div class="battle-pause-missions-hdr">任务内容</div>' +
+        `        <div class="battle-pause-missions-rows">${missionRowsHtml}</div>` +
+        '      </div>' +
+        '      <div class="battle-pause-btn-bar">' +
+        `        <button id="battlePauseRetireBtn" type="button" class="battle-pause-img-btn wide" title="放弃当前战斗"><img src="${tex.uiSpriteUrl('qb_menu_top_09_01.png')}" alt="放弃" draggable="false" /></button>` +
+        `        <button id="battlePauseDetailBtn" type="button" class="battle-pause-img-btn wide" title="查看参战角色详细信息"><img src="${tex.uiSpriteUrl('qb_menu_top_10_01.png')}" alt="详细信息" draggable="false" /></button>` +
+        `        <button id="battlePauseAutoSetBtn" type="button" class="battle-pause-img-btn round" title="自动战斗设定"><img src="${tex.uiSpriteUrl('qb_menu_top_16.png')}" alt="自动设定" draggable="false" /></button>` +
+        `        <button id="battlePauseHelpBtn" type="button" class="battle-pause-img-btn round" title="战斗操作帮助"><img src="${tex.uiSpriteUrl('qb_menu_top_11.png')}" alt="?" draggable="false" /></button>` +
+        '      </div>' +
+        '    </div>' +
         '  </div>' +
         '</div>';
       this.els.modalBackdrop.classList.remove('hidden');
 
       this.els.modalBackdrop.querySelector('#battlePauseViewToggleBtn').onclick = () => {
         this.toggleStageMode();
+        const btn = this.els.modalBackdrop.querySelector('#battlePauseViewToggleBtn');
+        if (btn) btn.textContent = this.stageMode === 'sd' ? '视图：SD 骨骼 (V)' : '视图：精简卡片 (V)';
       };
-      this.els.modalBackdrop.querySelector('#battlePauseSkipMagiaBtn').onclick = () => {
-        this.toggleSkipMagiaInAuto();
+      this.els.modalBackdrop.querySelector('#battlePauseResumeBtn').onclick = () => {
+        this._playSeSafe('1003');
+        this.closePauseModal();
       };
-      this.els.modalBackdrop.querySelector('#battlePauseResumeBtn').onclick = () => this.closePauseModal();
+      this.els.modalBackdrop.querySelector('#battlePauseDetailBtn').onclick = () => {
+        this._playSeSafe('1002');
+        this.closePauseModal();
+        this.openUnitDetail();
+      };
+      this.els.modalBackdrop.querySelector('#battlePauseAutoSetBtn').onclick = () => {
+        this._playSeSafe('1002');
+        this.openAutoSettingsModal();
+      };
+      this.els.modalBackdrop.querySelector('#battlePauseHelpBtn').onclick = () => {
+        this._playSeSafe('1002');
+        this.openHelpModal(0);
+      };
       this.els.modalBackdrop.querySelector('#battlePauseRetireBtn').onclick = () => {
         this.closePauseModal();
         if (this.mode === 'prologue') {
@@ -5016,8 +5857,316 @@
       };
     }
 
+    openAutoSettingsModal() {
+      if (!this.engine || !this.els.modalBackdrop) return;
+      const tex = getUiTex();
+      this.subModalKind = 'auto';
+      const renderBox = (checked, id, cls) =>
+        `<button id="${id}" type="button" class="battle-autoset-check ${cls || ''}" aria-pressed="${checked}">` +
+        `  <img class="box" src="${tex.uiSpriteUrl('qb_auto_settings_img04.png')}" alt="" draggable="false" />` +
+        (checked ? `  <img class="tick" src="${tex.uiSpriteUrl('qb_auto_settings_img05.png')}" alt="✓" draggable="false" />` : '') +
+        '</button>';
+
+      this.els.modalBackdrop.innerHTML =
+        '<div class="battle-modal-card battle-popup-official battle-autoset-modal">' +
+        `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
+        `  <button id="battleAutoSetCloseBtn" type="button" class="battle-popup-close-x" title="返回菜单"><img src="${tex.uiSpriteUrl('common_window_close_01_01.png')}" alt="×" draggable="false" /></button>` +
+        '  <div class="battle-popup-content">' +
+        '    <div class="battle-popup-header-title">自动设定</div>' +
+        '    <div class="battle-autoset-rows">' +
+        '      <div class="battle-autoset-row">' +
+        `        <img class="battle-autoset-bar" src="${tex.uiSpriteUrl('qb_auto_settings_img01.png')}" alt="使用Magia" draggable="false" />` +
+        renderBox(this.autoUseMagia, 'battleAutoOptMagia', 'pos-left') +
+        renderBox(!this.skipMagiaInAuto, 'battleAutoOptMagiaAnim', 'pos-right') +
+        '      </div>' +
+        '      <div class="battle-autoset-row">' +
+        `        <img class="battle-autoset-bar" src="${tex.uiSpriteUrl('qb_auto_settings_img02.png')}" alt="使用技能" draggable="false" />` +
+        renderBox(this.autoUseSkill, 'battleAutoOptSkill', 'pos-left') +
+        '      </div>' +
+        '      <div class="battle-autoset-row">' +
+        `        <img class="battle-autoset-bar" src="${tex.uiSpriteUrl('qb_auto_settings_img03.png')}" alt="使用Connect" draggable="false" />` +
+        renderBox(this.autoUseConnect, 'battleAutoOptConnect', 'pos-left') +
+        '      </div>' +
+        '    </div>' +
+        '    <div class="battle-modal-actions">' +
+        `      <button id="battleAutoSetOkBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn01_01.png')}" alt="" draggable="false" /><span class="light">确定</span></button>` +
+        '    </div>' +
+        '  </div>' +
+        '</div>';
+      this.els.modalBackdrop.classList.remove('hidden');
+
+      this.els.modalBackdrop.querySelector('#battleAutoOptMagia').onclick = () => {
+        this._playSeSafe('1002');
+        this.updateAutoSettings({ autoUseMagia: !this.autoUseMagia });
+        this.openAutoSettingsModal();
+      };
+      this.els.modalBackdrop.querySelector('#battleAutoOptMagiaAnim').onclick = () => {
+        this._playSeSafe('1002');
+        this.updateAutoSettings({ skipMagiaInAuto: !this.skipMagiaInAuto });
+        this.openAutoSettingsModal();
+      };
+      this.els.modalBackdrop.querySelector('#battleAutoOptSkill').onclick = () => {
+        this._playSeSafe('1002');
+        this.updateAutoSettings({ autoUseSkill: !this.autoUseSkill });
+        this.openAutoSettingsModal();
+      };
+      this.els.modalBackdrop.querySelector('#battleAutoOptConnect').onclick = () => {
+        this._playSeSafe('1002');
+        this.updateAutoSettings({ autoUseConnect: !this.autoUseConnect });
+        this.openAutoSettingsModal();
+      };
+      const backToPause = () => {
+        this._playSeSafe('1003');
+        this.openPauseModal();
+      };
+      this.els.modalBackdrop.querySelector('#battleAutoSetCloseBtn').onclick = backToPause;
+      this.els.modalBackdrop.querySelector('#battleAutoSetOkBtn').onclick = backToPause;
+    }
+
+    openHelpModal(tabIndex = 0) {
+      if (!this.engine || !this.els.modalBackdrop) return;
+      const tex = getUiTex();
+      this.subModalKind = 'help';
+      const activeTab = Math.max(0, Math.min(3, Number(tabIndex) || 0));
+      const tabs = [
+        { on: 'qb_help_02_01.png', off: 'qb_help_02_02.png', page: 'qb_help_06.png', label: '关于行动盘' },
+        { on: 'qb_help_03_01.png', off: 'qb_help_03_02.png', page: 'qb_help_07.png', label: '技能的使用方法' },
+        { on: 'qb_help_04_01.png', off: 'qb_help_04_02.png', page: 'qb_help_08.png', label: 'Connect的使用方法' },
+        { on: 'qb_help_05_01.png', off: 'qb_help_05_02.png', page: 'qb_help_09.png', label: 'Magia的使用方法' },
+      ];
+      const tabsHtml = tabs
+        .map(
+          (t, i) =>
+            `<button type="button" class="battle-help-tab-btn" data-tab="${i}"><img src="${tex.uiSpriteUrl(i === activeTab ? t.on : t.off)}" alt="${t.label}" draggable="false" /></button>`
+        )
+        .join('');
+
+      this.els.modalBackdrop.innerHTML =
+        '<div class="battle-modal-card battle-popup-official battle-help-modal">' +
+        `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
+        '  <div class="battle-help-layout">' +
+        '    <div class="battle-help-sidebar">' +
+        tabsHtml +
+        `      <button id="battleHelpBackBtn" type="button" class="battle-help-back-btn"><img src="${tex.uiSpriteUrl('qb_help_01_01.png')}" alt="返回" draggable="false" /></button>` +
+        '    </div>' +
+        '    <div class="battle-help-page-wrap">' +
+        `      <img class="battle-help-page-img" src="${tex.uiSpriteUrl(tabs[activeTab].page)}" alt="${tabs[activeTab].label}" draggable="false" />` +
+        '    </div>' +
+        '  </div>' +
+        '</div>';
+      this.els.modalBackdrop.classList.remove('hidden');
+
+      this.els.modalBackdrop.querySelectorAll('.battle-help-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._playSeSafe('1002');
+          this.openHelpModal(Number(btn.dataset.tab));
+        });
+      });
+      this.els.modalBackdrop.querySelector('#battleHelpBackBtn').onclick = () => {
+        this._playSeSafe('1003');
+        this.openPauseModal();
+      };
+    }
+
+    openFieldArtModal() {
+      if (!this.engine || !this.els.modalBackdrop) return;
+      const tex = getUiTex();
+      const fields = this._getActiveFieldArts();
+      this.subModalKind = 'fieldArt';
+      const rowsHtml =
+        fields.length > 0
+          ? fields
+              .map((fa) => {
+                const name = this._t((fa && (fa.name || fa.title)) || '场地效果');
+                const desc = this._t((fa && fa.description) || '当前关卡生效中的场地环境效果');
+                return `<div class="battle-field-art-row"><div class="fa-name">${escapeHtml(name)}</div><div class="fa-desc">${escapeHtml(desc)}</div></div>`;
+              })
+              .join('')
+          : '<div class="battle-field-art-empty">当前没有生效中的场地效果。</div>';
+      this.els.modalBackdrop.innerHTML =
+        '<div class="battle-field-art-modal">' +
+        `  <img class="battle-fa-bg" src="${tex.uiSpriteUrl('field_art_window.png')}" alt="" draggable="false" />` +
+        `  <button id="battleFieldArtCloseBtn" type="button" class="battle-fa-close"><img src="${tex.uiSpriteUrl('field_art_close.png')}" alt="关闭" draggable="false" /></button>` +
+        `  <div class="battle-fa-body">${rowsHtml}</div>` +
+        '</div>';
+      this.els.modalBackdrop.classList.remove('hidden');
+      this.els.modalBackdrop.querySelector('#battleFieldArtCloseBtn').onclick = () => {
+        this._playSeSafe('1003');
+        this._closeSubModal();
+      };
+    }
+
+    openUnitDetail(initialUid) {
+      if (!this.engine || !this.els.unitDetailOverlay) return;
+      const allUnits = [
+        ...this.engine.model.playerCamp.getBodyUnits(),
+        ...this.engine.model.enemyCamp.getBodyUnits(),
+      ];
+      if (allUnits.length === 0) return;
+      let target = allUnits.find((u) => u.uniqueId === initialUid) || allUnits.find((u) => !u.isDead) || allUnits[0];
+      this.unitDetailOpen = true;
+      this.unitDetailUid = target.uniqueId;
+      if (this.battleClock) this.battleClock.setPaused(true);
+      this._renderUnitDetailOverlay(allUnits, target);
+    }
+
+    closeUnitDetail() {
+      this.unitDetailOpen = false;
+      this.unitDetailUid = null;
+      if (this.els && this.els.unitDetailOverlay) {
+        this.els.unitDetailOverlay.classList.add('hidden');
+        this.els.unitDetailOverlay.innerHTML = '';
+      }
+      if (!this.pauseModalOpen && this.battleClock) {
+        this.battleClock.setPaused(false);
+      }
+    }
+
+    _renderUnitDetailOverlay(allUnits, unit) {
+      const overlay = this.els && this.els.unitDetailOverlay;
+      if (!overlay || !unit) return;
+      const tex = getUiTex();
+      const idx = allUnits.findIndex((u) => u.uniqueId === unit.uniqueId);
+      const snap = this.shadowByUid.get(unit.uniqueId) || unit.toShadowSnapshot();
+      const isEnemy = unit.side === 1;
+      const hpPct = snap.maxHp > 0 ? Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100)) : 0;
+      const bustUrl = isEnemy
+        ? this.unitArtMap.get(this._unitArtKey(unit, 'enemy')) || ''
+        : this.unitArtMap.get(this._unitArtKey(unit, 'bust')) ||
+          this.unitArtMap.get(this._unitArtKey(unit, 'face')) ||
+          '';
+      const rank = Math.max(1, Math.min(5, Number(unit.rank || unit.rarity) || 4));
+      const starsHtml = Array.from({ length: rank })
+        .map(() => `<img class="battle-qus-star" src="${tex.uiSpriteUrl('qus_rarity.png')}" alt="★" draggable="false" />`)
+        .join('');
+
+      const discs = Array.isArray(unit.discList) ? unit.discList : [];
+      const discsHtml = discs
+        .slice(0, 5)
+        .map((dt) => `<img class="battle-qus-disc-ico" src="${tex.uiSpriteUrl(discMeta(dt).qusFrame)}" alt="" draggable="false" />`)
+        .join('');
+
+      const cSkill = unit.connectSkill;
+      const mSkill = unit.magiaSkill;
+      const dSkill = unit.doppelSkill;
+      const memorias = [
+        ...(Array.isArray(unit.activeMemorias) ? unit.activeMemorias : []),
+        ...(Array.isArray(unit.passiveMemorias) ? unit.passiveMemorias : []),
+      ];
+      const formationName = this._t(
+        (this.engine.model.rawInput && this.engine.model.rawInput.scenario && this.engine.model.rawInput.scenario.formationName) ||
+          '队伍阵形'
+      );
+      const mTarget = (mSkill && mSkill.arts && mSkill.arts[0] && mSkill.arts[0].target) || 'ALL';
+      const statusIds = this._collectUnitStatusIconIds(unit, snap).slice(0, 8);
+
+      const memSlotsHtml = [0, 1, 2, 3]
+        .map((si) => {
+          const mem = memorias[si];
+          if (!mem) {
+            return (
+              '<div class="battle-qus-card is-locked">' +
+              `  <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_memoria_notrelease.png')}" alt="未解放" draggable="false" />` +
+              '</div>'
+            );
+          }
+          return (
+            '<div class="battle-qus-card">' +
+            `  <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_skill_base.png')}" alt="" draggable="false" />` +
+            '  <div class="battle-qus-card-inner">' +
+            `    <img class="battle-qus-skill-ico" src="${tex.skillIconUrl(mem.icon)}" alt="" draggable="false" />` +
+            `    <div class="battle-qus-card-name">${escapeHtml(this._t(mem.name || '记忆结晶'))}</div>` +
+            '  </div>' +
+            '</div>'
+          );
+        })
+        .join('');
+
+      overlay.innerHTML =
+        `<button id="battleQusBackBtn" type="button" class="battle-qus-back-btn"><img src="${tex.uiSpriteUrl('qus_btn_back.png')}" alt="返回" draggable="false" /></button>` +
+        '<div class="battle-qus-layout">' +
+        '  <div class="battle-qus-left">' +
+        (bustUrl ? `    <img class="battle-qus-portrait" src="${escapeHtml(bustUrl)}" alt="" draggable="false" />` : '') +
+        `    <button id="battleQusPrevBtn" type="button" class="battle-qus-arrow left"><img src="${tex.uiSpriteUrl('qus_chara_arrow_l.png')}" alt="◀" draggable="false" /></button>` +
+        `    <button id="battleQusNextBtn" type="button" class="battle-qus-arrow right"><img src="${tex.uiSpriteUrl('qus_chara_arrow_r.png')}" alt="▶" draggable="false" /></button>` +
+        '    <div class="battle-qus-nameplate">' +
+        `      <img class="battle-qus-base-img" src="${tex.uiSpriteUrl(isEnemy ? 'qus_enemy_base.png' : 'qus_chara_base.png')}" alt="" draggable="false" />` +
+        `      <img class="battle-qus-att-ico" src="${tex.qusAttUrl(snap.align)}" alt="" draggable="false" />` +
+        `      <div class="battle-qus-stars">${isEnemy ? '' : starsHtml}</div>` +
+        `      <div class="battle-qus-lv">Lv ${unit.level || 1}</div>` +
+        `      <div class="battle-qus-name">${escapeHtml(this._t(unit.name || `Unit ${unit.cardId}`))}</div>` +
+        '      <div class="battle-qus-hp-row">' +
+        `        <span class="battle-qus-hp-num">${formatNum(snap.hp)} / ${formatNum(snap.maxHp)}</span>` +
+        '        <div class="battle-qus-hp-track">' +
+        `          <div class="battle-qus-hp-fill" style="width:${hpPct.toFixed(1)}%"></div>` +
+        '        </div>' +
+        '      </div>' +
+        '    </div>' +
+        '  </div>' +
+        '  <div class="battle-qus-right">' +
+        '    <div class="battle-qus-section-hdr">' +
+        `      <img src="${tex.uiSpriteUrl('qus_header_base.png')}" alt="" draggable="false" /><span>行动盘·技能</span>` +
+        '      <span class="battle-qus-stats-inline">' +
+        `ATK ${formatNum(unit.effectiveAttack)} · DEF ${formatNum(unit.effectiveDefense)} · MP ${Math.floor(snap.mp / 10)}/${Math.floor((snap.maxMp || 1000) / 10)}` +
+        '      </span>' +
+        '    </div>' +
+        '    <div class="battle-qus-cards-grid">' +
+        '      <div class="battle-qus-card">' +
+        `        <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_disk_base.png')}" alt="" draggable="false" />` +
+        `        <div class="battle-qus-discs-row">${discsHtml || '<span class="battle-qus-none">敌方行动模式</span>'}</div>` +
+        '      </div>' +
+        '      <div class="battle-qus-card">' +
+        `        <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_connect_base.png')}" alt="" draggable="false" />` +
+        '        <div class="battle-qus-card-inner">' +
+        (cSkill
+          ? `<img class="battle-qus-skill-ico" src="${tex.skillIconUrl(cSkill.icon)}" alt="" draggable="false" /><div class="battle-qus-card-name">${escapeHtml(this._t(cSkill.name || 'Connect'))}</div>`
+          : '<div class="battle-qus-none">无 Connect</div>') +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="battle-qus-card">' +
+        `        <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_magia_base.png')}" alt="" draggable="false" />` +
+        '        <div class="battle-qus-card-inner">' +
+        (mSkill
+          ? `${tex.renderTargetRangeGridHtml(mTarget, 34)}<div class="battle-qus-card-name">${escapeHtml(this._t(mSkill.name || 'Magia'))}${dSkill ? ` / ${escapeHtml(this._t(dSkill.name || 'Doppel'))}` : ''}</div>`
+          : '<div class="battle-qus-none">无 Magia</div>') +
+        '        </div>' +
+        '      </div>' +
+        '      <div class="battle-qus-card">' +
+        `        <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_formation_base.png')}" alt="" draggable="false" />` +
+        '        <div class="battle-qus-card-inner">' +
+        `          <div class="battle-qus-card-name">${escapeHtml(formationName)} · 格位 #${unit.pos}</div>` +
+        (statusIds.length > 0
+          ? `<div class="battle-qus-status-strip">${statusIds.map((id) => `<img src="${tex.statusIconUrl(id, true)}" alt="" draggable="false" />`).join('')}</div>`
+          : '') +
+        '        </div>' +
+        '      </div>' +
+        memSlotsHtml +
+        '    </div>' +
+        '  </div>' +
+        '</div>';
+      overlay.classList.remove('hidden');
+
+      overlay.querySelector('#battleQusBackBtn').onclick = () => {
+        this._playSeSafe('1003');
+        this.closeUnitDetail();
+      };
+      overlay.querySelector('#battleQusPrevBtn').onclick = () => {
+        this._playSeSafe('1002');
+        const nextIdx = (idx - 1 + allUnits.length) % allUnits.length;
+        this.unitDetailUid = allUnits[nextIdx].uniqueId;
+        this._renderUnitDetailOverlay(allUnits, allUnits[nextIdx]);
+      };
+      overlay.querySelector('#battleQusNextBtn').onclick = () => {
+        this._playSeSafe('1002');
+        const nextIdx = (idx + 1) % allUnits.length;
+        this.unitDetailUid = allUnits[nextIdx].uniqueId;
+        this._renderUnitDetailOverlay(allUnits, allUnits[nextIdx]);
+      };
+    }
+
     closePauseModal() {
       this.pauseModalOpen = false;
+      this.subModalKind = null;
       if (this.battleClock) this.battleClock.setPaused(false);
       this.els.modalBackdrop.classList.add('hidden');
       this.els.modalBackdrop.innerHTML = '';
@@ -5164,22 +6313,31 @@
       }
       const canAfford = quoteReply && quoteReply.status === 200 && freeStones >= 5;
 
+      const tex = getUiTex();
       this.continueModalOpen = true;
       this.diagnostics.continueModalOpen = true;
 
       const choice = await new Promise((resolve) => {
         this.els.modalBackdrop.innerHTML =
-          '<div class="battle-modal-card">' +
-          '  <div class="battle-modal-title">全灭 · 是否消耗魔法石续关？</div>' +
-          '  <div class="battle-modal-body">' +
-          `    当前免费魔法石余额：<strong>${freeStones}</strong>（续关需消耗 <strong>5</strong> 魔法石）<br/>` +
+          '<div class="battle-modal-card battle-popup-official battle-continue-official">' +
+          `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
+          '  <div class="battle-popup-content">' +
+          '    <div class="battle-popup-header-title">续关确认</div>' +
+          '    <div class="battle-continue-stone-bar">' +
+          `      <img src="${tex.uiSpriteUrl('magiastone_info.png')}" alt="" draggable="false" />` +
+          `      <span class="st-total">${freeStones}</span><span class="st-paid">0</span><span class="st-free">${freeStones}</span>` +
+          '    </div>' +
+          '    <div class="battle-continue-card">' +
+          `      <img src="${tex.uiSpriteUrl('qb_continue_01.png')}" alt="" draggable="false" />` +
+          '      <div class="battle-continue-card-txt">消耗 5 魔法石<br/>全员满血复活</div>' +
+          '    </div>' +
           (canAfford
-            ? '    续关后全员满血复活，并保留当前敌方进度继续战斗。'
-            : '    <span style="color:#ff9aa5;">免费魔法石不足，无法续关。</span>') +
-          '  </div>' +
-          '  <div class="battle-modal-actions">' +
-          '    <button id="battleContinueGiveUpBtn" type="button" class="battle-modal-btn secondary">放弃续关</button>' +
-          `    <button id="battleContinueConfirmBtn" type="button" class="battle-modal-btn primary" ${canAfford ? '' : 'disabled'}>消耗 5 石续关</button>` +
+            ? '    <div class="battle-continue-note">续关后全员满血复活，并保留当前敌方进度继续战斗。</div>'
+            : '    <div class="battle-continue-note warn">免费魔法石不足，无法续关。</div>') +
+          '    <div class="battle-modal-actions">' +
+          `      <button id="battleContinueGiveUpBtn" type="button" class="battle-pause-img-btn wide"><img src="${tex.uiSpriteUrl('qb_continue_03_01.png')}" alt="退出" draggable="false" /></button>` +
+          `      <button id="battleContinueConfirmBtn" type="button" class="battle-pause-img-btn wide ${canAfford ? '' : 'is-disabled'}" ${canAfford ? '' : 'disabled'}><img src="${tex.uiSpriteUrl(canAfford ? 'qb_continue_02_01.png' : 'qb_continue_02_03.png')}" alt="回复" draggable="false" /></button>` +
+          '    </div>' +
           '  </div>' +
           '</div>';
         this.els.modalBackdrop.classList.remove('hidden');

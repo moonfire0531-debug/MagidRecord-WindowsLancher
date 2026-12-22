@@ -769,10 +769,20 @@ export class BattleEngine {
 
   /**
    * Auto-plays a single full turn using PvP AI for player skills & 3 commands.
+   * Optional `autoOpts` aligns with official Android Auto Settings (`qb_auto_settings`):
+   * `useMagia`, `useSkill`, `useConnect` (all default `true`).
    */
-  public stepAutoTurn(): TurnExecutionReport[] {
+  public stepAutoTurn(autoOpts?: {
+    useMagia?: boolean;
+    useSkill?: boolean;
+    useConnect?: boolean;
+  }): TurnExecutionReport[] {
     if (this.battleFinished) return [];
     this.clearSelectedCommands();
+
+    const useMagia = autoOpts?.useMagia !== false;
+    const useSkill = autoOpts?.useSkill !== false;
+    const useConnect = autoOpts?.useConnect !== false;
 
     // Ensure hand is dealt if actionable players exist
     if (this.playerDiscPool.getHand().length === 0 && this.model.playerCamp.getActionableBodies().length > 0) {
@@ -785,10 +795,12 @@ export class BattleEngine {
 
     const plan = planPvpTurn(this.model, CampSide.PLAYER, this.playerDiscPool, this.prng);
 
-    // 1. Cast planned active skills (if battle ends mid-skill, return immediately)
-    for (const sk of plan.skills) {
-      if (this.battleFinished) break;
-      this.castActiveSkill(sk.caster.pos, sk.skillIndex, sk.targetPos ?? undefined);
+    // 1. Cast planned active skills when enabled (if battle ends mid-skill, return immediately)
+    if (useSkill) {
+      for (const sk of plan.skills) {
+        if (this.battleFinished) break;
+        this.castActiveSkill(sk.caster.pos, sk.skillIndex, sk.targetPos ?? undefined);
+      }
     }
 
     if (this.battleFinished) {
@@ -801,16 +813,26 @@ export class BattleEngine {
       : plan.commands;
 
     for (const cmd of finalCommands) {
+      if (this.selectedCommands.length >= 3) break;
       if (cmd.kind === 'DISC') {
-        if (cmd.connectDonorPos !== undefined) {
+        if (useConnect && cmd.connectDonorPos !== undefined) {
           this.connectDisc(cmd.discId, cmd.connectDonorPos, cmd.targetPos);
         } else {
           this.selectDisc(cmd.discId, cmd.targetPos);
         }
-      } else if (cmd.kind === 'MAGIA') {
+      } else if (useMagia && cmd.kind === 'MAGIA') {
         this.selectMagia(cmd.casterPos, cmd.targetPos);
-      } else if (cmd.kind === 'DOPPEL') {
+      } else if (useMagia && cmd.kind === 'DOPPEL') {
         this.selectDoppel(cmd.casterPos, cmd.targetPos);
+      }
+    }
+
+    // Backfill remaining slots with regular hand discs if Magia/Doppel was suppressed
+    if (this.selectedCommands.length < 3) {
+      for (const d of this.playerDiscPool.getHand()) {
+        if (this.selectedCommands.length >= 3) break;
+        if (this.selectedCommands.some((c) => c.kind === 'DISC' && c.discId === d.discId)) continue;
+        this.selectDisc(d.discId, this.lockedTargetPos ?? undefined);
       }
     }
 

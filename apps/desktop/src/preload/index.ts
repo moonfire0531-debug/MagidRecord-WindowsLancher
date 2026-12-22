@@ -112,25 +112,55 @@ const desktopHostApi = {
   getBattleStageConfig: () => {
     try {
       return JSON.parse(
-        String(syncCall('getBattleStageConfig') || '{"battleStageMode":"sd","skipMagiaInAuto":false}')
+        String(
+          syncCall('getBattleStageConfig') ||
+            '{"battleStageMode":"sd","skipMagiaInAuto":false,"autoUseMagia":true,"autoUseSkill":true,"autoUseConnect":true}'
+        )
       ) as {
         battleStageMode: 'sd' | 'card';
         skipMagiaInAuto: boolean;
+        autoUseMagia: boolean;
+        autoUseSkill: boolean;
+        autoUseConnect: boolean;
       };
     } catch {
-      return { battleStageMode: 'sd' as const, skipMagiaInAuto: false };
+      return {
+        battleStageMode: 'sd' as const,
+        skipMagiaInAuto: false,
+        autoUseMagia: true,
+        autoUseSkill: true,
+        autoUseConnect: true,
+      };
     }
   },
-  setBattleStageConfig: (patch: { battleStageMode?: 'sd' | 'card'; skipMagiaInAuto?: boolean }) => {
+  setBattleStageConfig: (patch: {
+    battleStageMode?: 'sd' | 'card';
+    skipMagiaInAuto?: boolean;
+    autoUseMagia?: boolean;
+    autoUseSkill?: boolean;
+    autoUseConnect?: boolean;
+  }) => {
     try {
       return JSON.parse(
-        String(syncCall('setBattleStageConfig', patch) || '{"battleStageMode":"sd","skipMagiaInAuto":false}')
+        String(
+          syncCall('setBattleStageConfig', patch) ||
+            '{"battleStageMode":"sd","skipMagiaInAuto":false,"autoUseMagia":true,"autoUseSkill":true,"autoUseConnect":true}'
+        )
       ) as {
         battleStageMode: 'sd' | 'card';
         skipMagiaInAuto: boolean;
+        autoUseMagia: boolean;
+        autoUseSkill: boolean;
+        autoUseConnect: boolean;
       };
     } catch {
-      return { battleStageMode: 'sd' as const, skipMagiaInAuto: false };
+      return {
+        battleStageMode: 'sd' as const,
+        skipMagiaInAuto: false,
+        autoUseMagia: true,
+        autoUseSkill: true,
+        autoUseConnect: true,
+      };
     }
   },
   getFontCharWhitelist: () => String(syncCall('getFontCharWhitelist') ?? ''),

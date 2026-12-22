@@ -157,6 +157,9 @@ async function bootstrap(): Promise<void> {
     soundConfig: { bgm: number; se: number; voice: number };
     battleStageMode: BattleStageMode;
     skipMagiaInAuto: boolean;
+    autoUseMagia: boolean;
+    autoUseSkill: boolean;
+    autoUseConnect: boolean;
     diagnostics: DiagnosticSettings;
   }
   function loadUserSettings(): DesktopUserSettings {
@@ -165,6 +168,9 @@ async function bootstrap(): Promise<void> {
       soundConfig: { bgm: 0.8, se: 0.8, voice: 1.0 },
       battleStageMode: 'sd',
       skipMagiaInAuto: false,
+      autoUseMagia: true,
+      autoUseSkill: true,
+      autoUseConnect: true,
       diagnostics: { ...DEFAULT_DIAGNOSTIC_SETTINGS },
     };
     if (isAutomatedSmoke) return defaults;
@@ -184,6 +190,9 @@ async function bootstrap(): Promise<void> {
           },
           battleStageMode: battleCfg.battleStageMode,
           skipMagiaInAuto: battleCfg.skipMagiaInAuto,
+          autoUseMagia: battleCfg.autoUseMagia,
+          autoUseSkill: battleCfg.autoUseSkill,
+          autoUseConnect: battleCfg.autoUseConnect,
           diagnostics: normalizeDiagnosticSettings(raw.diagnostics),
         };
       }
@@ -1104,11 +1113,20 @@ async function bootstrap(): Promise<void> {
         event.returnValue = JSON.stringify({
           battleStageMode: userSettings.battleStageMode,
           skipMagiaInAuto: userSettings.skipMagiaInAuto,
+          autoUseMagia: userSettings.autoUseMagia,
+          autoUseSkill: userSettings.autoUseSkill,
+          autoUseConnect: userSettings.autoUseConnect,
         });
         return;
       }
       if (op === 'setBattleStageConfig') {
-        const p = (msg.payload || {}) as { battleStageMode?: unknown; skipMagiaInAuto?: unknown };
+        const p = (msg.payload || {}) as {
+          battleStageMode?: unknown;
+          skipMagiaInAuto?: unknown;
+          autoUseMagia?: unknown;
+          autoUseSkill?: unknown;
+          autoUseConnect?: unknown;
+        };
         let changed = false;
         if (p.battleStageMode === 'sd' || p.battleStageMode === 'card') {
           userSettings.battleStageMode = p.battleStageMode;
@@ -1118,12 +1136,27 @@ async function bootstrap(): Promise<void> {
           userSettings.skipMagiaInAuto = p.skipMagiaInAuto;
           changed = true;
         }
+        if (typeof p.autoUseMagia === 'boolean') {
+          userSettings.autoUseMagia = p.autoUseMagia;
+          changed = true;
+        }
+        if (typeof p.autoUseSkill === 'boolean') {
+          userSettings.autoUseSkill = p.autoUseSkill;
+          changed = true;
+        }
+        if (typeof p.autoUseConnect === 'boolean') {
+          userSettings.autoUseConnect = p.autoUseConnect;
+          changed = true;
+        }
         if (changed) {
           saveUserSettings();
         }
         event.returnValue = JSON.stringify({
           battleStageMode: userSettings.battleStageMode,
           skipMagiaInAuto: userSettings.skipMagiaInAuto,
+          autoUseMagia: userSettings.autoUseMagia,
+          autoUseSkill: userSettings.autoUseSkill,
+          autoUseConnect: userSettings.autoUseConnect,
         });
         return;
       }

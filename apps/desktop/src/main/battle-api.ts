@@ -22,13 +22,19 @@ export type BattleStageMode = 'sd' | 'card';
 export interface BattleStageSettings {
   battleStageMode: BattleStageMode;
   skipMagiaInAuto: boolean;
+  autoUseMagia: boolean;
+  autoUseSkill: boolean;
+  autoUseConnect: boolean;
 }
 
 export function normalizeBattleStageSettings(raw: unknown): BattleStageSettings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const mode = obj.battleStageMode === 'card' ? 'card' : 'sd';
   const skipMagiaInAuto = obj.skipMagiaInAuto === true;
-  return { battleStageMode: mode, skipMagiaInAuto };
+  const autoUseMagia = obj.autoUseMagia !== false;
+  const autoUseSkill = obj.autoUseSkill !== false;
+  const autoUseConnect = obj.autoUseConnect !== false;
+  return { battleStageMode: mode, skipMagiaInAuto, autoUseMagia, autoUseSkill, autoUseConnect };
 }
 
 export class BattleStageSettingsStore {
@@ -41,12 +47,24 @@ export class BattleStageSettingsStore {
   public read(): BattleStageSettings {
     try {
       if (!fs.existsSync(this.filePath)) {
-        return { battleStageMode: 'sd', skipMagiaInAuto: false };
+        return {
+          battleStageMode: 'sd',
+          skipMagiaInAuto: false,
+          autoUseMagia: true,
+          autoUseSkill: true,
+          autoUseConnect: true,
+        };
       }
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Record<string, unknown>;
       return normalizeBattleStageSettings(raw);
     } catch {
-      return { battleStageMode: 'sd', skipMagiaInAuto: false };
+      return {
+        battleStageMode: 'sd',
+        skipMagiaInAuto: false,
+        autoUseMagia: true,
+        autoUseSkill: true,
+        autoUseConnect: true,
+      };
     }
   }
 
@@ -63,6 +81,9 @@ export class BattleStageSettingsStore {
     const next = normalizeBattleStageSettings({ ...existing, ...patch });
     existing.battleStageMode = next.battleStageMode;
     existing.skipMagiaInAuto = next.skipMagiaInAuto;
+    existing.autoUseMagia = next.autoUseMagia;
+    existing.autoUseSkill = next.autoUseSkill;
+    existing.autoUseConnect = next.autoUseConnect;
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
       const tmp = `${this.filePath}.tmp.${process.pid}.${Date.now()}`;
@@ -202,31 +223,204 @@ function sanitizeId(raw: string): string {
 }
 
 interface QuestAtlasSource {
+  readonly key: string;
   readonly plistPath: string;
   readonly pngPath: string;
+  readonly fallbackPngPath?: string;
 }
 
+/**
+ * Complete Android Battle UI & Window sprite atlases.
+ * CN ZipVfs overrides (`resource/image_native/scene/quest/...`) are ordered BEFORE base `package/quest/`
+ * so localized Simplified Chinese textures win whenever both exist.
+ */
 const QUEST_UI_ATLASES: readonly QuestAtlasSource[] = [
-  { plistPath: 'package/quest/iconStatus.plist', pngPath: 'package/quest/iconStatus.png' },
-  { plistPath: 'package/quest/quest_image0.plist', pngPath: 'package/quest/quest_image0.png' },
-  { plistPath: 'package/quest/quest_image1.plist', pngPath: 'package/quest/quest_image1.png' },
-  { plistPath: 'package/window/popup_bg00.plist', pngPath: 'package/window/popup_bg00.png' },
-  { plistPath: 'package/window/common_btn0.plist', pngPath: 'package/window/common_btn0.png' },
-  { plistPath: 'resource/image_native/scene/quest/iconStatus.plist', pngPath: 'resource/image_native/scene/quest/iconStatus.png' },
-  { plistPath: 'resource/image_native/scene/quest/field_art.plist', pngPath: 'resource/image_native/scene/quest/field_art.png' },
+  // CN ZipVfs overrides & scene/quest exclusive sheets
+  {
+    key: 'quest_image1',
+    plistPath: 'resource/image_native/scene/quest/quest_image1.plist',
+    pngPath: 'resource/image_native/scene/quest/quest_image1.png',
+  },
+  {
+    key: 'qb_auto_settings',
+    plistPath: 'package/quest/qb_auto_settings/qb_auto_settings0.plist',
+    pngPath: 'resource/image_native/scene/quest/qb_auto_settings/qb_auto_settings0.png',
+    fallbackPngPath: 'package/quest/qb_auto_settings/qb_auto_settings0.png',
+  },
+  {
+    key: 'qb_help',
+    plistPath: 'package/quest/qb_help/qb_help.plist',
+    pngPath: 'resource/image_native/scene/quest/qb_help/qb_help.png',
+    fallbackPngPath: 'package/quest/qb_help/qb_help.png',
+  },
+  {
+    key: 'ui_autobattle',
+    plistPath: 'resource/image_native/scene/quest/ui_autobattle0.plist',
+    pngPath: 'resource/image_native/scene/quest/ui_autobattle0.png',
+  },
+  {
+    key: 'ui_button_field',
+    plistPath: 'resource/image_native/scene/quest/ui_button_field0.plist',
+    pngPath: 'resource/image_native/scene/quest/ui_button_field0.png',
+  },
+  {
+    key: 'field_art',
+    plistPath: 'resource/image_native/scene/quest/field_art.plist',
+    pngPath: 'resource/image_native/scene/quest/field_art.png',
+  },
+  // Core packaged battle UI sheets
+  {
+    key: 'quest_image0',
+    plistPath: 'package/quest/quest_image0.plist',
+    pngPath: 'package/quest/quest_image0.png',
+  },
+  {
+    key: 'icon_status',
+    plistPath: 'package/quest/iconStatus.plist',
+    pngPath: 'package/quest/iconStatus.png',
+  },
+  {
+    key: 'icon_status_scene',
+    plistPath: 'resource/image_native/scene/quest/iconStatus.plist',
+    pngPath: 'resource/image_native/scene/quest/iconStatus.png',
+  },
+  {
+    key: 'ui_button_magia',
+    plistPath: 'package/quest/ui_button_magia/ui_button_magia0.plist',
+    pngPath: 'package/quest/ui_button_magia/ui_button_magia0.png',
+  },
+  {
+    key: 'ui_button_disk',
+    plistPath: 'package/quest/ui_button_disk/ui_button_disk0.plist',
+    pngPath: 'package/quest/ui_button_disk/ui_button_disk0.png',
+  },
+  {
+    key: 'ui_skill_ct',
+    plistPath: 'package/quest/ui_skill_ct/ui_skill_ct0.plist',
+    pngPath: 'package/quest/ui_skill_ct/ui_skill_ct0.png',
+  },
+  {
+    key: 'unit_marker',
+    plistPath: 'package/quest/avatar/unit_marker0.plist',
+    pngPath: 'package/quest/avatar/unit_marker0.png',
+  },
+  {
+    key: 'unitui_jem',
+    plistPath: 'package/quest/avatar/unitui_jem0.plist',
+    pngPath: 'package/quest/avatar/unitui_jem0.png',
+  },
+  {
+    key: 'ef_cm_yaji',
+    plistPath: 'package/quest/ef_cm_yaji0.plist',
+    pngPath: 'package/quest/ef_cm_yaji0.png',
+  },
+  {
+    key: 'connect_arrow',
+    plistPath: 'package/quest/connect_arrow/connect_arrow0.plist',
+    pngPath: 'package/quest/connect_arrow/connect_arrow0.png',
+  },
+  {
+    key: 'qb_menu_top',
+    plistPath: 'package/quest/qb_menu_top/qb_menu_top0.plist',
+    pngPath: 'package/quest/qb_menu_top/qb_menu_top0.png',
+  },
+  {
+    key: 'qb_continue',
+    plistPath: 'package/quest/qb_continue/qb_continue.plist',
+    pngPath: 'package/quest/qb_continue/qb_continue.png',
+  },
+  {
+    key: 'ef_qb_charge',
+    plistPath: 'package/quest/ef_qb_charge/ef_qb_charge0.plist',
+    pngPath: 'package/quest/ef_qb_charge/ef_qb_charge0.png',
+  },
+  {
+    key: 'ef_qb_connect',
+    plistPath: 'package/quest/ef_qb_connect/ef_qb_connect0.plist',
+    pngPath: 'package/quest/ef_qb_connect/ef_qb_connect0.png',
+  },
+  {
+    key: 'ef_qb_mpup',
+    plistPath: 'package/quest/ef_qb_mpup/ef_qb_mpup0.plist',
+    pngPath: 'package/quest/ef_qb_mpup/ef_qb_mpup0.png',
+  },
+  {
+    key: 'ef_skill_01',
+    plistPath: 'package/quest/ef_skill_01/ef_skill_010.plist',
+    pngPath: 'package/quest/ef_skill_01/ef_skill_010.png',
+  },
+  {
+    key: 'qb_number',
+    plistPath: 'package/quest/qb_number/qb_number0.plist',
+    pngPath: 'package/quest/qb_number/qb_number0.png',
+  },
+  {
+    key: 'treasure_box',
+    plistPath: 'package/quest/treasure_box/treasure_box0.plist',
+    pngPath: 'package/quest/treasure_box/treasure_box0.png',
+  },
+  {
+    key: 'battle_start_clear',
+    plistPath: 'package/quest/battle_start_clear/battle_start_clear0.plist',
+    pngPath: 'package/quest/battle_start_clear/battle_start_clear0.png',
+  },
+  {
+    key: 'ef_battle00_cn',
+    plistPath: 'resource/image_native/scene/quest/ef_battle00/ef_battle000.plist',
+    pngPath: 'resource/image_native/scene/quest/ef_battle00/ef_battle000.png',
+  },
+  {
+    key: 'ef_battle00',
+    plistPath: 'package/quest/ef_battle00/ef_battle000.plist',
+    pngPath: 'package/quest/ef_battle00/ef_battle000.png',
+  },
+  {
+    key: 'qb_ef_sp_combo_cn',
+    plistPath: 'resource/image_native/scene/quest/qb_ef_sp_combo/qb_ef_sp_combo0.plist',
+    pngPath: 'resource/image_native/scene/quest/qb_ef_sp_combo/qb_ef_sp_combo0.png',
+  },
+  {
+    key: 'qb_ef_sp_combo',
+    plistPath: 'package/quest/qb_ef_sp_combo/qb_ef_sp_combo0.plist',
+    pngPath: 'package/quest/qb_ef_sp_combo/qb_ef_sp_combo0.png',
+  },
+  {
+    key: 'ef_boss00',
+    plistPath: 'package/quest/ef_boss00/ef_boss000.plist',
+    pngPath: 'package/quest/ef_boss00/ef_boss000.png',
+  },
+  {
+    key: 'game_over',
+    plistPath: 'package/quest/game_over/game_over0.plist',
+    pngPath: 'package/quest/game_over/game_over0.png',
+  },
+  {
+    key: 'popup_bg',
+    plistPath: 'package/window/popup_bg00.plist',
+    pngPath: 'package/window/popup_bg00.png',
+  },
+  {
+    key: 'common_btn',
+    plistPath: 'package/window/common_btn0.plist',
+    pngPath: 'package/window/common_btn0.png',
+  },
 ];
 
 const MINI_ARMATURE_LRU_LIMIT = 64;
 const SCENE_ARMATURE_LRU_LIMIT = 32;
 const ALLOWED_MINI_TEXTURE_PREFIXES = [
   'resource/image_native/mini/',
+  'resource/image_native/scene/quest/',
+  'resource/image_native/art/',
   'package/quest/',
+  'package/window/',
   'package/evolution/',
   'package/memoria/',
   'resource/image_native/scene/gacha_v2/',
 ] as const;
 const ALLOWED_SCENE_ARMATURE_PREFIXES = [
   'package/quest/',
+  'resource/image_native/scene/quest/',
   'package/evolution/',
   'package/memoria/',
   'resource/image_native/scene/gacha_v2/',
@@ -1135,6 +1329,40 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       if (derivedCharId) {
         candidates.push(`resource/image_native/enemy_w/enemy_${derivedCharId}_s.png`);
       }
+    } else if (kind === 'disc') {
+      // Official circular command disc portrait: prefer `mini_<miniId>_d.png` (chibi bust), fallback to face
+      if (derivedMiniId) {
+        candidates.push(
+          `resource/image_native/mini/image/mini_${derivedMiniId}_d.png`,
+          `resource/image_native/mini/image/mini_${derivedMiniId}_s.png`
+        );
+      }
+      if (cardId) {
+        candidates.push(
+          `resource/image_native/card/image/card_${cardId}_f.png`,
+          `resource/image_native/card/image/card_${cardId}_d.png`,
+          `resource/image_native/card/image/card_${cardId}_s.png`
+        );
+      }
+      if (derivedCharId) {
+        candidates.push(`resource/image_native/chara/chara_${derivedCharId}_h.png`);
+      }
+    } else if (kind === 'bust') {
+      // Large portrait for Skill Strip & Unit Detail (`qus_*`)
+      if (cardId) {
+        candidates.push(
+          `resource/image_native/card/image/card_${cardId}_c.png`,
+          `resource/image_native/card/image/card_${cardId}_m.png`,
+          `resource/image_native/card/image/card_${cardId}_d.png`,
+          `resource/image_native/card/image/card_${cardId}_f.png`
+        );
+      }
+      if (derivedCharId) {
+        candidates.push(
+          `resource/image_native/chara/chara_${derivedCharId}_h.png`,
+          `resource/image_native/enemy_w/enemy_${derivedCharId}_c.png`
+        );
+      }
     } else if (kind === 'card') {
       if (cardId) {
         candidates.push(
@@ -1203,18 +1431,25 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       };
     }
 
-    // 1. Direct file under package/quest/
-    const direct = resolver.readNativeResource(`package/quest/${clean}`);
-    if (direct) {
-      return {
-        status: 200,
-        mime: getMimeType(clean),
-        body: direct.body,
-        cacheControl: 'public, max-age=3600',
-      };
+    // 1. Direct standalone file under `resource/image_native/scene/quest/` or `package/quest/`
+    const directCandidates = [
+      `resource/image_native/scene/quest/${clean}`,
+      `package/quest/${clean}`,
+      `package/quest/qb_menu_top/${clean}`,
+    ];
+    for (const rel of directCandidates) {
+      const direct = resolver.readNativeResource(rel);
+      if (direct) {
+        return {
+          status: 200,
+          mime: getMimeType(clean),
+          body: direct.body,
+          cacheControl: 'public, max-age=3600',
+        };
+      }
     }
 
-    // 2. Cropped frame from iconStatus.plist / field_art.plist
+    // 2. Cropped (and un-rotated when rotated=true) frame from registered battle/window atlases
     for (const st of uiAtlasStates) {
       if (!st.loaded) {
         st.loaded = true;
@@ -1228,19 +1463,20 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       if (!rect) continue;
       if (!st.sheetLoaded) {
         st.sheetLoaded = true;
-        const pngHit = resolver.readNativeResource(st.spec.pngPath);
+        const pngHit =
+          resolver.readNativeResource(st.spec.pngPath) ||
+          (st.spec.fallbackPngPath ? resolver.readNativeResource(st.spec.fallbackPngPath) : null);
         if (pngHit) {
           st.sheet = decodePng(pngHit.body);
         }
       }
       if (!st.sheet) continue;
-      const cropW = rect.rotated ? rect.h : rect.w;
-      const cropH = rect.rotated ? rect.w : rect.h;
       const cropped = encodeCroppedPng(st.sheet, {
         x: rect.x,
         y: rect.y,
-        width: cropW,
-        height: cropH,
+        width: rect.w,
+        height: rect.h,
+        rotated: rect.rotated,
       });
       if (!cropped) continue;
       uiSpriteCache.set(clean, cropped);
@@ -1252,6 +1488,93 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       };
     }
 
+    return null;
+  }
+
+  function resolveUiAtlas(key: string, rawPng: boolean): BattleApiResponse {
+    const cleanKey = sanitizeToken(key);
+    const st = uiAtlasStates.find((s) => s.spec.key === cleanKey);
+    if (!st) {
+      return jsonResp(404, { ok: false, errorCode: 'ui_atlas_not_found', key: cleanKey });
+    }
+    if (rawPng) {
+      const pngHit =
+        resolver.readNativeResource(st.spec.pngPath) ||
+        (st.spec.fallbackPngPath ? resolver.readNativeResource(st.spec.fallbackPngPath) : null);
+      if (!pngHit) {
+        return jsonResp(404, { ok: false, errorCode: 'ui_atlas_png_not_found', key: cleanKey });
+      }
+      return {
+        status: 200,
+        mime: 'image/png',
+        body: pngHit.body,
+        cacheControl: 'public, max-age=86400, immutable',
+      };
+    }
+    if (!st.loaded) {
+      st.loaded = true;
+      const pHit = resolver.readNativeResource(st.spec.plistPath);
+      if (pHit) {
+        st.frames = parseCocosPlist(pHit.body.toString('utf8')).frames;
+      }
+    }
+    if (!st.frames) {
+      return jsonResp(200, { ok: false, errorCode: 'ui_atlas_plist_missing', key: cleanKey });
+    }
+    const frames: Record<string, SpriteFrameRect> = {};
+    for (const [fn, rect] of st.frames.entries()) {
+      frames[fn] = rect;
+    }
+    return jsonResp(200, {
+      ok: true,
+      key: cleanKey,
+      imageUrl: `/_battle/api/ui-atlas?key=${encodeURIComponent(cleanKey)}&raw=1`,
+      frames,
+    });
+  }
+
+  function resolveSkillIcon(rawId: string): BattleApiResponse | null {
+    const id = sanitizeId(rawId);
+    const candidates: string[] = [];
+    if (id) {
+      candidates.push(`resource/image_native/art/icon_skill_${id}.png`);
+    }
+    candidates.push('resource/image_native/art/icon_skill_0000.png');
+    for (const rel of candidates) {
+      const hit = resolver.readNativeResource(rel);
+      if (hit) {
+        return {
+          status: 200,
+          mime: 'image/png',
+          body: hit.body,
+          cacheControl: 'public, max-age=86400, immutable',
+        };
+      }
+    }
+    return null;
+  }
+
+  function resolveTipsBg(rawId: string): BattleApiResponse | null {
+    const id = sanitizeId(rawId);
+    const candidates: string[] = [];
+    if (id) {
+      candidates.push(`resource/image_native/tips/tips_${id}.png`);
+    }
+    candidates.push(
+      'resource/image_native/scene/loading/tips.png',
+      'resource/image_native/tips/tips_21001.png'
+    );
+    for (const rel of candidates) {
+      const hit = resolver.readNativeResource(rel);
+      if (hit) {
+        return {
+          status: 200,
+          mime: 'image/png',
+          body: hit.body,
+          cacheControl: 'public, max-age=86400, immutable',
+        };
+      }
+    }
     return null;
   }
 
@@ -1405,6 +1728,26 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
         }
       }
       return jsonResp(200, { ok: true, bgUrl, bgLayers, units });
+    }
+
+    if (pathname === '/_battle/api/ui-atlas') {
+      return resolveUiAtlas(searchParams.get('key') || '', searchParams.get('raw') === '1');
+    }
+
+    if (pathname === '/_battle/api/skill-icon') {
+      const hit = resolveSkillIcon(searchParams.get('id') || '');
+      if (!hit) {
+        return jsonResp(404, { ok: false, errorCode: 'battle_skill_icon_not_found' });
+      }
+      return hit;
+    }
+
+    if (pathname === '/_battle/api/tips-bg') {
+      const hit = resolveTipsBg(searchParams.get('id') || '');
+      if (!hit) {
+        return jsonResp(404, { ok: false, errorCode: 'battle_tips_bg_not_found' });
+      }
+      return hit;
     }
 
     if (pathname === '/_battle/api/ui-sprite' || pathname.startsWith('/_battle/api/ui-sprite/')) {

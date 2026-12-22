@@ -383,3 +383,107 @@ test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/
     assert.ok(spRes.body.length > 100);
   }
 });
+
+test('Phase 0 Android battle UI atlases, rotated-frame un-rotation, skill-icon, ui-atlas, tips-bg & auto settings', (t) => {
+  const resolver = createAssetResolver({ runtimeAssetsDir: RUNTIME_ASSETS });
+  t.after(() => resolver.close());
+  const api = createBattleApiHandler({ rendererDir: RENDERER_DIR, resolver });
+
+  // 1. All newly registered interactive battle sprites resolve with PNG header
+  const framesToCheck = [
+    'qb_menu_01.png',
+    'hd_battle.png',
+    'hd_turn.png',
+    'hd_treasure.png',
+    'hd_menu_auto_off.png',
+    'rapid_button_01.png',
+    'magia_disable.png',
+    'magia_b.png',
+    'magia_b_back.png',
+    'skill_b01.png',
+    'skill_b02.png',
+    'ui_disk_bt.png',
+    'ui_command_11.png',
+    'ui_command_13.png',
+    'ui_command_14.png',
+    'ui_command_tx_01.png',
+    'ui_command_tx_03.png',
+    'ui_command_tx_04.png',
+    'connect_03.png',
+    'hp_bg01.png',
+    'hp_bar01.png',
+    'hp_sp_mark.png',
+    'hp_jem01.png',
+    'boss_hp_bg.png',
+    'ef_battle_mark00.png',
+    'ef_battle_mark01.png',
+    'ef_battle_mark04.png',
+    'qb_menu_top_13.png',
+    'qb_menu_top_14.png',
+    'qb_auto_settings_img01.png',
+    'qb_continue_02_01.png',
+    'ui_connect_bg.png',
+    'qus_chara_base.png',
+    'qus_command_accele.png',
+    'field_art_button.png',
+    'da_nm05.png',
+    'qb_charge_nm01.png',
+    'lb_box01.png',
+  ];
+  for (const frame of framesToCheck) {
+    const r = api.handle('/_battle/api/ui-sprite', new URLSearchParams(`frame=${frame}`));
+    assert.ok(r && r.status === 200, `Expected UI sprite ${frame} to resolve`);
+    assert.equal(r.body.readUInt32BE(0), 0x89504e47, `${frame} must be a valid PNG`);
+  }
+
+  // 2. Rotated plist frame (`qb_help_06.png`, declared 600x376 rotated=true) is un-rotated upright to 600x376
+  const help06 = api.handle('/_battle/api/ui-sprite', new URLSearchParams('frame=qb_help_06.png'));
+  assert.ok(help06 && help06.status === 200);
+  assert.equal(help06.body.readUInt32BE(16), 600, 'qb_help_06.png upright width must be 600');
+  assert.equal(help06.body.readUInt32BE(20), 376, 'qb_help_06.png upright height must be 376');
+
+  // 3. /_battle/api/skill-icon resolves real icon + falls back to 0000 on missing
+  const sk1012 = api.handle('/_battle/api/skill-icon', new URLSearchParams('id=1012'));
+  assert.ok(sk1012 && sk1012.status === 200);
+  assert.equal(sk1012.body.readUInt32BE(0), 0x89504e47);
+  const skFallback = api.handle('/_battle/api/skill-icon', new URLSearchParams('id=999999'));
+  assert.ok(skFallback && skFallback.status === 200);
+  assert.equal(skFallback.body.readUInt32BE(0), 0x89504e47);
+
+  // 4. /_battle/api/ui-atlas JSON + raw PNG
+  const atlasJsonRes = api.handle('/_battle/api/ui-atlas', new URLSearchParams('key=quest_image0'));
+  assert.equal(atlasJsonRes.status, 200);
+  const atlasJson = JSON.parse(atlasJsonRes.body.toString('utf8'));
+  assert.equal(atlasJson.ok, true);
+  assert.ok(atlasJson.frames && atlasJson.frames['hp_bg01.png']);
+  const atlasRawRes = api.handle('/_battle/api/ui-atlas', new URLSearchParams('key=quest_image0&raw=1'));
+  assert.equal(atlasRawRes.status, 200);
+  assert.equal(atlasRawRes.body.readUInt32BE(0), 0x89504e47);
+
+  // 5. /_battle/api/tips-bg & unit-art kind=disc / kind=bust
+  const tipsRes = api.handle('/_battle/api/tips-bg', new URLSearchParams());
+  assert.ok(tipsRes && tipsRes.status === 200);
+  assert.equal(tipsRes.body.readUInt32BE(0), 0x89504e47);
+
+  const discArt = api.handle('/_battle/api/unit-art', new URLSearchParams('cardId=10011&miniCharId=100100&kind=disc'));
+  assert.ok(discArt && discArt.status === 200);
+  assert.equal(discArt.body.readUInt32BE(0), 0x89504e47);
+
+  const bustArt = api.handle('/_battle/api/unit-art', new URLSearchParams('cardId=10011&kind=bust'));
+  assert.ok(bustArt && bustArt.status === 200);
+  assert.equal(bustArt.body.readUInt32BE(0), 0x89504e47);
+
+  // 6. Auto settings persistence (autoUseMagia / autoUseSkill / autoUseConnect)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'magia-auto-cfg-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const store = new BattleStageSettingsStore(path.join(tmpDir, 'desktop-settings.json'));
+  const def = store.read();
+  assert.equal(def.autoUseMagia, true);
+  assert.equal(def.autoUseSkill, true);
+  assert.equal(def.autoUseConnect, true);
+  const updated = store.update({ autoUseMagia: false, autoUseSkill: true, autoUseConnect: false, skipMagiaInAuto: true });
+  assert.equal(updated.autoUseMagia, false);
+  assert.equal(updated.autoUseConnect, false);
+  assert.equal(updated.skipMagiaInAuto, true);
+  assert.equal(store.read().autoUseMagia, false);
+});

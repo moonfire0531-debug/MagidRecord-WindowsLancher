@@ -3697,3 +3697,2288 @@ body.battle-active #desktopBar .controls input {
 }
 
 
+
+/* ============================================================================
+ * Android Official Battle UI Textures & 1024x576 Layout Alignment (Phase 1-4)
+ * Coordinates verified against package/quest/{quest_ui,quest_layer_ui,quest_layer_ui_high}.json
+ * ============================================================================ */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Sprite Digits & 3x3 Target Range Grid */
+.battle-sprite-digits {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.battle-sprite-digit {
+  display: block;
+  width: auto;
+  margin-left: -2px;
+  object-fit: contain;
+}
+
+.battle-sprite-digit:first-child {
+  margin-left: 0;
+}
+
+.battle-range-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 1.5px;
+  padding: 2.5px;
+  border-radius: 50%;
+  background: rgba(255, 248, 240, 0.94);
+  border: 1.5px solid #c99452;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  box-sizing: border-box;
+}
+
+.battle-range-dot {
+  border-radius: 1px;
+  background: rgba(168, 128, 146, 0.3);
+}
+
+.battle-range-dot.on {
+  background: #e84b86;
+}
+
+/* ---------------- Top HUD Bar: Exact Android 6-Element Alignment (mode-sd) ---------------- */
+.battle-stage-layer.mode-sd .battle-top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1024px;
+  height: 52px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  pointer-events: none;
+  z-index: 18;
+}
+
+.battle-stage-layer.mode-sd .battle-top-left,
+.battle-stage-layer.mode-sd .battle-top-right {
+  position: static;
+  display: contents;
+}
+
+.battle-stage-layer.mode-sd .battle-title,
+.battle-stage-layer.mode-sd .battle-desktop-only-btn,
+.battle-stage-layer.mode-sd .battle-card-only-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  opacity: 0;
+  overflow: hidden;
+  border: none;
+  pointer-events: none;
+}
+
+.battle-stage-layer.mode-card .battle-btn-bg,
+.battle-stage-layer.mode-card .battle-plate-bg,
+.battle-stage-layer.mode-card .battle-chest-ico,
+.battle-stage-layer.mode-card .battle-orb-btn img {
+  display: none;
+}
+
+.battle-stage-layer.mode-card .battle-orb-magia {
+  display: none;
+}
+
+.battle-stage-layer.mode-card .battle-orb-skill {
+  position: absolute;
+  right: 12px;
+  top: -36px;
+  width: auto;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #3f285e 0%, #26173d 100%);
+  border: 1px solid rgba(235, 198, 122, 0.55);
+  color: #fff6e6;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.battle-stage-layer.mode-sd .battle-tex-menu-btn,
+.battle-stage-layer.mode-sd .battle-tex-auto-btn,
+.battle-stage-layer.mode-sd .battle-tex-speed-btn {
+  position: absolute;
+  top: 7px;
+  width: 84px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.08s ease, filter 0.12s ease;
+}
+
+.battle-stage-layer.mode-sd .battle-tex-menu-btn { left: 9px; }
+.battle-stage-layer.mode-sd .battle-tex-auto-btn { left: 848px; }
+.battle-stage-layer.mode-sd .battle-tex-speed-btn { left: 935px; }
+
+.battle-stage-layer.mode-sd .battle-tex-menu-btn:hover,
+.battle-stage-layer.mode-sd .battle-tex-auto-btn:hover,
+.battle-stage-layer.mode-sd .battle-tex-speed-btn:hover {
+  filter: brightness(1.07);
+}
+
+.battle-stage-layer.mode-sd .battle-tex-menu-btn:active,
+.battle-stage-layer.mode-sd .battle-tex-auto-btn:active,
+.battle-stage-layer.mode-sd .battle-tex-speed-btn:active {
+  transform: scale(0.95);
+}
+
+.battle-stage-layer.mode-sd .battle-btn-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.battle-stage-layer.mode-sd .battle-speed-label {
+  position: relative;
+  z-index: 2;
+  font-size: 14px;
+  font-weight: 800;
+  color: #6b4e2b;
+  letter-spacing: 0.4px;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.battle-stage-layer.mode-sd .battle-tex-wave,
+.battle-stage-layer.mode-sd .battle-tex-turn,
+.battle-stage-layer.mode-sd .battle-tex-chest {
+  position: absolute;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.battle-stage-layer.mode-sd .battle-tex-wave {
+  left: 99px;
+  top: 11px;
+  width: 127px;
+  height: 27px;
+}
+
+.battle-stage-layer.mode-sd .battle-tex-turn {
+  left: 230px;
+  top: 11px;
+  width: 137px;
+  height: 27px;
+}
+
+.battle-stage-layer.mode-sd .battle-tex-turn.is-limit {
+  width: 154px;
+}
+
+.battle-stage-layer.mode-sd .battle-tex-chest {
+  left: 731px;
+  top: 10px;
+  width: 115px;
+  height: 32px;
+}
+
+.battle-stage-layer.mode-sd .battle-plate-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-stage-layer.mode-sd .battle-tex-wave .battle-plate-val {
+  position: relative;
+  z-index: 2;
+  margin-left: 76px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff6dc;
+  letter-spacing: 1px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+.battle-stage-layer.mode-sd .battle-tex-turn .battle-plate-val {
+  position: relative;
+  z-index: 2;
+  margin-left: 78px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff6dc;
+  letter-spacing: 1px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+.battle-stage-layer.mode-sd .battle-chest-ico {
+  position: absolute;
+  left: 4px;
+  top: 0;
+  width: 44px;
+  height: 32px;
+  object-fit: contain;
+  z-index: 2;
+}
+
+.battle-stage-layer.mode-sd .battle-chest-val {
+  position: relative;
+  z-index: 2;
+  margin-left: auto;
+  padding-right: 14px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #fff3cc;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+.battle-stage-layer.mode-sd #battleSkipPrologueBtn {
+  position: absolute;
+  left: 392px;
+  top: 11px;
+  height: 28px;
+  pointer-events: auto;
+  z-index: 21;
+}
+
+.battle-stage-layer.mode-sd #battleModePill {
+  position: absolute;
+  left: 99px;
+  top: 41px;
+  font-size: 10px;
+  padding: 1px 8px;
+}
+
+/* Top-Center Selected 3-Disc Queue & Lead Bonus Banner (`entryMngr`) */
+.battle-selected-queue {
+  position: absolute;
+  left: 512px;
+  top: 4px;
+  transform: translateX(-50%);
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.battle-sq-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: auto;
+}
+
+.battle-sq-disc {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+.battle-sq-disc:hover {
+  transform: scale(1.08);
+}
+
+.battle-sq-base {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.battle-sq-face {
+  position: absolute;
+  left: 11px;
+  top: 7px;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center top;
+}
+
+.battle-sq-tx {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  transform: translateX(-50%);
+  height: 20px;
+  width: auto;
+  object-fit: contain;
+}
+
+.battle-sq-arrow {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  margin: 0 -2px;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
+}
+
+.battle-sq-bonus-tag {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.battle-sq-bonus-tag.accele { background: linear-gradient(180deg, #9848eb 0%, #5b26a6 100%); }
+.battle-sq-bonus-tag.blast { background: linear-gradient(180deg, #f25291 0%, #ba1c5a 100%); }
+.battle-sq-bonus-tag.charge { background: linear-gradient(180deg, #f59b25 0%, #c4640c 100%); }
+
+.battle-sq-banner {
+  padding: 2px 16px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgba(252, 245, 224, 0.94) 0%, rgba(246, 232, 198, 0.96) 100%);
+  border: 1.5px solid #c99d56;
+  color: #5e3828;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+}
+
+/* Large Boss Top Wide HP/MP Gauge (`boss_hp_bg.png`) */
+.battle-boss-hp-bar {
+  position: absolute;
+  left: 512px;
+  top: 44px;
+  transform: translateX(-50%);
+  z-index: 16;
+  pointer-events: none;
+  transition: top 0.16s ease;
+}
+
+.battle-boss-hp-bar.shifted {
+  top: 96px;
+}
+
+.battle-boss-bar-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.battle-boss-name-plate {
+  position: relative;
+  width: 224px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.battle-boss-name-plate img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-boss-name-plate span {
+  position: relative;
+  z-index: 2;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff6de;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  max-width: 196px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.battle-boss-gauge-wrap {
+  position: relative;
+  width: 340px;
+  height: 66px;
+}
+
+.battle-boss-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.battle-boss-align {
+  position: absolute;
+  left: 16px;
+  top: 15px;
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  z-index: 3;
+}
+
+.battle-boss-hp-clip {
+  position: absolute;
+  left: 68px;
+  top: 16px;
+  width: 252px;
+  height: 14px;
+  overflow: hidden;
+}
+
+.battle-boss-mp-clip {
+  position: absolute;
+  left: 68px;
+  top: 37px;
+  width: 228px;
+  height: 12px;
+  overflow: hidden;
+}
+
+.battle-boss-bar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  overflow: hidden;
+  transition: width 0.2s ease;
+}
+
+.battle-boss-bar-fill img {
+  width: 252px;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+}
+
+.battle-boss-hp-txt {
+  position: absolute;
+  right: 26px;
+  top: 15px;
+  z-index: 4;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  font-variant-numeric: tabular-nums;
+}
+
+.battle-boss-status-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.battle-boss-status-row img {
+  width: 18px;
+  height: 18px;
+}
+
+/* Right-Side Charge Counter (`UI_CHARGE_POS`), Field Art Button & AUTO Banner */
+.battle-charge-widget {
+  position: absolute;
+  right: 12px;
+  top: 56px;
+  z-index: 17;
+  width: 118px;
+  height: 58px;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.battle-charge-widget.is-card-pill {
+  position: static;
+  width: auto;
+  height: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(154, 42, 68, 0.72);
+  border: 1px solid rgba(255, 160, 180, 0.55);
+  color: #ffe2e8;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.battle-charge-bg {
+  position: absolute;
+  left: 16px;
+  top: -4px;
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  opacity: 0.92;
+}
+
+.battle-charge-tx {
+  position: absolute;
+  left: 0;
+  bottom: 2px;
+  width: 82px;
+  height: auto;
+  object-fit: contain;
+  z-index: 2;
+}
+
+.battle-charge-num {
+  position: relative;
+  z-index: 3;
+  margin-left: 44px;
+  margin-top: -6px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.85));
+}
+
+.battle-field-art-btn {
+  position: absolute;
+  right: 10px;
+  top: 120px;
+  z-index: 18;
+  width: 55px;
+  height: 66px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.battle-field-art-btn:hover {
+  transform: scale(1.06);
+  filter: brightness(1.08);
+}
+
+.battle-field-art-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.battle-auto-banner {
+  position: absolute;
+  left: 512px;
+  top: 46px;
+  transform: translateX(-50%);
+  z-index: 15;
+  width: 210px;
+  height: 40px;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.9;
+}
+
+.battle-auto-banner-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.battle-auto-banner-txt {
+  position: relative;
+  z-index: 2;
+  height: 30px;
+  width: auto;
+  object-fit: contain;
+}
+
+/* ---------------- Bottom 3-State Official Android Command Deck (mode-sd) ---------------- */
+.battle-stage-layer.mode-sd .battle-bottom-deck {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 146px;
+  padding: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 6, 18, 0) 0%,
+    rgba(10, 6, 18, 0.22) 66%,
+    rgba(8, 5, 16, 0.56) 100%
+  );
+  border-top: none;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.battle-stage-layer.mode-sd .battle-deck-top-row {
+  position: absolute;
+  right: 162px;
+  bottom: 132px;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.battle-stage-layer.mode-sd #battleCardMagiaBar,
+.battle-stage-layer.mode-sd #battleQueueIndicator,
+.battle-stage-layer.mode-sd #battleUndoBtn {
+  display: none;
+}
+
+.battle-stage-layer.mode-sd #battleCommitBtn {
+  pointer-events: auto;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+}
+
+.battle-orb-btn {
+  position: absolute;
+  bottom: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 24;
+  transition: transform 0.1s ease, filter 0.14s ease;
+}
+
+.battle-orb-btn:hover {
+  transform: scale(1.04);
+  filter: brightness(1.06);
+}
+
+.battle-orb-btn:active {
+  transform: scale(0.95);
+}
+
+.battle-orb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.battle-orb-magia {
+  left: 20px;
+  width: 114px;
+  height: 140px;
+}
+
+.battle-orb-magia.is-ready {
+  filter: drop-shadow(0 0 12px rgba(255, 120, 232, 0.85));
+  animation: battleOrbPulse 1.1s ease-in-out infinite alternate;
+}
+
+.battle-orb-skill {
+  right: 12px;
+  width: 132px;
+  height: 140px;
+}
+
+.battle-orb-skill.is-ready {
+  filter: drop-shadow(0 0 12px rgba(255, 224, 108, 0.88));
+}
+
+@keyframes battleOrbPulse {
+  from { filter: drop-shadow(0 0 8px rgba(255, 120, 232, 0.65)); }
+  to { filter: drop-shadow(0 0 18px rgba(255, 198, 255, 0.98)); }
+}
+
+/* Official 5 Circular Command Discs */
+.battle-stage-layer.mode-sd .battle-disc-row {
+  position: absolute;
+  left: 142px;
+  right: 146px;
+  bottom: 6px;
+  height: 132px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  pointer-events: none;
+}
+
+.battle-stage-layer.mode-sd .battle-disc-card.is-official-disc {
+  position: relative;
+  width: 122px;
+  height: 122px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.14s ease;
+}
+
+.battle-stage-layer.mode-sd .battle-disc-card.is-official-disc:hover {
+  transform: translateY(-6px) scale(1.04);
+}
+
+.battle-stage-layer.mode-sd .battle-disc-card.is-official-disc.can-connect {
+  filter: drop-shadow(0 0 14px rgba(255, 148, 224, 0.92));
+}
+
+.battle-stage-layer.mode-sd .battle-disc-card.is-official-disc.is-selected {
+  transform: translateY(3px) scale(0.95);
+  filter: brightness(0.46) saturate(0.7);
+  box-shadow: none;
+}
+
+.battle-odisc-base {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 118px;
+  height: 110px;
+  object-fit: contain;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.battle-odisc-face-mask {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -52%);
+  width: 90px;
+  height: 90px;
+  border-radius: 50%;
+  overflow: hidden;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.battle-odisc-face {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+  transform: scale(1.12);
+}
+
+.battle-odisc-fallback {
+  font-size: 20px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
+}
+
+.battle-odisc-cp {
+  position: absolute;
+  left: -4px;
+  top: 10px;
+  width: 37px;
+  height: 58px;
+  object-fit: contain;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.battle-odisc-align {
+  position: absolute;
+  left: 9px;
+  bottom: 18px;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.battle-odisc-tx {
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translateX(-50%);
+  height: 44px;
+  width: auto;
+  max-width: 116px;
+  object-fit: contain;
+  z-index: 6;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.72));
+}
+
+.battle-odisc-tx.accele,
+.battle-odisc-tx.charge {
+  height: 38px;
+  bottom: 0;
+}
+
+.battle-odisc-support {
+  position: absolute;
+  left: 50%;
+  bottom: -11px;
+  transform: translateX(-50%);
+  width: 60px;
+  height: 16px;
+  object-fit: contain;
+  z-index: 7;
+  pointer-events: none;
+}
+
+.battle-disc-connect-ribbon {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ff74c6 0%, #c7247a 100%);
+  border: 1px solid #ffe49c;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.battle-stage-layer.mode-sd .battle-disc-card.is-official-disc .battle-disc-keyhint {
+  position: absolute;
+  right: 4px;
+  top: 6px;
+  bottom: auto;
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  border-radius: 50%;
+  background: rgba(18, 12, 32, 0.56);
+  color: rgba(255, 248, 224, 0.76);
+  font-size: 9px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+/* Official Bottom Magia/Doppel Strip (`magia_d_01` / `doppel_d_01`) */
+.battle-magia-strip {
+  position: absolute;
+  left: 152px;
+  right: 28px;
+  bottom: 4px;
+  height: 136px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 20px;
+  pointer-events: none;
+  z-index: 22;
+}
+
+.battle-magia-disc {
+  position: relative;
+  width: 136px;
+  height: 126px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.12s ease, filter 0.14s ease;
+}
+
+.battle-magia-disc:hover {
+  transform: translateY(-6px) scale(1.04);
+  filter: drop-shadow(0 0 14px rgba(214, 120, 255, 0.9));
+}
+
+.battle-magia-disc.is-selected {
+  filter: brightness(0.5);
+}
+
+.battle-mdisc-base {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  z-index: 1;
+}
+
+.battle-mdisc-face {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -52%);
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 15%;
+  z-index: 2;
+}
+
+.battle-mdisc-align {
+  position: absolute;
+  left: 14px;
+  bottom: 18px;
+  width: 28px;
+  height: 28px;
+  z-index: 4;
+}
+
+.battle-mdisc-tx {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  height: 28px;
+  width: auto;
+  z-index: 5;
+}
+
+.battle-mdisc-range {
+  position: absolute;
+  right: 12px;
+  bottom: 16px;
+  z-index: 5;
+}
+
+.battle-mdisc-support {
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  transform: translateX(-50%);
+  width: 60px;
+  height: 16px;
+  z-index: 6;
+}
+
+/* Official Bottom-Anchored Android Skill Strip (`v6_14_attack_cutin.png`) */
+.battle-stage-layer.mode-sd .battle-skill-drawer {
+  position: absolute;
+  left: 6px;
+  right: 148px;
+  bottom: 0;
+  max-height: none;
+  height: 224px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 21;
+}
+
+.battle-stage-layer.mode-sd .battle-skill-drawer-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  border: none;
+  pointer-events: none;
+}
+
+.battle-stage-layer.mode-sd .battle-skill-drawer-body {
+  padding: 0;
+  height: 100%;
+  overflow: visible;
+  display: flex;
+  align-items: flex-end;
+}
+
+.battle-skill-char-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding-left: 8px;
+  padding-bottom: 4px;
+  pointer-events: none;
+}
+
+.battle-skill-char-card {
+  position: relative;
+  width: 158px;
+  height: 214px;
+  pointer-events: none;
+}
+
+.battle-skill-char-bust {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 24px;
+  height: 186px;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
+}
+
+.battle-skill-char-bust img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 14%;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65));
+}
+
+.battle-skill-char-support {
+  position: absolute !important;
+  right: 4px;
+  top: 10px;
+  width: 66px !important;
+  height: 18px !important;
+  object-fit: contain !important;
+  z-index: 3;
+}
+
+.battle-skill-slots-stack {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  z-index: 4;
+}
+
+.battle-skill-slots-top,
+.battle-skill-slots-bot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.battle-skill-slot {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.battle-skill-slot.is-locked {
+  cursor: default;
+  pointer-events: none;
+  opacity: 0.92;
+}
+
+.battle-skill-slot.is-ready:hover {
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 12px rgba(255, 224, 118, 0.95));
+}
+
+.battle-skill-slot.is-cd .battle-skill-slot-img {
+  filter: grayscale(0.68) brightness(0.62);
+}
+
+.battle-skill-slot-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  border-radius: 50%;
+}
+
+.battle-skill-cd-badge {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  z-index: 3;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85));
+}
+
+.battle-skill-list-ico {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: contain;
+  flex: 0 0 36px;
+}
+
+/* ---------------- Phase 2: Official On-Field Unit Angled HP/MP Gauge ---------------- */
+.battle-stage-layer.mode-sd .battle-sd-bar-plate.battle-official-hp-plate {
+  width: 122px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  margin-bottom: -16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: auto;
+}
+
+.battle-sd-status-icons {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  width: 84px;
+  margin-left: 24px;
+  margin-bottom: -6px;
+  position: relative;
+  z-index: 5;
+  min-height: 17px;
+}
+
+.battle-sd-status-icons img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85));
+}
+
+.battle-hp-frame {
+  position: relative;
+  width: 122px;
+  height: 42px;
+}
+
+.battle-hp-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  z-index: 1;
+}
+
+.battle-hp-align-orb {
+  position: absolute;
+  left: 9px;
+  top: 9px;
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  z-index: 3;
+}
+
+.battle-hp-sp-mark {
+  position: absolute;
+  left: 3px;
+  top: -8px;
+  width: 36px;
+  height: 18px;
+  object-fit: contain;
+  z-index: 6;
+}
+
+.battle-hp-bar-clip {
+  position: absolute;
+  left: 38px;
+  top: 12px;
+  width: 72px;
+  height: 9px;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.battle-mp-bar-clip {
+  position: absolute;
+  left: 38px;
+  top: 23px;
+  width: 57px;
+  height: 8px;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.battle-hp-bar-fill,
+.battle-mp-bar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  overflow: hidden;
+  transition: width 0.2s ease;
+}
+
+.battle-hp-bar-fill img {
+  width: 72px;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+}
+
+.battle-mp-bar-fill img {
+  width: 57px;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+}
+
+.battle-mp-digits {
+  position: absolute;
+  right: 2px;
+  top: 22px;
+  z-index: 5;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.95));
+}
+
+.battle-mp-jem {
+  position: absolute;
+  right: -6px;
+  top: 2px;
+  width: 17px;
+  height: 26px;
+  object-fit: contain;
+  z-index: 6;
+  filter: drop-shadow(0 0 6px rgba(214, 112, 255, 0.9));
+}
+
+/* Official Connect Drag Info Card (`windowConnectInfo` at center (203, 346)) */
+.battle-connect-drag-preview.official-connect-info {
+  position: absolute;
+  left: 38px;
+  top: 286px;
+  width: 330px;
+  height: 118px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  z-index: 25;
+  pointer-events: none;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.55));
+}
+
+.battle-connect-info-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-connect-info-hdr {
+  position: absolute;
+  left: 36px;
+  top: 14px;
+  width: 182px;
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fffaf0;
+  text-shadow: 0 1px 2px rgba(64, 34, 12, 0.85);
+  z-index: 2;
+}
+
+.battle-connect-info-body {
+  position: absolute;
+  left: 22px;
+  right: 18px;
+  top: 42px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 2;
+}
+
+.battle-connect-info-icon {
+  width: 54px;
+  height: 54px;
+  flex: 0 0 54px;
+  object-fit: contain;
+}
+
+.battle-connect-info-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.battle-connect-info-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #5b3144;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.battle-connect-info-desc {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #6b4e58;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------------- Phase 3: Official Android White-Gold Popups & Detail Screen ---------------- */
+.battle-modal-card.battle-popup-official {
+  position: relative;
+  width: 560px;
+  min-height: 310px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.battle-popup-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+  filter: drop-shadow(0 16px 38px rgba(0, 0, 0, 0.72));
+}
+
+.battle-popup-content {
+  position: relative;
+  z-index: 2;
+  padding: 20px 36px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.battle-popup-header-title {
+  height: 34px;
+  line-height: 34px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 2px;
+  text-shadow: 0 1px 3px rgba(72, 42, 12, 0.85);
+}
+
+.battle-popup-close-x {
+  position: absolute;
+  top: -12px;
+  right: -10px;
+  z-index: 6;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+.battle-popup-close-x:hover { transform: scale(1.08); }
+.battle-popup-close-x:active { transform: scale(0.94); }
+.battle-popup-close-x img { width: 100%; height: 100%; object-fit: contain; }
+
+.battle-official-btn {
+  position: relative;
+  width: 174px;
+  height: 58px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.08s ease, filter 0.12s ease;
+}
+
+.battle-official-btn:hover:not(:disabled) { filter: brightness(1.06); }
+.battle-official-btn:active:not(:disabled) { transform: scale(0.96); }
+.battle-official-btn:disabled { cursor: not-allowed; }
+.battle-official-btn img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.battle-official-btn span {
+  position: relative;
+  z-index: 2;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+.battle-official-btn span.dark { color: #7a5230; }
+.battle-official-btn span.light { color: #ffffff; text-shadow: 0 1px 3px rgba(128, 22, 66, 0.85); }
+
+.battle-resume-quest-name {
+  font-size: 16px;
+  font-weight: 800;
+  color: #5a3242;
+  margin-bottom: 4px;
+}
+
+.battle-resume-progress {
+  font-size: 13px;
+  font-weight: 700;
+  color: #a64672;
+  margin-bottom: 8px;
+}
+
+.battle-resume-prompt {
+  font-size: 14px;
+  color: #4f3a40;
+  line-height: 1.6;
+}
+
+/* Official 2-Column Pause MENU Modal (`qb_menu_top0.plist`, aligned with v3_056.png) */
+.battle-modal-card.battle-pause-menu-official {
+  width: 824px;
+  height: 492px;
+}
+
+.battle-pause-grid {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 20px 30px;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: 20px;
+}
+
+.battle-pause-left {
+  position: relative;
+  width: 280px;
+  height: 452px;
+}
+
+.battle-pause-left-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-pause-emblem {
+  position: absolute;
+  left: 50%;
+  top: 24px;
+  transform: translateX(-50%);
+  width: 82px;
+  height: 82px;
+  object-fit: contain;
+  z-index: 2;
+}
+
+.battle-pause-quest-title {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 132px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: #4f323b;
+  z-index: 2;
+  line-height: 1.35;
+}
+
+.battle-pause-meta-list {
+  position: absolute;
+  left: 50%;
+  top: 174px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 2;
+}
+
+.battle-pause-meta-pill {
+  position: relative;
+  width: 148px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  box-sizing: border-box;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff6e0;
+}
+
+.battle-pause-meta-pill img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-pause-meta-pill .lbl,
+.battle-pause-meta-pill .val {
+  position: relative;
+  z-index: 2;
+}
+
+.battle-pause-view-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 3;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 250, 238, 0.94);
+  border: 1.5px solid #c9974c;
+  color: #6b4032;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.battle-pause-view-pill:hover {
+  background: #fff3cf;
+}
+
+.battle-pause-right {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-top: 6px;
+}
+
+.battle-pause-missions-box {
+  position: relative;
+  width: 100%;
+  height: 344px;
+}
+
+.battle-pause-missions-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-pause-missions-hdr {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 7px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 2px;
+  z-index: 2;
+}
+
+.battle-pause-missions-rows {
+  position: absolute;
+  left: 74px;
+  right: 26px;
+  top: 70px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  z-index: 2;
+}
+
+.battle-pause-mission-row {
+  position: relative;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 700;
+  color: #4f353d;
+}
+
+.battle-pause-mission-clear {
+  width: 58px;
+  height: 58px;
+  object-fit: contain;
+  flex: 0 0 58px;
+}
+
+.battle-pause-btn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+
+.battle-pause-img-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.08s ease, filter 0.12s ease;
+}
+
+.battle-pause-img-btn:hover:not(:disabled) { filter: brightness(1.06); }
+.battle-pause-img-btn:active:not(:disabled) { transform: scale(0.95); }
+.battle-pause-img-btn.wide { width: 152px; height: 70px; }
+.battle-pause-img-btn.round { width: 70px; height: 70px; }
+.battle-pause-img-btn img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+/* Official Auto Settings Modal (`qb_auto_settings0.png`) */
+.battle-modal-card.battle-autoset-modal {
+  width: 780px;
+  min-height: 360px;
+}
+
+.battle-autoset-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.battle-autoset-row {
+  position: relative;
+  width: 100%;
+  height: 52px;
+}
+
+.battle-autoset-bar {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+}
+
+.battle-autoset-check {
+  position: absolute;
+  top: 6px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.battle-autoset-check.pos-left { left: 238px; }
+.battle-autoset-check.pos-right { right: 16px; }
+.battle-autoset-check .box { width: 100%; height: 100%; object-fit: contain; }
+.battle-autoset-check .tick {
+  position: absolute;
+  left: 6px;
+  top: 9px;
+  width: 28px;
+  height: 22px;
+  object-fit: contain;
+}
+
+/* Official Skill Confirm Modal (`使用技能`, aligned with v6_08_disc_select.png) */
+.battle-modal-card.battle-skill-confirm-modal {
+  width: 620px;
+  min-height: 336px;
+}
+
+.battle-skc-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 6px 12px;
+}
+
+.battle-skc-icon-wrap {
+  width: 96px;
+  height: 96px;
+  flex: 0 0 96px;
+  border-radius: 50%;
+  border: 3px solid #cfa35a;
+  background: #fffdf8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+}
+
+.battle-skc-icon-wrap img {
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+}
+
+.battle-skc-details {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.battle-skc-name {
+  font-size: 18px;
+  font-weight: 800;
+  color: #4f313b;
+}
+
+.battle-skc-cd-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.battle-skc-tag-img {
+  height: 24px;
+  width: auto;
+  align-self: flex-start;
+  object-fit: contain;
+}
+
+.battle-skc-cd-val {
+  font-size: 16px;
+  font-weight: 800;
+  color: #e43b52;
+}
+
+.battle-skc-desc {
+  font-size: 14px;
+  line-height: 1.5;
+  color: #553c44;
+}
+
+/* Official Battle Help Modal (`qb_help.plist`, 4 upright CN tabs) */
+.battle-modal-card.battle-help-modal {
+  width: 840px;
+  height: 454px;
+}
+
+.battle-help-layout {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 24px 28px;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 186px 1fr;
+  gap: 16px;
+  align-items: center;
+}
+
+.battle-help-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.battle-help-tab-btn,
+.battle-help-back-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  width: 184px;
+  height: 58px;
+}
+
+.battle-help-back-btn {
+  margin-top: 14px;
+  height: 66px;
+}
+
+.battle-help-tab-btn img,
+.battle-help-back-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.battle-help-page-wrap {
+  width: 100%;
+  height: 396px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.battle-help-page-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+/* Official Continue Modal (`qb_continue.plist`) */
+.battle-modal-card.battle-continue-official {
+  width: 680px;
+  min-height: 348px;
+}
+
+.battle-continue-stone-bar {
+  position: relative;
+  width: 100%;
+  height: 34px;
+}
+
+.battle-continue-stone-bar img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-continue-stone-bar span {
+  position: absolute;
+  top: 7px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #5b3a2e;
+}
+.battle-continue-stone-bar .st-total { left: 120px; }
+.battle-continue-stone-bar .st-paid { left: 326px; }
+.battle-continue-stone-bar .st-free { left: 500px; }
+
+.battle-continue-card {
+  position: relative;
+  width: 280px;
+  height: 98px;
+  margin: 0 auto;
+}
+
+.battle-continue-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.battle-continue-card-txt {
+  position: absolute;
+  left: 112px;
+  right: 16px;
+  top: 22px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #5a3242;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.battle-continue-note {
+  text-align: center;
+  font-size: 13px;
+  color: #553b42;
+}
+.battle-continue-note.warn { color: #d6324d; font-weight: 800; }
+
+/* Official Field Art Modal (`field_art_window.png`) */
+.battle-field-art-modal {
+  position: relative;
+  width: 780px;
+  height: 392px;
+}
+
+.battle-fa-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-fa-close {
+  position: absolute;
+  right: 14px;
+  top: 10px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  z-index: 3;
+}
+
+.battle-fa-close img { width: 100%; height: 100%; object-fit: contain; }
+
+.battle-fa-body {
+  position: relative;
+  z-index: 2;
+  padding: 64px 48px 30px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.battle-field-art-row {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(255, 250, 240, 0.9);
+  border: 1px solid #d4a652;
+  color: #4f313b;
+}
+.battle-field-art-row .fa-name { font-size: 14px; font-weight: 800; color: #a63268; }
+.battle-field-art-row .fa-desc { font-size: 12px; margin-top: 4px; }
+
+/* Fullscreen Official Unit Detail Screen (`qus_*`, aligned with v3_052.png) */
+.battle-unit-detail-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 34;
+  background: rgba(14, 10, 24, 0.84);
+  backdrop-filter: blur(2px);
+  pointer-events: auto;
+}
+
+.battle-qus-back-btn {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  z-index: 5;
+  width: 89px;
+  height: 43px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.battle-qus-back-btn img { width: 100%; height: 100%; object-fit: contain; }
+
+.battle-qus-layout {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 356px 1fr;
+  gap: 12px;
+  padding: 16px 20px 12px 12px;
+  box-sizing: border-box;
+}
+
+.battle-qus-left {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.battle-qus-portrait {
+  position: absolute;
+  left: 50%;
+  top: 28px;
+  transform: translateX(-50%);
+  width: 320px;
+  height: 430px;
+  object-fit: contain;
+  z-index: 1;
+}
+
+.battle-qus-arrow {
+  position: absolute;
+  top: 210px;
+  width: 58px;
+  height: 66px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  z-index: 4;
+}
+.battle-qus-arrow.left { left: 2px; }
+.battle-qus-arrow.right { right: 2px; }
+.battle-qus-arrow img { width: 100%; height: 100%; object-fit: contain; }
+
+.battle-qus-nameplate {
+  position: relative;
+  z-index: 3;
+  width: 332px;
+  height: 168px;
+  text-align: center;
+}
+
+.battle-qus-base-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.battle-qus-att-ico {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  transform: translateX(-50%);
+  width: 42px;
+  height: 42px;
+  z-index: 2;
+}
+
+.battle-qus-stars {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 54px;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  z-index: 2;
+}
+
+.battle-qus-star { width: 16px; height: 18px; }
+
+.battle-qus-lv {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 76px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #a64672;
+  z-index: 2;
+}
+
+.battle-qus-name {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 96px;
+  font-size: 19px;
+  font-weight: 800;
+  color: #4f313b;
+  z-index: 2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.battle-qus-hp-row {
+  position: absolute;
+  left: 28px;
+  right: 28px;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  z-index: 2;
+}
+
+.battle-qus-hp-num {
+  font-size: 12px;
+  font-weight: 800;
+  color: #5a3c45;
+  font-variant-numeric: tabular-nums;
+}
+
+.battle-qus-hp-track {
+  flex: 1 1 auto;
+  height: 10px;
+  border-radius: 999px;
+  background: #4e3b44;
+  border: 1.5px solid #d4a652;
+  overflow: hidden;
+}
+
+.battle-qus-hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #e84b86 0%, #ff82af 100%);
+}
+
+.battle-qus-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 20px;
+}
+
+.battle-qus-section-hdr {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+}
+
+.battle-qus-section-hdr img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 26px;
+  width: auto;
+}
+
+.battle-qus-section-hdr > span:first-of-type {
+  position: relative;
+  z-index: 2;
+  padding-left: 16px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.battle-qus-stats-inline {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe9b8;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.battle-qus-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.battle-qus-card {
+  position: relative;
+  height: 102px;
+}
+
+.battle-qus-card-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.battle-qus-discs-row {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  padding: 28px 12px 8px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+}
+
+.battle-qus-disc-ico {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+
+.battle-qus-card-inner {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  padding: 22px 14px 8px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.battle-qus-skill-ico {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+}
+
+.battle-qus-card-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #4f313b;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.battle-qus-none {
+  font-size: 12px;
+  color: #8c7a82;
+}
+
+.battle-qus-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.battle-qus-status-strip img {
+  width: 24px;
+  height: 24px;
+}
+
+/* Phase 4: Textured Sprite Damage Popups & Official Tips Background */
+.battle-float-text.battle-float-sprite {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.85));
+}
+
+.battle-float-badge {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  margin-right: 2px;
+}
+
+.battle-tips-overlay {
+  background-size: cover;
+  background-position: center;
+}

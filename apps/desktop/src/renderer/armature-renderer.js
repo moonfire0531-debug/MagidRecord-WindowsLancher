@@ -47,9 +47,21 @@
       this.bgLayers = { far: null, near: null, ground: null };
       this.bgScrollX = 0;
       this.bgScrollTween = null;
-      // Official `magicsqbase.png` formation floor decal
+      // Official `magicsqbase.png` formation floor decal & `unit_marker0.plist` (red/blue/green reticles)
       this.magicSqImg = null;
+      this.markerImgs = {
+        blueRing: null,
+        blueGlow: null,
+        redRing: null,
+        redGlow: null,
+        greenRing: null,
+        greenGlow: null,
+      };
       this._magicSqRequested = false;
+      // Interactive ground marker sets driven by BattleStage
+      this.connectEligiblePosSet = new Set();
+      this.connectHoverPos = null;
+      this.selectedActorPosSet = new Set();
       // Active avatars on the field keyed by avatarId (string)
       this.avatars = new Map();
       // Ephemeral sub-effects spawned by `playUnit` / `playField`
@@ -125,6 +137,19 @@
       void this._loadImageCached('/_battle/api/ui-sprite?frame=magicsqbase.png').then((img) => {
         if (img) this.magicSqImg = img;
       });
+      const markerMap = [
+        ['blueRing', 'ef_battle_mark00.png'],
+        ['blueGlow', 'ef_battle_mark02.png'],
+        ['redRing', 'ef_battle_mark01.png'],
+        ['redGlow', 'ef_battle_mark03.png'],
+        ['greenRing', 'ef_battle_mark04.png'],
+        ['greenGlow', 'ef_battle_mark05.png'],
+      ];
+      for (const [prop, frame] of markerMap) {
+        void this._loadImageCached(`/_battle/api/ui-sprite?frame=${frame}`).then((img) => {
+          if (img) this.markerImgs[prop] = img;
+        });
+      }
     }
 
     /**
@@ -875,35 +900,12 @@
         const pose = av.instance.evaluatePose();
         av.lastPose = pose;
 
-        // Ground shadow ellipse + player CP foot aura beneath avatar feet
+        // Soft ground contact shadow beneath avatar feet (matches Android clean labyrinth look)
         ctx.save();
         ctx.fillStyle = 'rgba(8, 4, 18, 0.42)';
         ctx.beginPath();
         ctx.ellipse(av.worldX, -av.worldY + 4, av.isMultiPart ? 62 : 34, av.isMultiPart ? 18 : 11, 0, 0, Math.PI * 2);
         ctx.fill();
-        if (av.side === 'player' && !av.dead && av.cp > 0) {
-          const isFull = av.cp >= 3;
-          const pulse = isFull ? 0.55 + 0.35 * Math.sin(this.framesRendered * 0.14) : 0.48;
-          ctx.strokeStyle = isFull
-            ? `rgba(255, 224, 102, ${pulse.toFixed(2)})`
-            : 'rgba(130, 214, 255, 0.52)';
-          ctx.lineWidth = isFull ? 2.6 : 1.5;
-          ctx.beginPath();
-          ctx.ellipse(av.worldX, -av.worldY + 4, 44, 15, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          // 3 small floor CP gems in front of feet
-          for (let ci = 0; ci < 3; ci++) {
-            const gx = av.worldX + (ci - 1) * 14;
-            const gy = -av.worldY + 18;
-            ctx.beginPath();
-            ctx.arc(gx, gy, isFull ? 4.2 : 3.4, 0, Math.PI * 2);
-            ctx.fillStyle = ci < av.cp ? (isFull ? '#ffe86e' : '#ffd15c') : 'rgba(255,255,255,0.22)';
-            ctx.fill();
-            ctx.strokeStyle = 'rgba(20,10,32,0.8)';
-            ctx.lineWidth = 1;
-            ctx.stroke();
-          }
-        }
         ctx.restore();
 
         const rear = pose.anchors.vfx_rear;
@@ -1022,6 +1024,38 @@
       ctx.restore();
     }
 
+    _drawGroundMarker(ctx, worldX, worldY, ringImg, glowImg, radius, pulseAmp, rotSpeed, fallbackColor) {
+      const pulse = 1.0 + Math.sin(this.framesRendered * 0.12) * pulseAmp;
+      const angle = this.framesRendered * rotSpeed;
+      ctx.save();
+      ctx.translate(worldX, -worldY + 4);
+      ctx.scale(1, 0.42);
+      if (glowImg && glowImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.72 + Math.sin(this.framesRendered * 0.14) * 0.18;
+        const gSize = radius * 1.95 * pulse;
+        ctx.drawImage(glowImg, -gSize / 2, -gSize / 2, gSize, gSize);
+        ctx.restore();
+      }
+      if (ringImg && ringImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.rotate(angle);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.94;
+        const rSize = radius * 2.15 * pulse;
+        ctx.drawImage(ringImg, -rSize / 2, -rSize / 2, rSize, rSize);
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * pulse, 0, Math.PI * 2);
+        ctx.strokeStyle = fallbackColor;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     _drawParallelogramGridPads(ctx, core) {
       // Official `magicsqbase.png` 3x3 formation circle beneath enemy (mirrored) & player camps
       if (this.magicSqImg && this.magicSqImg.naturalWidth > 0) {
@@ -1033,44 +1067,85 @@
           ctx.save();
           ctx.translate(c.center.worldX, -c.center.worldY + 8);
           ctx.scale(c.mirrorX, 1);
-          ctx.globalAlpha = 0.74;
-          const w = 436;
-          const h = 192;
+          ctx.globalAlpha = 0.8;
+          const w = 446;
+          const h = 198;
           ctx.drawImage(this.magicSqImg, -w / 2, -h / 2, w, h);
           ctx.restore();
         }
       }
 
-      const sides = [
-        { side: 'enemy', stroke: 'rgba(255, 140, 168, 0.32)', fill: 'rgba(62, 16, 36, 0.14)' },
-        { side: 'player', stroke: 'rgba(136, 212, 255, 0.34)', fill: 'rgba(18, 34, 68, 0.14)' },
-      ];
-      for (const s of sides) {
-        for (let pos = 1; pos <= 9; pos++) {
-          const gp = core.getGridWorldPos(s.side, pos);
-          const isLocked = s.side === 'enemy' && this.lockedTargetPos === pos;
-          ctx.save();
-          ctx.translate(gp.worldX, -gp.worldY);
-          if (!this.magicSqImg || isLocked) {
+      // Enemy locked target: official rotating pink-red reticle (`ef_battle_mark01` + `03`)
+      if (this.lockedTargetPos !== null && this.lockedTargetPos >= 1 && this.lockedTargetPos <= 9) {
+        const gp = core.getGridWorldPos('enemy', this.lockedTargetPos);
+        this._drawGroundMarker(
+          ctx,
+          gp.worldX,
+          gp.worldY,
+          this.markerImgs.redRing,
+          this.markerImgs.redGlow,
+          62,
+          0.05,
+          0.025,
+          'rgba(255, 88, 138, 0.95)'
+        );
+      }
+
+      // Connect drag eligible living allies: official bright green magic circles (`ef_battle_mark04` + `05`)
+      if (this.connectEligiblePosSet && this.connectEligiblePosSet.size > 0) {
+        for (const pos of this.connectEligiblePosSet) {
+          const gp = core.getGridWorldPos('player', pos);
+          const isHover = this.connectHoverPos === pos;
+          this._drawGroundMarker(
+            ctx,
+            gp.worldX,
+            gp.worldY,
+            this.markerImgs.greenRing,
+            this.markerImgs.greenGlow,
+            isHover ? 74 : 60,
+            isHover ? 0.08 : 0.04,
+            isHover ? 0.045 : 0.022,
+            'rgba(96, 255, 136, 0.95)'
+          );
+        }
+      } else if (this.selectedActorPosSet && this.selectedActorPosSet.size > 0) {
+        // Acting / selected allies: official blue rotating magic circle (`ef_battle_mark00` + `02`)
+        for (const pos of this.selectedActorPosSet) {
+          const gp = core.getGridWorldPos('player', pos);
+          this._drawGroundMarker(
+            ctx,
+            gp.worldX,
+            gp.worldY,
+            this.markerImgs.blueRing,
+            this.markerImgs.blueGlow,
+            56,
+            0.035,
+            -0.02,
+            'rgba(104, 186, 255, 0.92)'
+          );
+        }
+      }
+
+      // Fallback faint grid pads only if `magicsqbase.png` failed to load
+      if (!this.magicSqImg) {
+        const sides = [
+          { side: 'enemy', stroke: 'rgba(255, 140, 168, 0.32)', fill: 'rgba(62, 16, 36, 0.14)' },
+          { side: 'player', stroke: 'rgba(136, 212, 255, 0.34)', fill: 'rgba(18, 34, 68, 0.14)' },
+        ];
+        for (const s of sides) {
+          for (let pos = 1; pos <= 9; pos++) {
+            const gp = core.getGridWorldPos(s.side, pos);
+            ctx.save();
+            ctx.translate(gp.worldX, -gp.worldY);
             ctx.beginPath();
             ctx.ellipse(0, 4, 46, 16, 0, 0, Math.PI * 2);
-            ctx.fillStyle = isLocked ? 'rgba(255, 72, 128, 0.28)' : s.fill;
+            ctx.fillStyle = s.fill;
             ctx.fill();
-            ctx.strokeStyle = isLocked ? 'rgba(255, 118, 164, 0.96)' : s.stroke;
-            ctx.lineWidth = isLocked ? 2.5 : 1.1;
+            ctx.strokeStyle = s.stroke;
+            ctx.lineWidth = 1.1;
             ctx.stroke();
+            ctx.restore();
           }
-          if (isLocked) {
-            const rot = (this.framesRendered * 0.05) % (Math.PI * 2);
-            ctx.beginPath();
-            ctx.ellipse(0, 4, 56, 20, 0, 0, Math.PI * 2);
-            ctx.strokeStyle = 'rgba(255, 214, 130, 0.85)';
-            ctx.lineWidth = 1.6;
-            ctx.setLineDash([10, 6]);
-            ctx.lineDashOffset = -rot * 18;
-            ctx.stroke();
-          }
-          ctx.restore();
         }
       }
     }

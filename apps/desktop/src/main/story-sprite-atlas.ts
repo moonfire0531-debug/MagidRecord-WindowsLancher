@@ -12,6 +12,7 @@ export interface SpriteRect {
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  readonly rotated?: boolean;
 }
 
 export interface DecodedPng {
@@ -149,23 +150,55 @@ export function decodePng(buf: Buffer): DecodedPng | null {
 export function encodeCroppedPng(src: DecodedPng, rect: SpriteRect): Buffer | null {
   const x = Math.max(0, Math.min(src.width, Math.floor(rect.x)));
   const y = Math.max(0, Math.min(src.height, Math.floor(rect.y)));
-  const w = Math.max(0, Math.min(src.width - x, Math.floor(rect.width)));
-  const h = Math.max(0, Math.min(src.height - y, Math.floor(rect.height)));
-  if (w <= 0 || h <= 0) return null;
+  const bpp = src.bpp;
+  const srcStride = src.width * bpp;
 
-  const srcStride = src.width * src.bpp;
-  const dstRowBytes = w * src.bpp;
-  const raw = Buffer.allocUnsafe(h * (dstRowBytes + 1));
-  for (let r = 0; r < h; r++) {
-    const outOff = r * (dstRowBytes + 1);
-    raw[outOff] = 0; // filter None
-    const inOff = (y + r) * srcStride + x * src.bpp;
-    src.pixels.copy(raw, outOff + 1, inOff, inOff + dstRowBytes);
+  let outW: number;
+  let outH: number;
+  let raw: Buffer;
+
+  if (rect.rotated) {
+    // TexturePacker rotates frames 90° clockwise inside the atlas:
+    // bounding box in atlas is (srcW = rect.height, srcH = rect.width).
+    // Rotate 90° counter-clockwise to restore upright (outW = rect.width, outH = rect.height):
+    // dst(dx, dy) = src(x + (outH - 1 - dy), y + dx).
+    const boxW = Math.max(0, Math.min(src.width - x, Math.floor(rect.height)));
+    const boxH = Math.max(0, Math.min(src.height - y, Math.floor(rect.width)));
+    if (boxW <= 0 || boxH <= 0) return null;
+    outW = boxH;
+    outH = boxW;
+    const dstRowBytes = outW * bpp;
+    raw = Buffer.allocUnsafe(outH * (dstRowBytes + 1));
+    for (let dy = 0; dy < outH; dy++) {
+      const outOff = dy * (dstRowBytes + 1);
+      raw[outOff] = 0; // filter None
+      const sx = x + (outH - 1 - dy);
+      for (let dx = 0; dx < outW; dx++) {
+        const sy = y + dx;
+        const inIdx = sy * srcStride + sx * bpp;
+        const outIdx = outOff + 1 + dx * bpp;
+        for (let b = 0; b < bpp; b++) {
+          raw[outIdx + b] = src.pixels[inIdx + b];
+        }
+      }
+    }
+  } else {
+    outW = Math.max(0, Math.min(src.width - x, Math.floor(rect.width)));
+    outH = Math.max(0, Math.min(src.height - y, Math.floor(rect.height)));
+    if (outW <= 0 || outH <= 0) return null;
+    const dstRowBytes = outW * bpp;
+    raw = Buffer.allocUnsafe(outH * (dstRowBytes + 1));
+    for (let r = 0; r < outH; r++) {
+      const outOff = r * (dstRowBytes + 1);
+      raw[outOff] = 0; // filter None
+      const inOff = (y + r) * srcStride + x * bpp;
+      src.pixels.copy(raw, outOff + 1, inOff, inOff + dstRowBytes);
+    }
   }
 
   const ihdr = Buffer.allocUnsafe(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
+  ihdr.writeUInt32BE(outW, 0);
+  ihdr.writeUInt32BE(outH, 4);
   ihdr[8] = src.bitDepth;
   ihdr[9] = src.colorType;
   ihdr[10] = 0;
