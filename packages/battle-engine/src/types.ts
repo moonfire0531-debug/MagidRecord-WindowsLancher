@@ -305,6 +305,7 @@ export type PlayerActionCommand =
       discId: number;
       targetPos?: number;
       connectDonorPos?: number;
+      connectReceiverPos?: number;
     }
   | {
       kind: 'MAGIA';

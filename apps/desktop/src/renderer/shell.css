@@ -1808,6 +1808,95 @@ body.battle-active #desktopBar .controls input {
 }
 
 /* Top Tactical Bar */
+.battle-stage-layer.modal-only-mode .battle-top-bar {
+  display: none !important;
+}
+
+.battle-stage-layer.is-connect-dragging .battle-sd-canvas,
+.battle-stage-layer.is-connect-dragging .battle-bg-layer {
+  filter: brightness(0.62);
+  transition: filter 0.14s ease;
+}
+
+.battle-connect-drag-preview {
+  position: absolute;
+  left: 50%;
+  top: 52px;
+  transform: translateX(-50%);
+  z-index: 9;
+  min-width: 320px;
+  max-width: 680px;
+  padding: 8px 18px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(255, 250, 238, 0.96) 0%, rgba(244, 234, 212, 0.96) 100%);
+  border: 2px solid #d4a652;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.52);
+  color: #4b2d18;
+  text-align: center;
+  pointer-events: none;
+}
+
+.battle-connect-drag-preview-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #b54572;
+}
+
+.battle-connect-drag-preview-desc {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #5b4330;
+}
+
+/* Weekly Quest 610 Floating Drop Orbit */
+.stage-weekly-orbit {
+  position: absolute;
+  left: 72px;
+  top: 174px;
+  width: 220px;
+  height: 220px;
+  pointer-events: none;
+}
+
+.stage-weekly-orbit-ring {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  animation: weeklyOrbitSpin 22s linear infinite;
+}
+
+.stage-weekly-orbit-item {
+  position: absolute;
+  width: 58px;
+  height: 58px;
+  margin-left: -29px;
+  margin-top: -29px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 245, 214, 0.32) 0%, rgba(255, 245, 214, 0) 72%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: weeklyOrbitCounterSpin 22s linear infinite;
+}
+
+.stage-weekly-orbit-item img {
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.5));
+}
+
+@keyframes weeklyOrbitSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes weeklyOrbitCounterSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(-360deg); }
+}
+
 .battle-top-bar {
   position: relative;
   z-index: 4;
@@ -2567,6 +2656,7 @@ body.battle-active #desktopBar .controls input {
 /* Bottom Tactical Deck */
 .battle-bottom-deck {
   position: relative;
+  margin-top: auto;
   z-index: 5;
   height: 176px;
   padding: 6px 12px 8px;
@@ -2783,7 +2873,279 @@ body.battle-active #desktopBar .controls input {
   color: rgba(255, 255, 255, 0.65);
 }
 
-/* Active Skill Drawer */
+/* Stage 2A/2B Official SD Mode Floating HUD Overrides */
+.battle-stage-layer.mode-sd .battle-top-bar {
+  background: transparent;
+  border-bottom: none;
+  height: 40px;
+  padding: 6px 10px 0;
+  pointer-events: none;
+}
+
+.battle-stage-layer.mode-sd .battle-top-left,
+.battle-stage-layer.mode-sd .battle-top-right {
+  pointer-events: auto;
+  gap: 6px;
+}
+
+.battle-stage-layer.mode-sd .battle-title {
+  background: rgba(18, 12, 30, 0.64);
+  border: 1px solid rgba(235, 198, 122, 0.45);
+  border-radius: 999px;
+  padding: 2px 10px;
+  max-width: 170px;
+  font-size: 12px;
+}
+
+.battle-stage-layer.mode-sd .battle-ctrl-btn {
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(48, 32, 74, 0.86) 0%, rgba(28, 18, 46, 0.92) 100%);
+  border-color: rgba(242, 206, 134, 0.6);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.battle-pill.chest {
+  background: linear-gradient(180deg, rgba(118, 76, 22, 0.88) 0%, rgba(74, 44, 12, 0.92) 100%);
+  border-color: rgba(255, 222, 132, 0.72);
+  color: #fff2c2;
+}
+
+.battle-stage-layer.mode-sd .battle-bottom-deck {
+  height: 126px;
+  padding: 4px 14px 8px;
+  gap: 4px;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 6, 20, 0) 0%,
+    rgba(12, 8, 24, 0.66) 56%,
+    rgba(8, 5, 16, 0.9) 100%
+  );
+  border-top: none;
+}
+
+.battle-stage-layer.mode-sd .battle-disc-row {
+  gap: 16px;
+  align-items: center;
+}
+
+.battle-stage-layer.mode-sd .battle-disc-card {
+  width: 118px;
+  height: 82px;
+  border-radius: 16px;
+  padding: 5px 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.56);
+}
+
+.battle-stage-layer.mode-sd .battle-disc-card.can-connect {
+  border-color: #ffe870;
+  box-shadow: 0 0 18px rgba(255, 224, 96, 0.82), 0 6px 18px rgba(0, 0, 0, 0.56);
+}
+
+.battle-stage-layer.mode-sd .battle-disc-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex: 0 0 34px;
+}
+
+/* Slim Head-Anchored SD Unit Bar Plate (Official point_bar Style) */
+.battle-stage-layer.mode-sd .battle-sd-unit-hud {
+  width: 108px;
+  flex-direction: column-reverse;
+  gap: 0;
+}
+
+.battle-stage-layer.mode-sd .battle-sd-bar-plate {
+  width: 102px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: rgba(14, 9, 26, 0.72);
+  border: 1px solid rgba(235, 204, 140, 0.42);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  margin-bottom: -10px;
+  position: relative;
+  z-index: 3;
+}
+
+.battle-stage-layer.mode-sd .battle-sd-hitbox {
+  width: 96px;
+  height: 104px;
+}
+
+.battle-stage-layer.mode-sd .battle-sd-name {
+  font-size: 9.5px;
+  max-width: 58px;
+}
+
+.battle-stage-layer.mode-sd .battle-sd-bar-val {
+  font-size: 8.5px;
+}
+
+.battle-stage-layer.mode-sd .battle-cp-pips {
+  display: none;
+}
+
+.battle-stage-layer.mode-sd .battle-skill-drawer {
+  bottom: 132px;
+}
+
+/* Pre-battle Tips Loading Overlay */
+.battle-tips-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 36;
+  background: radial-gradient(ellipse at 50% 40%, #1c2046 0%, #0d1026 70%, #070815 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 28px 40px 36px;
+  pointer-events: auto;
+}
+
+.battle-tips-overlay.hidden {
+  display: none;
+}
+
+.battle-tips-card {
+  width: 720px;
+  max-width: 92%;
+  padding: 16px 26px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fdf9f0 0%, #f1e6d2 100%);
+  border: 2.5px solid #d4a652;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  color: #4b2d3c;
+  text-align: center;
+}
+
+.battle-tips-badge {
+  display: inline-block;
+  padding: 2px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #e55895 0%, #c1326f 100%);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  margin-bottom: 8px;
+}
+
+.battle-tips-text {
+  font-size: 14px;
+  line-height: 1.65;
+  font-weight: 600;
+  color: #4a313a;
+}
+
+.battle-tips-loading {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #c8d2ff;
+  letter-spacing: 2px;
+}
+
+/* Right-Side Attacker Action Cut-in Stripe & Flying Chest Drop */
+.battle-action-cutin {
+  position: absolute;
+  right: 12px;
+  top: 56px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(24, 14, 42, 0.88) 0%, rgba(56, 26, 82, 0.92) 100%);
+  border: 1.5px solid rgba(255, 224, 130, 0.8);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  animation: battleActionCutinSlide 0.2s ease-out;
+}
+
+.battle-action-cutin img {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid #ffe494;
+}
+
+.battle-action-cutin-order {
+  font-size: 12px;
+  font-weight: 900;
+  color: #ffe37a;
+}
+
+.battle-action-cutin-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+}
+
+@keyframes battleActionCutinSlide {
+  from { opacity: 0; transform: translateX(36px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.battle-chest-drop {
+  position: absolute;
+  z-index: 10;
+  width: 32px;
+  height: 32px;
+  margin-left: -16px;
+  margin-top: -16px;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.7));
+  transition: left 0.55s cubic-bezier(0.22, 0.61, 0.36, 1), top 0.55s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.55s ease, transform 0.55s ease;
+}
+
+.battle-chest-drop img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.battle-float-text.buff-up {
+  color: #7dffb0;
+  font-size: 14px;
+}
+
+.battle-float-text.debuff-down {
+  color: #e4a3ff;
+  font-size: 14px;
+}
+
+.battle-banner.victory-clear {
+  background: linear-gradient(90deg, rgba(24, 12, 42, 0) 0%, rgba(196, 56, 124, 0.94) 20%, rgba(235, 168, 56, 0.96) 50%, rgba(196, 56, 124, 0.94) 80%, rgba(24, 12, 42, 0) 100%);
+  border-top: 2.5px solid #fff3b8;
+  border-bottom: 2.5px solid #fff3b8;
+  color: #ffffff;
+  font-size: 28px;
+  letter-spacing: 5px;
+  padding: 14px 54px;
+}
+
+.battle-attr-chart {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(212, 166, 82, 0.14);
+  border: 1px solid rgba(196, 148, 66, 0.35);
+  font-size: 11px;
+  font-weight: 700;
+  color: #6b4634;
+}
+
+/* Official White-Gold Parchment Skill Drawer & Modals */
 .battle-skill-drawer {
   position: absolute;
   left: 16px;
@@ -2791,29 +3153,30 @@ body.battle-active #desktopBar .controls input {
   bottom: 180px;
   max-height: 270px;
   z-index: 10;
-  border-radius: 10px;
-  background: rgba(22, 14, 36, 0.96);
-  border: 1.5px solid rgba(242, 202, 126, 0.65);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.78);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fdf9f1 0%, #f3e9d6 100%);
+  border: 2.5px solid #d4a652;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.72);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  color: #4a2e38;
 }
 
 .battle-skill-drawer-head {
-  padding: 8px 12px;
+  padding: 8px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(42, 26, 66, 0.92);
-  border-bottom: 1px solid rgba(242, 202, 126, 0.3);
+  background: linear-gradient(180deg, #f6ead4 0%, #ead8b8 100%);
+  border-bottom: 1.5px solid rgba(202, 154, 72, 0.55);
   font-size: 13px;
-  font-weight: 700;
-  color: #ffe39e;
+  font-weight: 800;
+  color: #7c3558;
 }
 
 .battle-skill-drawer-body {
-  padding: 8px 10px;
+  padding: 8px 12px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -2824,16 +3187,16 @@ body.battle-active #desktopBar .controls input {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  background: rgba(34, 24, 52, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(255, 253, 248, 0.88);
+  border: 1px solid rgba(206, 166, 98, 0.48);
 }
 
 .battle-skill-unit-title {
   font-size: 12px;
-  font-weight: 700;
-  color: #c2e3ff;
+  font-weight: 800;
+  color: #9e3866;
 }
 
 .battle-skill-item {
@@ -2841,9 +3204,10 @@ body.battle-active #desktopBar .controls input {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 5px 8px;
+  padding: 6px 8px;
   border-radius: 6px;
-  background: rgba(18, 12, 28, 0.78);
+  background: rgba(245, 236, 218, 0.72);
+  border: 1px solid rgba(206, 166, 98, 0.3);
 }
 
 .battle-skill-info {
@@ -2853,13 +3217,13 @@ body.battle-active #desktopBar .controls input {
 
 .battle-skill-name {
   font-size: 12px;
-  font-weight: 700;
-  color: #fff3d6;
+  font-weight: 800;
+  color: #4a2a35;
 }
 
 .battle-skill-desc {
-  font-size: 10px;
-  color: #cbbcd9;
+  font-size: 10.5px;
+  color: #6b5259;
   margin-top: 2px;
 }
 
@@ -2913,12 +3277,12 @@ body.battle-active #desktopBar .controls input {
   font-size: 10px;
 }
 
-/* Modals (Pause / Missions / Continue / Resume / Mirror Battle) */
+/* Modals (Official White-Gold Parchment Style: Pause / Missions / Continue / Resume) */
 .battle-modal-backdrop {
   position: absolute;
   inset: 0;
   z-index: 15;
-  background: rgba(8, 5, 16, 0.74);
+  background: rgba(8, 5, 16, 0.68);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2927,27 +3291,30 @@ body.battle-active #desktopBar .controls input {
 .battle-modal-card {
   width: 520px;
   max-width: 92%;
-  padding: 18px 22px;
-  border-radius: 12px;
-  background: linear-gradient(180deg, #271a3a 0%, #170f24 100%);
-  border: 2px solid rgba(242, 202, 126, 0.68);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.8);
+  padding: 20px 26px 22px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fdfaf2 0%, #f3ead8 100%);
+  border: 3px solid #d4a652;
+  box-shadow: 0 0 0 2px rgba(255, 250, 236, 0.85) inset, 0 18px 46px rgba(0, 0, 0, 0.72);
   display: flex;
   flex-direction: column;
   gap: 12px;
+  color: #4a2d3a;
 }
 
 .battle-modal-title {
   font-size: 17px;
-  font-weight: 700;
-  color: #ffe39e;
+  font-weight: 800;
+  color: #b54074;
   text-align: center;
+  padding-bottom: 6px;
+  border-bottom: 1.5px solid rgba(212, 166, 82, 0.45);
 }
 
 .battle-modal-body {
-  font-size: 13px;
-  line-height: 1.6;
-  color: #eee4f7;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: #4e373f;
   text-align: center;
 }
 
@@ -2955,23 +3322,24 @@ body.battle-active #desktopBar .controls input {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(14, 9, 22, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: rgba(255, 253, 248, 0.82);
+  border: 1px solid rgba(206, 166, 98, 0.48);
 }
 
 .battle-mission-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
-  color: #f4ead6;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #4b313a;
 }
 
 .battle-mission-star {
-  color: #ffd45e;
-  font-size: 14px;
+  color: #e09c20;
+  font-size: 15px;
 }
 
 .battle-modal-actions {
@@ -2983,31 +3351,41 @@ body.battle-active #desktopBar .controls input {
 }
 
 .battle-modal-btn {
-  min-width: 136px;
+  min-width: 132px;
   height: 36px;
   padding: 0 16px;
-  border-radius: 7px;
+  border-radius: 999px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 800;
   cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.battle-modal-btn:hover {
+  filter: brightness(1.06);
+}
+
+.battle-modal-btn:active {
+  transform: scale(0.96);
 }
 
 .battle-modal-btn.primary {
-  background: linear-gradient(180deg, #d89b32 0%, #a86b14 100%);
-  border: 1.5px solid #ffe49c;
+  background: linear-gradient(180deg, #ee5b97 0%, #c6316e 100%);
+  border: 2px solid #f7a6c6;
   color: #fff;
+  box-shadow: 0 3px 10px rgba(198, 49, 110, 0.36);
 }
 
 .battle-modal-btn.danger {
-  background: linear-gradient(180deg, #c9334d 0%, #8f1d32 100%);
-  border: 1.5px solid #ff9eaf;
-  color: #fff;
+  background: linear-gradient(180deg, #fffdf8 0%, #f1e6d2 100%);
+  border: 2px solid #cfa256;
+  color: #8f2d45;
 }
 
 .battle-modal-btn.secondary {
-  background: rgba(54, 40, 76, 0.88);
-  border: 1.5px solid rgba(255, 255, 255, 0.3);
-  color: #f3e9fc;
+  background: linear-gradient(180deg, #fffdf8 0%, #efe4cf 100%);
+  border: 1.5px solid #cfa256;
+  color: #5b3b45;
 }
 
 /* Scripted Act 2 Mirror Battle Panel (1005) */

@@ -340,11 +340,39 @@ export class BattleEngine {
     return this.addDiscCommand(discId, undefined, targetPos);
   }
 
-  public connectDisc(discId: number, donorPos: number, targetPos?: number): boolean {
-    return this.addDiscCommand(discId, donorPos, targetPos);
+  public connectDisc(
+    discId: number,
+    donorPos: number,
+    targetPos?: number,
+    receiverPos?: number
+  ): boolean {
+    return this.addDiscCommand(discId, donorPos, targetPos, receiverPos);
   }
 
-  private addDiscCommand(discId: number, donorPos?: number, targetPos?: number): boolean {
+  /**
+   * Official Magia Record Connect rule: drag the full-CP donor's own disc onto any living
+   * actionable teammate (`receiverPos`). The receiver does NOT need an unselected disc in hand;
+   * the donor's dragged disc type is executed by the receiver with the donor's Connect skill.
+   */
+  public connectDonorDisc(
+    donorDiscId: number,
+    receiverPos: number,
+    targetPos?: number
+  ): boolean {
+    const hand = this.playerDiscPool.getHand();
+    const disc = hand.find((d) => d.discId === donorDiscId);
+    if (!disc) return false;
+    const donor = this.model.playerCamp.getUnitById(disc.ownerUniqueId)?.getBody() ?? null;
+    if (!donor || !donor.canConnect()) return false;
+    return this.addDiscCommand(donorDiscId, donor.pos, targetPos, receiverPos);
+  }
+
+  private addDiscCommand(
+    discId: number,
+    donorPos?: number,
+    targetPos?: number,
+    receiverPos?: number
+  ): boolean {
     if (this.battleFinished || this.selectedCommands.length >= 3) return false;
     const hand = this.playerDiscPool.getHand();
     const disc = hand.find((d) => d.discId === discId);
@@ -353,19 +381,38 @@ export class BattleEngine {
     if (this.selectedCommands.some((c) => c.kind === 'DISC' && c.discId === discId)) {
       return false;
     }
-    const owner = this.model.playerCamp.getUnitById(disc.ownerUniqueId);
-    if (!owner || !owner.isEnabledArt()) return false;
+    const discOwner = this.model.playerCamp.getUnitById(disc.ownerUniqueId)?.getBody() ?? null;
+    if (!discOwner) return false;
 
+    let actorUnit: BattleUnit = discOwner;
     let donorUnit: BattleUnit | null = null;
+    let resolvedReceiverPos: number | undefined;
+
     if (donorPos !== undefined) {
       const candidate = this.model.playerCamp.getUnitByPos(donorPos)?.getBody() ?? null;
-      if (!candidate || candidate.uniqueId === owner.uniqueId || !candidate.canConnect()) {
+      if (!candidate || !candidate.canConnect()) {
         return false;
       }
       if (this.selectedCommands.some((c) => c.kind === 'DISC' && c.connectDonorPos === candidate.pos)) {
         return false;
       }
-      donorUnit = candidate;
+      if (receiverPos !== undefined) {
+        const receiver = this.model.playerCamp.getUnitByPos(receiverPos)?.getBody() ?? null;
+        if (!receiver || !receiver.isAlive() || !receiver.isEnabledArt() || receiver.uniqueId === candidate.uniqueId) {
+          return false;
+        }
+        actorUnit = receiver;
+        donorUnit = candidate;
+        resolvedReceiverPos = receiver.pos;
+      } else {
+        if (candidate.uniqueId === discOwner.uniqueId || !discOwner.isEnabledArt()) {
+          return false;
+        }
+        actorUnit = discOwner;
+        donorUnit = candidate;
+      }
+    } else if (!discOwner.isEnabledArt()) {
+      return false;
     }
 
     const cmd: PlayerActionCommand = {
@@ -373,6 +420,7 @@ export class BattleEngine {
       discId,
       targetPos: targetPos ?? this.lockedTargetPos ?? undefined,
       connectDonorPos: donorUnit ? donorUnit.pos : undefined,
+      connectReceiverPos: resolvedReceiverPos,
     };
     const slotIndex = this.selectedCommands.length;
     this.selectedCommands.push(cmd);
@@ -381,7 +429,7 @@ export class BattleEngine {
       ticketType: TicketType.ATTACK,
       category: TicketCategory.ATTACK,
       flags: TicketFlag.IS_COMMAND_ENTRY,
-      actor: owner,
+      actor: actorUnit,
       targetPos: cmd.targetPos ?? this.lockedTargetPos,
       discType: disc.discType,
       discId: disc.discId,
@@ -874,13 +922,24 @@ export class BattleEngine {
         }
       }
 
-      // Puella Combo: all 3 discs belong to the same unit
-      if (
-        cmdTickets[0].actor.uniqueId === cmdTickets[1].actor.uniqueId &&
-        cmdTickets[1].actor.uniqueId === cmdTickets[2].actor.uniqueId
-      ) {
+      // Puella Combo (Connect-compatible per M4_BATTLE_ENGINE_REVERSE_SPEC §3.5):
+      // Triggers if there exists at least one unit X present in {actor, connectDonor}
+      // for all 3 command discs.
+      const participantSets = cmdTickets.map((t) => {
+        const s = new Set<number>([t.actor.uniqueId]);
+        if (t.connectDonor) s.add(t.connectDonor.uniqueId);
+        return s;
+      });
+      let puellaUid: number | null = null;
+      for (const uid of participantSets[0]) {
+        if (participantSets[1].has(uid) && participantSets[2].has(uid)) {
+          puellaUid = uid;
+          break;
+        }
+      }
+      if (puellaUid !== null) {
         isPuella = true;
-        puellaUnit = cmdTickets[0].actor.getBody();
+        puellaUnit = camp.getUnitById(puellaUid)?.getBody() ?? cmdTickets[0].actor.getBody();
         puellaUnit.puellaMark = 2;
         if (camp.side === CampSide.PLAYER) {
           this.model.stats.chainNum += 1;
@@ -974,10 +1033,41 @@ export class BattleEngine {
     return { record, counterTicket, pursueTicket };
   }
 
+  private addIndicateArt(
+    actionResult: BattleActionResult,
+    rec: {
+      indicateType: number;
+      unitUniqueId: number;
+      artUnitId: number;
+      artUnitName: string;
+      artUnitIcon: number;
+    }
+  ): void {
+    if (!rec.artUnitName) return;
+    const dup = actionResult.indicateArts.some(
+      (x) =>
+        x.indicateType === rec.indicateType &&
+        x.unitUniqueId === rec.unitUniqueId &&
+        x.artUnitId === rec.artUnitId &&
+        x.artUnitName === rec.artUnitName
+    );
+    if (!dup) {
+      actionResult.indicateArts.push(rec);
+    }
+  }
+
   private executeAttackTicket(
     ticket: QueuedTicket,
     actionResult: BattleActionResult
   ): { counterTicket: QueuedTicket | null; pursueTicket: QueuedTicket | null } {
+    const pushIndicate = (rec: {
+      indicateType: number;
+      unitUniqueId: number;
+      artUnitId: number;
+      artUnitName: string;
+      artUnitIcon: number;
+    }) => this.addIndicateArt(actionResult, rec);
+
     const actor = ticket.actor.getBody();
     const camp = this.model.getCamp(actor.side);
     const isCounterOrPursue =
@@ -988,6 +1078,43 @@ export class BattleEngine {
 
     if (isCommandAttack) {
       actor.addCp(1);
+      if (
+        ticket.entryId === 0 &&
+        (this.currentTurnCombo.isPuella || this.currentTurnCombo.sameColor !== 'NONE')
+      ) {
+        const comboLabel = this.currentTurnCombo.isPuella
+          ? 'Puella Combo'
+          : `${this.currentTurnCombo.sameColor} Combo`;
+        pushIndicate({
+          indicateType: 10,
+          unitUniqueId: actor.uniqueId,
+          artUnitId: 0,
+          artUnitName: comboLabel,
+          artUnitIcon: 0,
+        });
+      }
+      // Surface up to 2 active offensive passive memorias on first command attack (read-only, zero RNG)
+      let passiveShown = 0;
+      for (const mem of actor.getPassiveMemorias()) {
+        if (!mem.enabled || !mem.name) continue;
+        const hasOffensive = mem.arts.some(
+          (a) =>
+            a.code === SkillCode.BUFF ||
+            a.code === SkillCode.CONDITION_GOOD ||
+            a.code === SkillCode.ENCHANT
+        );
+        if (hasOffensive) {
+          pushIndicate({
+            indicateType: 1,
+            unitUniqueId: actor.uniqueId,
+            artUnitId: mem.id,
+            artUnitName: mem.name,
+            artUnitIcon: mem.icon,
+          });
+          passiveShown += 1;
+          if (passiveShown >= 2) break;
+        }
+      }
       if (actor.side === CampSide.PLAYER) {
         if (ticket.discType === DiscType.ACCELE) this.model.stats.diskAcceleNum += 1;
         else if (isBlastDisc(ticket.discType)) this.model.stats.diskBlastNum += 1;
@@ -1006,7 +1133,8 @@ export class BattleEngine {
       actor,
       ticket.discType,
       ticket.targetPos,
-      isCounterOrPursue
+      isCounterOrPursue,
+      pushIndicate
     );
     if (!resolved) {
       return { counterTicket: null, pursueTicket: null };
@@ -1038,6 +1166,13 @@ export class BattleEngine {
         );
         if (kept) {
           actionResult.chargeKept = true;
+          pushIndicate({
+            indicateType: 1,
+            unitUniqueId: actor.uniqueId,
+            artUnitId: 0,
+            artUnitName: 'Charge不消耗',
+            artUnitIcon: 0,
+          });
         } else {
           camp.chargeCount = 0;
         }
@@ -1116,6 +1251,7 @@ export class BattleEngine {
         magiaComboCount: 0,
         consumedChargeCount,
         extraOptions,
+        onIndicate: pushIndicate,
       });
 
       if (body.side === CampSide.ENEMY && calcOut.damage > 0 && this.currentGroupTurnLog) {
@@ -1139,6 +1275,24 @@ export class BattleEngine {
       actionResult.results.push(calcOut.hitRecord);
       actionResult.deadBuffResults.push(...calcOut.deadBuffResults);
       actionResult.deadDebuffResults.push(...calcOut.deadDebuffResults);
+      if (calcOut.deadBuffResults.length > 0) {
+        pushIndicate({
+          indicateType: 5,
+          unitUniqueId: body.uniqueId,
+          artUnitId: 0,
+          artUnitName: '阵亡时技能',
+          artUnitIcon: 0,
+        });
+      }
+      if (calcOut.deadDebuffResults.length > 0) {
+        pushIndicate({
+          indicateType: 6,
+          unitUniqueId: body.uniqueId,
+          artUnitId: 0,
+          artUnitName: '阵亡时减益',
+          artUnitIcon: 0,
+        });
+      }
 
       // Defend MP gain + on-damaged passives
       if (body.isAlive()) {
@@ -1226,10 +1380,31 @@ export class BattleEngine {
           );
           if (igCounter && igCounter.artBase.param >= bestCounter.artBase.param) {
             ticket.flags |= TicketFlag.IS_IGNORED_COUNTER;
+            pushIndicate({
+              indicateType: 7,
+              unitUniqueId: bestCounter.unit.uniqueId,
+              artUnitId: bestCounter.artUnit.id,
+              artUnitName: bestCounter.artUnit.name || '反击',
+              artUnitIcon: bestCounter.artUnit.icon,
+            });
+            pushIndicate({
+              indicateType: 8,
+              unitUniqueId: actor.uniqueId,
+              artUnitId: igCounter.artUnit.id,
+              artUnitName: igCounter.artUnit.name || '反击无效',
+              artUnitIcon: igCounter.artUnit.icon,
+            });
           } else {
             if (bestCounter.unit.side === CampSide.PLAYER) {
               this.model.stats.counterNum += 1;
             }
+            pushIndicate({
+              indicateType: 7,
+              unitUniqueId: bestCounter.unit.uniqueId,
+              artUnitId: bestCounter.artUnit.id,
+              artUnitName: bestCounter.artUnit.name || '反击',
+              artUnitIcon: bestCounter.artUnit.icon,
+            });
             const synthArtUnit: ParsedArtUnit = {
               ...bestCounter.artUnit,
               arts: [bestCounter.artBase],
@@ -1276,6 +1451,13 @@ export class BattleEngine {
         }
 
         if (bestPursue) {
+          pushIndicate({
+            indicateType: 9,
+            unitUniqueId: bestPursue.unit.uniqueId,
+            artUnitId: bestPursue.artUnit.id,
+            artUnitName: bestPursue.artUnit.name || '追击',
+            artUnitIcon: bestPursue.artUnit.icon,
+          });
           const synthArtUnit: ParsedArtUnit = {
             ...bestPursue.artUnit,
             arts: [bestPursue.artBase],
@@ -1377,6 +1559,7 @@ export class BattleEngine {
             isCounterOrPursue: false,
             magiaComboCount: ticket.magiaComboCount,
             consumedChargeCount: 0,
+            onIndicate: (rec) => this.addIndicateArt(actionResult, rec),
           });
           if (t.side === CampSide.ENEMY && calcOut.damage > 0 && this.currentGroupTurnLog) {
             this.currentGroupTurnLog.totalDamage += calcOut.damage;
@@ -1401,6 +1584,25 @@ export class BattleEngine {
         }
       } else {
         const hits = this.artSystem.executeNonAttackArt(caster, targets, artUnit, art);
+        for (const h of hits) {
+          if (h.isResisted) {
+            this.addIndicateArt(actionResult, {
+              indicateType: 0,
+              unitUniqueId: h.targetUniqueId,
+              artUnitId: artUnit.id,
+              artUnitName: '异常抵抗',
+              artUnitIcon: artUnit.icon,
+            });
+          } else if (h.isReflected) {
+            this.addIndicateArt(actionResult, {
+              indicateType: 11,
+              unitUniqueId: h.targetUniqueId,
+              artUnitId: artUnit.id,
+              artUnitName: '异常反射',
+              artUnitIcon: artUnit.icon,
+            });
+          }
+        }
         actionResult.results.push(...hits);
       }
     }
@@ -1453,6 +1655,25 @@ export class BattleEngine {
         }
       } else {
         const hits = this.artSystem.executeNonAttackArt(caster, targets, artUnit, art);
+        for (const h of hits) {
+          if (h.isResisted) {
+            this.addIndicateArt(actionResult, {
+              indicateType: 0,
+              unitUniqueId: h.targetUniqueId,
+              artUnitId: artUnit.id,
+              artUnitName: '异常抵抗',
+              artUnitIcon: artUnit.icon,
+            });
+          } else if (h.isReflected) {
+            this.addIndicateArt(actionResult, {
+              indicateType: 11,
+              unitUniqueId: h.targetUniqueId,
+              artUnitId: artUnit.id,
+              artUnitName: '异常反射',
+              artUnitIcon: artUnit.icon,
+            });
+          }
+        }
         actionResult.results.push(...hits);
       }
     }

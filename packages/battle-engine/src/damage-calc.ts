@@ -63,7 +63,7 @@ import {
 } from './art-system';
 import { BattleModel, BattleUnit, clampInt } from './model';
 import type { Prng } from './prng';
-import type { BattleHitRecord, ParsedArtBase } from './types';
+import type { BattleHitRecord, BattleIndicateArtRecord, ParsedArtBase } from './types';
 
 export interface DamageCalcInput {
   attacker: BattleUnit;
@@ -77,6 +77,7 @@ export interface DamageCalcInput {
   magiaComboCount: number;
   consumedChargeCount: number; // >0 if Charge was consumed on this attack
   extraOptions?: number;
+  onIndicate?: (rec: BattleIndicateArtRecord) => void;
 }
 
 export interface DamageCalcOutput {
@@ -308,17 +309,29 @@ export class DamageCalculator {
       );
     }
 
+    const onIndicate = input.onIndicate;
+
     // ---- Step 1: Base ATK - 0.3333 * DEF & Skill Power ----
-    const defenseIgnored =
-      isNormalDisc &&
-      scanArtUnitCondition(
-        attackerBody,
-        SkillCode.CONDITION_GOOD,
-        ConditionKind.GOOD,
-        ConditionGoodId.DEFENSE_IGNORED,
-        true,
-        this.prng
-      ) !== null;
+    const defIgnoreMatch = isNormalDisc
+      ? scanArtUnitCondition(
+          attackerBody,
+          SkillCode.CONDITION_GOOD,
+          ConditionKind.GOOD,
+          ConditionGoodId.DEFENSE_IGNORED,
+          true,
+          this.prng
+        )
+      : null;
+    const defenseIgnored = defIgnoreMatch !== null;
+    if (defIgnoreMatch && onIndicate) {
+      onIndicate({
+        indicateType: 3,
+        unitUniqueId: attackerBody.uniqueId,
+        artUnitId: defIgnoreMatch.artUnit.id,
+        artUnitName: defIgnoreMatch.artUnit.name || '无视防御',
+        artUnitIcon: defIgnoreMatch.artUnit.icon,
+      });
+    }
 
     let base = attackerBody.getAttackPower();
     if (!defenseIgnored) {
@@ -422,9 +435,27 @@ export class DamageCalculator {
         if (ignoreCrit) {
           this.artSystem.consumeIgnoreIfOneShot(ignoreCrit);
           targetBody.resetParameter();
+          if (onIndicate) {
+            onIndicate({
+              indicateType: 4,
+              unitUniqueId: targetBody.uniqueId,
+              artUnitId: ignoreCrit.artUnit.id,
+              artUnitName: ignoreCrit.artUnit.name || '暴击无效',
+              artUnitIcon: ignoreCrit.artUnit.icon,
+            });
+          }
         } else {
           critMult = CRITICAL_RATE;
           isCritical = true;
+          if (onIndicate) {
+            onIndicate({
+              indicateType: 3,
+              unitUniqueId: attackerBody.uniqueId,
+              artUnitId: critMatch.artUnit.id,
+              artUnitName: critMatch.artUnit.name || '暴击',
+              artUnitIcon: critMatch.artUnit.icon,
+            });
+          }
         }
       }
     }
@@ -462,14 +493,23 @@ export class DamageCalculator {
       (isNormalDisc && discType === DiscType.CHARGE ? attackerBody.buff[BuffObject.CHARGING] : 0);
 
     // Check IGNORE + DAMAGE_DOWN (Primitive 1: best rate single roll)
-    const ignoreDamageDown =
-      invokeArtUnitByBestRateSingle(
-        attackerBody,
-        SkillCode.IGNORE,
-        ConditionKind.GOOD,
-        ConditionGoodId.DAMAGE_DOWN,
-        this.prng
-      ) !== null;
+    const ignoreDmgDownMatch = invokeArtUnitByBestRateSingle(
+      attackerBody,
+      SkillCode.IGNORE,
+      ConditionKind.GOOD,
+      ConditionGoodId.DAMAGE_DOWN,
+      this.prng
+    );
+    const ignoreDamageDown = ignoreDmgDownMatch !== null;
+    if (ignoreDmgDownMatch && onIndicate) {
+      onIndicate({
+        indicateType: 3,
+        unitUniqueId: attackerBody.uniqueId,
+        artUnitId: ignoreDmgDownMatch.artUnit.id,
+        artUnitName: ignoreDmgDownMatch.artUnit.name || '无视减伤',
+        artUnitIcon: ignoreDmgDownMatch.artUnit.icon,
+      });
+    }
 
     if (!ignoreDamageDown) {
       dmgMod -= this.calcDownDamage(
@@ -577,6 +617,15 @@ export class DamageCalculator {
     if (targetBody.barrierHp > 0 && finalDamage > 0) {
       const barrierRes = targetBody.applyBarrierAbsorption(finalDamage);
       finalDamage = barrierRes.finalDamage;
+      if (onIndicate) {
+        onIndicate({
+          indicateType: 4,
+          unitUniqueId: targetBody.uniqueId,
+          artUnitId: 0,
+          artUnitName: '护盾',
+          artUnitIcon: 0,
+        });
+      }
       if (barrierRes.fullyBlocked) {
         isBarrierBlocked = true;
         options |= ResultOption.BARRIER_BLOCKED_ZERO | ResultOption.NO_DAMAGE_ANIME;
@@ -593,7 +642,8 @@ export class DamageCalculator {
       isCritical,
       isBarrierBlocked,
       options,
-      art !== null && !isCounterOrPursue
+      art !== null && !isCounterOrPursue,
+      onIndicate
     );
   }
 
@@ -610,7 +660,8 @@ export class DamageCalculator {
     isCritical: boolean,
     isBarrierBlocked: boolean,
     initialOptions: number,
-    isSkillDamage: boolean
+    isSkillDamage: boolean,
+    onIndicate?: (rec: BattleIndicateArtRecord) => void
   ): DamageCalcOutput {
     let damage = Math.max(0, Math.trunc(rawDamage));
     let options = initialOptions;
@@ -636,6 +687,15 @@ export class DamageCalculator {
         damage = Math.max(0, hpBefore - 1);
         isSurvive = true;
         options |= ResultOption.GUTS_SURVIVE;
+        if (onIndicate) {
+          onIndicate({
+            indicateType: 4,
+            unitUniqueId: targetBody.uniqueId,
+            artUnitId: targetBody.surviveArtUnitId,
+            artUnitName: '存续',
+            artUnitIcon: 0,
+          });
+        }
       } else {
         // Priority 2: Fresh SURVIVE (0x200000012) via Primitive 6
         const surviveMatch = scanArtUnitConditionSelected(
@@ -658,6 +718,15 @@ export class DamageCalculator {
           this.artSystem.mountSurviveAutoHeal(targetBody, surviveMatch);
           isSurvive = true;
           options |= ResultOption.GUTS_SURVIVE;
+          if (onIndicate) {
+            onIndicate({
+              indicateType: 4,
+              unitUniqueId: targetBody.uniqueId,
+              artUnitId: surviveMatch.artUnit.id,
+              artUnitName: surviveMatch.artUnit.name || '存续',
+              artUnitIcon: surviveMatch.artUnit.icon,
+            });
+          }
         } else {
           // Priority 3: GUTS (0x200000009) via Primitive 6
           const gutsMatch = scanArtUnitConditionSelected(
@@ -677,6 +746,15 @@ export class DamageCalculator {
             }
             isGuts = true;
             options |= ResultOption.GUTS_SURVIVE;
+            if (onIndicate) {
+              onIndicate({
+                indicateType: 4,
+                unitUniqueId: targetBody.uniqueId,
+                artUnitId: gutsMatch.artUnit.id,
+                artUnitName: gutsMatch.artUnit.name || '毅力',
+                artUnitIcon: gutsMatch.artUnit.icon,
+              });
+            }
           } else {
             // Fatal!
             targetBody.hp = 0;

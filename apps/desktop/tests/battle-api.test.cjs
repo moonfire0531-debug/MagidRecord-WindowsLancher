@@ -352,4 +352,34 @@ test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/
   );
   assert.equal(blockedScene.status, 200);
   assert.equal(JSON.parse(blockedScene.body.toString('utf8')).ok, false);
+
+  // 7. Native battle CN i18n dictionary (`engine_i18n.tsv`) via `/_battle/api/i18n`
+  const i18nRes = api.handle('/_battle/api/i18n', new URLSearchParams());
+  assert.equal(i18nRes.status, 200);
+  const i18nJson = JSON.parse(i18nRes.body.toString('utf8'));
+  assert.equal(i18nJson.ok, true);
+  assert.ok(i18nJson.exactCount > 10000, `Expected >10000 engine_i18n entries, got ${i18nJson.exactCount}`);
+  assert.equal(i18nJson.exact['一人も倒れずにクリア'], '无人退场下通关');
+  assert.equal(i18nJson.exact['コンティニュー無しでクリア'], '不使用续关下通关');
+  assert.equal(i18nJson.exact['環 いろは'], '环彩羽');
+  assert.equal(i18nJson.exact['参拝する少女たち'], '进行参拜的少女们');
+
+  // 8. 3-layer parallax quest background (`_f`, `_n`, `_g`) & official UI sprites (`popup_bg03`, `magicsqbase`)
+  const resolvedBg = JSON.parse(
+    api.handle('/_battle/api/resolve-assets', new URLSearchParams('bg=11024')).body.toString('utf8')
+  );
+  assert.equal(resolvedBg.ok, true);
+  assert.ok(resolvedBg.bgLayers && resolvedBg.bgLayers.far && resolvedBg.bgLayers.near && resolvedBg.bgLayers.ground);
+  for (const suffix of ['f', 'n', 'g']) {
+    const layerRes = api.handle('/_battle/api/bg', new URLSearchParams(`name=11024&layer=${suffix}&strict=1`));
+    assert.equal(layerRes.status, 200, `bg_quest_11024 layer=${suffix} must return 200`);
+    assert.equal(layerRes.mime, 'image/png');
+    assert.ok(layerRes.body.length > 200);
+  }
+  for (const frame of ['popup_bg03.png', 'common_btn02_01.png', 'magicsqbase.png', 'hd_treasure_box2.png']) {
+    const spRes = api.handle('/_battle/api/ui-sprite', new URLSearchParams(`frame=${frame}`));
+    assert.equal(spRes.status, 200, `Official quest/window sprite ${frame} must resolve`);
+    assert.equal(spRes.mime, 'image/png');
+    assert.ok(spRes.body.length > 100);
+  }
 });

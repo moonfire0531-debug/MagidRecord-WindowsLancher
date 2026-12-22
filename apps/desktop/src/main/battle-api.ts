@@ -208,6 +208,10 @@ interface QuestAtlasSource {
 
 const QUEST_UI_ATLASES: readonly QuestAtlasSource[] = [
   { plistPath: 'package/quest/iconStatus.plist', pngPath: 'package/quest/iconStatus.png' },
+  { plistPath: 'package/quest/quest_image0.plist', pngPath: 'package/quest/quest_image0.png' },
+  { plistPath: 'package/quest/quest_image1.plist', pngPath: 'package/quest/quest_image1.png' },
+  { plistPath: 'package/window/popup_bg00.plist', pngPath: 'package/window/popup_bg00.png' },
+  { plistPath: 'package/window/common_btn0.plist', pngPath: 'package/window/common_btn0.png' },
   { plistPath: 'resource/image_native/scene/quest/iconStatus.plist', pngPath: 'resource/image_native/scene/quest/iconStatus.png' },
   { plistPath: 'resource/image_native/scene/quest/field_art.plist', pngPath: 'resource/image_native/scene/quest/field_art.png' },
 ];
@@ -238,6 +242,7 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
   const miniArmatureCache = new Map<string, BattleApiResponse>();
   const skillArmatureCache = new Map<string, BattleApiResponse>();
   const sceneArmatureCache = new Map<string, BattleApiResponse>();
+  let cachedI18nResp: BattleApiResponse | null = null;
   const uiAtlasStates = QUEST_UI_ATLASES.map((spec) => ({
     spec,
     loaded: false,
@@ -862,7 +867,77 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     return cacheMiniArmature(cacheKey, resp);
   }
 
-  function tryCropQuestBgAtlas(baseStem: string, layerSuffix: string): Buffer | null {
+  function unescapeI18nToken(raw: string): string {
+    if (!raw.includes('\\')) return raw;
+    let out = '';
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] === '\\' && i + 1 < raw.length) {
+        const c = raw[++i];
+        if (c === 'n') out += '\n';
+        else if (c === 't') out += '\t';
+        else out += c;
+      } else {
+        out += raw[i];
+      }
+    }
+    return out;
+  }
+
+  function resolveEngineI18n(): BattleApiResponse {
+    if (cachedI18nResp) return cachedI18nResp;
+    const candidates = [
+      'magia/shared-localization/files/madomagi/engine_i18n.tsv',
+      'madomagi/engine_i18n.tsv',
+    ];
+    let tsvText = '';
+    let sourcePath = '';
+    for (const rel of candidates) {
+      const hit = resolver.readNativeResource(rel);
+      if (hit && hit.body.length > 0) {
+        tsvText = hit.body.toString('utf8').replace(/^\uFEFF/, '');
+        sourcePath = rel;
+        break;
+      }
+    }
+    const exact: Record<string, string> = {};
+    const prefix: Array<[string, string]> = [];
+    if (tsvText) {
+      const lines = tsvText.split(/\r?\n/);
+      for (const line of lines) {
+        if (!line || line[0] === '#') continue;
+        const tab = line.indexOf('\t');
+        if (tab <= 0) continue;
+        if (line[0] === '^') {
+          const ja = unescapeI18nToken(line.slice(1, tab));
+          const zh = unescapeI18nToken(line.slice(tab + 1));
+          if (ja) prefix.push([ja, zh]);
+        } else {
+          const ja = unescapeI18nToken(line.slice(0, tab));
+          const zh = unescapeI18nToken(line.slice(tab + 1));
+          if (ja) exact[ja] = zh;
+        }
+      }
+    }
+    cachedI18nResp = {
+      status: 200,
+      mime: 'application/json; charset=utf-8',
+      body: Buffer.from(
+        JSON.stringify({
+          ok: Boolean(tsvText),
+          sourcePath,
+          exactCount: Object.keys(exact).length,
+          prefixCount: prefix.length,
+          exact,
+          prefix,
+        }),
+        'utf8'
+      ),
+      cacheControl: 'public, max-age=3600',
+    };
+    return cachedI18nResp;
+  }
+
+  function tryCropQuestBgAtlas(baseStem: string, layerSuffix: string, strictLayer = false): Buffer | null {
     const plistPath = `resource/image_native/bg/quest/${baseStem}.plist`;
     const pngPath = `resource/image_native/bg/quest/${baseStem}.png`;
     const plistHit = resolver.readNativeResource(plistPath);
@@ -873,13 +948,14 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     const atlas = parseCocosPlist(plistHit.body.toString('utf8'));
     if (atlas.frames.size === 0) return null;
 
-    // Pick preferred backdrop layer: _f.png (far sky/arena), then _n.png, then _g.png, then largest unrotated frame
-    const preferredNames = [
-      `${baseStem}_${layerSuffix}.png`,
-      `${baseStem}_f.png`,
-      `${baseStem}_n.png`,
-      `${baseStem}_g.png`,
-    ];
+    const preferredNames = strictLayer
+      ? [`${baseStem}_${layerSuffix}.png`]
+      : [
+          `${baseStem}_${layerSuffix}.png`,
+          `${baseStem}_f.png`,
+          `${baseStem}_n.png`,
+          `${baseStem}_g.png`,
+        ];
     let target = null as ReturnType<typeof parseCocosPlist>['frames'] extends ReadonlyMap<string, infer V> ? V | null : never;
     for (const name of preferredNames) {
       const f = atlas.frames.get(name);
@@ -888,7 +964,7 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
         break;
       }
     }
-    if (!target) {
+    if (!target && !strictLayer) {
       let bestArea = 0;
       for (const f of atlas.frames.values()) {
         if (f.w * f.h > bestArea) {
@@ -911,11 +987,11 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     });
   }
 
-  function resolveQuestBg(rawName: string, layerSuffix: string): BattleApiResponse | null {
+  function resolveQuestBg(rawName: string, layerSuffix: string, strictLayer = false): BattleApiResponse | null {
     const clean = sanitizeToken(rawName);
     if (!clean) return null;
 
-    const cacheKey = `${clean}|${layerSuffix}`;
+    const cacheKey = `${clean}|${layerSuffix}|${strictLayer ? 1 : 0}`;
     const cached = bgCache.get(cacheKey);
     if (cached) return cached;
 
@@ -927,9 +1003,9 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
         ? stemNoExt
         : '';
 
-    // 1. Try cropping quest atlas (bg_quest_<field>.plist/.png -> _f.png sky/arena backdrop)
+    // 1. Try cropping quest atlas (bg_quest_<field>.plist/.png -> _f/_n/_g parallax layers)
     if (bgQuestStem) {
-      const cropped = tryCropQuestBgAtlas(bgQuestStem, layerSuffix || 'f');
+      const cropped = tryCropQuestBgAtlas(bgQuestStem, layerSuffix || 'f', strictLayer);
       if (cropped) {
         const res: BattleApiResponse = {
           status: 200,
@@ -937,10 +1013,15 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
           body: cropped,
           cacheControl: 'public, max-age=3600',
         };
-        if (bgCache.size > 32) bgCache.clear();
+        if (bgCache.size > 64) bgCache.clear();
         bgCache.set(cacheKey, res);
         return res;
       }
+      if (strictLayer) {
+        return null;
+      }
+    } else if (strictLayer) {
+      return null;
     }
 
     // 2. Direct candidate paths in bg/quest/, bg/web/, bg/story/
@@ -1261,12 +1342,17 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       }
     }
 
+    if (pathname === '/_battle/api/i18n') {
+      return resolveEngineI18n();
+    }
+
     if (pathname === '/_battle/api/bg') {
       const name = searchParams.get('name') || '';
       const layer = (searchParams.get('layer') || 'f').trim().toLowerCase();
-      const hit = resolveQuestBg(name, layer);
+      const strict = searchParams.get('strict') === '1' || layer === 'n' || layer === 'g';
+      const hit = resolveQuestBg(name, layer, strict);
       if (!hit) {
-        return jsonResp(404, { ok: false, errorCode: 'battle_bg_not_found', name });
+        return jsonResp(404, { ok: false, errorCode: 'battle_bg_not_found', name, layer });
       }
       return hit;
     }
@@ -1286,8 +1372,18 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
 
     if (pathname === '/_battle/api/resolve-assets') {
       const bgName = searchParams.get('bg') || '';
-      const bgHit = bgName ? resolveQuestBg(bgName, 'f') : null;
+      const bgHit = bgName ? resolveQuestBg(bgName, 'f', false) : null;
       const bgUrl = bgHit ? `/_battle/api/bg?name=${encodeURIComponent(bgName)}` : null;
+      const farHit = bgName ? resolveQuestBg(bgName, 'f', true) : null;
+      const nearHit = bgName ? resolveQuestBg(bgName, 'n', true) : null;
+      const groundHit = bgName ? resolveQuestBg(bgName, 'g', true) : null;
+      const bgLayers = {
+        far: farHit
+          ? `/_battle/api/bg?name=${encodeURIComponent(bgName)}&layer=f&strict=1`
+          : bgUrl,
+        near: nearHit ? `/_battle/api/bg?name=${encodeURIComponent(bgName)}&layer=n&strict=1` : null,
+        ground: groundHit ? `/_battle/api/bg?name=${encodeURIComponent(bgName)}&layer=g&strict=1` : null,
+      };
 
       // units param format: "cardId:charId:miniCharId:kind,..."
       const unitsRaw = searchParams.get('units') || '';
@@ -1308,7 +1404,7 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
           units[key] = hit ? `/_battle/api/unit-art?${qp.toString()}` : null;
         }
       }
-      return jsonResp(200, { ok: true, bgUrl, units });
+      return jsonResp(200, { ok: true, bgUrl, bgLayers, units });
     }
 
     if (pathname === '/_battle/api/ui-sprite' || pathname.startsWith('/_battle/api/ui-sprite/')) {

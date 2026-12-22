@@ -14,9 +14,9 @@
 
   const STAGE_W = 1024;
   const STAGE_H = 576;
-  // Slight upward camera framing so bottom row feet & HP bars clear the 176px bottom deck cleanly
+  // Balanced framing for floating transparent bottom deck so all 3 rows sit cleanly inside the labyrinth
   const DEFAULT_CAM_X = 0;
-  const DEFAULT_CAM_Y = -22;
+  const DEFAULT_CAM_Y = -28;
   const DEFAULT_CAM_SCALE = 1.0;
 
   function loadImage(url) {
@@ -42,6 +42,14 @@
       this.assetCache = new Map();
       this.skillAssetCache = new Map();
       this.sceneAssetCache = new Map();
+      this.imageCache = new Map();
+      // 3-layer parallax labyrinth background (`_f` far sky, `_n` near props, `_g` ground floor)
+      this.bgLayers = { far: null, near: null, ground: null };
+      this.bgScrollX = 0;
+      this.bgScrollTween = null;
+      // Official `magicsqbase.png` formation floor decal
+      this.magicSqImg = null;
+      this._magicSqRequested = false;
       // Active avatars on the field keyed by avatarId (string)
       this.avatars = new Map();
       // Ephemeral sub-effects spawned by `playUnit` / `playField`
@@ -100,6 +108,50 @@
       this.lockedTargetPos = null;
       this.frozenField = false;
       this.framesRendered = 0;
+      this._ensureMagicSqLoaded();
+    }
+
+    _loadImageCached(url) {
+      if (!url) return Promise.resolve(null);
+      if (this.imageCache.has(url)) return this.imageCache.get(url);
+      const p = loadImage(url);
+      this.imageCache.set(url, p);
+      return p;
+    }
+
+    _ensureMagicSqLoaded() {
+      if (this._magicSqRequested || !this.showGridPads) return;
+      this._magicSqRequested = true;
+      void this._loadImageCached('/_battle/api/ui-sprite?frame=magicsqbase.png').then((img) => {
+        if (img) this.magicSqImg = img;
+      });
+    }
+
+    /**
+     * Loads 3-layer parallax labyrinth background (`_f` far sky, `_n` near midground, `_g` ground floor).
+     */
+    async setBackgroundLayers(layers) {
+      const l = layers || {};
+      const [far, near, ground] = await Promise.all([
+        this._loadImageCached(l.far || null),
+        this._loadImageCached(l.near || null),
+        this._loadImageCached(l.ground || null),
+      ]);
+      this.bgLayers = { far, near, ground };
+    }
+
+    /**
+     * Smoothly scrolls the 3-layer labyrinth background horizontally during Wave transitions.
+     */
+    triggerWaveScroll(distancePx, durationSec) {
+      const dist = Number(distancePx) || 420;
+      const dur = Math.max(0.18, Number(durationSec) || 0.48);
+      this.bgScrollTween = {
+        from: this.bgScrollX,
+        to: this.bgScrollX + dist,
+        elapsed: 0,
+        duration: dur,
+      };
     }
 
     /**
@@ -378,6 +430,7 @@
         posList,
         isMultiPart: Boolean(spec.isMultiPart),
         name: spec.name || '',
+        cp: Number(spec.cp) || 0,
         asset,
         vfxj: asset.vfxj || null,
         instance,
@@ -629,7 +682,18 @@
         }
       }
 
-      // 2. Update LayerField Camera (`EaseOut 4.0`)
+      // 2. Update LayerField Camera (`EaseOut 4.0`) & Wave BG Parallax Scroll
+      if (this.bgScrollTween) {
+        const st = this.bgScrollTween;
+        st.elapsed += dtSec;
+        const rawP = Math.min(1, st.elapsed / st.duration);
+        const p = 1 - Math.pow(1 - rawP, 3);
+        this.bgScrollX = st.from + (st.to - st.from) * p;
+        if (rawP >= 1) {
+          this.bgScrollX = st.to;
+          this.bgScrollTween = null;
+        }
+      }
       if (this.camera.duration > 0) {
         this.camera.elapsed += dtSec;
         const rawT = Math.min(1, this.camera.elapsed / this.camera.duration);
@@ -768,6 +832,10 @@
       if (!ctx || !core) return;
 
       ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+
+      // 0. 3-Layer Parallax Labyrinth Background (`_f` sky + `_n` midground + `_g` perspective ground)
+      this._drawParallaxBackground(ctx);
+
       ctx.save();
 
       // Orthogonal LayerShake -> LayerField transform
@@ -807,12 +875,35 @@
         const pose = av.instance.evaluatePose();
         av.lastPose = pose;
 
-        // Ground shadow ellipse beneath avatar feet
+        // Ground shadow ellipse + player CP foot aura beneath avatar feet
         ctx.save();
         ctx.fillStyle = 'rgba(8, 4, 18, 0.42)';
         ctx.beginPath();
         ctx.ellipse(av.worldX, -av.worldY + 4, av.isMultiPart ? 62 : 34, av.isMultiPart ? 18 : 11, 0, 0, Math.PI * 2);
         ctx.fill();
+        if (av.side === 'player' && !av.dead && av.cp > 0) {
+          const isFull = av.cp >= 3;
+          const pulse = isFull ? 0.55 + 0.35 * Math.sin(this.framesRendered * 0.14) : 0.48;
+          ctx.strokeStyle = isFull
+            ? `rgba(255, 224, 102, ${pulse.toFixed(2)})`
+            : 'rgba(130, 214, 255, 0.52)';
+          ctx.lineWidth = isFull ? 2.6 : 1.5;
+          ctx.beginPath();
+          ctx.ellipse(av.worldX, -av.worldY + 4, 44, 15, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          // 3 small floor CP gems in front of feet
+          for (let ci = 0; ci < 3; ci++) {
+            const gx = av.worldX + (ci - 1) * 14;
+            const gy = -av.worldY + 18;
+            ctx.beginPath();
+            ctx.arc(gx, gy, isFull ? 4.2 : 3.4, 0, Math.PI * 2);
+            ctx.fillStyle = ci < av.cp ? (isFull ? '#ffe86e' : '#ffd15c') : 'rgba(255,255,255,0.22)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(20,10,32,0.8)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
         ctx.restore();
 
         const rear = pose.anchors.vfx_rear;
@@ -887,10 +978,72 @@
       this.framesRendered += 1;
     }
 
+    _drawTiledParallaxStrip(ctx, img, yTop, drawH, offsetX, alpha) {
+      if (!img || !img.naturalWidth || !img.naturalHeight) return;
+      const scale = drawH / img.naturalHeight;
+      const tileW = Math.max(256, Math.round(img.naturalWidth * scale));
+      let startX = -((offsetX % tileW) + tileW) % tileW;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (let x = startX - tileW; x < STAGE_W + tileW; x += tileW) {
+        ctx.drawImage(img, Math.floor(x), Math.floor(yTop), tileW + 1, Math.ceil(drawH));
+      }
+      ctx.restore();
+    }
+
+    _drawParallaxBackground(ctx) {
+      const { far, near, ground } = this.bgLayers;
+      if (!far && !near && !ground) return;
+      const camDx = (this.camera.x - this.defaultCamX) + this.bgScrollX;
+      const camDy = this.camera.y - this.defaultCamY;
+      ctx.save();
+      ctx.translate(this.shake.x * 0.45, this.shake.y * 0.45);
+      // 1. Far sky/horizon (`_f`, parallax 0.38)
+      if (far) {
+        const farH = near || ground ? 340 : STAGE_H;
+        this._drawTiledParallaxStrip(ctx, far, -12 + camDy * 0.25, farH, camDx * 0.38, 0.96);
+      }
+      // 2. Near midground architecture/labyrinth props (`_n`, parallax 0.72)
+      if (near) {
+        this._drawTiledParallaxStrip(ctx, near, 72 + camDy * 0.55, 290, camDx * 0.72, 0.96);
+      }
+      // 3. Perspective ground floor (`_g`, parallax 1.0)
+      if (ground) {
+        this._drawTiledParallaxStrip(ctx, ground, 266 + camDy * 0.9, 326, camDx * 1.0, 0.98);
+      }
+      // Subtle atmospheric vignette keeping top/bottom HUD legible without darkening the labyrinth
+      const vig = ctx.createLinearGradient(0, 0, 0, STAGE_H);
+      vig.addColorStop(0, 'rgba(10, 6, 20, 0.32)');
+      vig.addColorStop(0.18, 'rgba(10, 6, 20, 0.0)');
+      vig.addColorStop(0.76, 'rgba(10, 6, 20, 0.04)');
+      vig.addColorStop(1, 'rgba(8, 5, 16, 0.42)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+      ctx.restore();
+    }
+
     _drawParallelogramGridPads(ctx, core) {
+      // Official `magicsqbase.png` 3x3 formation circle beneath enemy (mirrored) & player camps
+      if (this.magicSqImg && this.magicSqImg.naturalWidth > 0) {
+        const camps = [
+          { side: 'enemy', center: core.getGridWorldPos('enemy', 5), mirrorX: -1 },
+          { side: 'player', center: core.getGridWorldPos('player', 5), mirrorX: 1 },
+        ];
+        for (const c of camps) {
+          ctx.save();
+          ctx.translate(c.center.worldX, -c.center.worldY + 8);
+          ctx.scale(c.mirrorX, 1);
+          ctx.globalAlpha = 0.74;
+          const w = 436;
+          const h = 192;
+          ctx.drawImage(this.magicSqImg, -w / 2, -h / 2, w, h);
+          ctx.restore();
+        }
+      }
+
       const sides = [
-        { side: 'enemy', stroke: 'rgba(255, 118, 142, 0.24)', fill: 'rgba(62, 16, 36, 0.22)' },
-        { side: 'player', stroke: 'rgba(116, 198, 255, 0.26)', fill: 'rgba(18, 34, 68, 0.22)' },
+        { side: 'enemy', stroke: 'rgba(255, 140, 168, 0.32)', fill: 'rgba(62, 16, 36, 0.14)' },
+        { side: 'player', stroke: 'rgba(136, 212, 255, 0.34)', fill: 'rgba(18, 34, 68, 0.14)' },
       ];
       for (const s of sides) {
         for (let pos = 1; pos <= 9; pos++) {
@@ -898,18 +1051,23 @@
           const isLocked = s.side === 'enemy' && this.lockedTargetPos === pos;
           ctx.save();
           ctx.translate(gp.worldX, -gp.worldY);
-          ctx.beginPath();
-          ctx.ellipse(0, 4, 46, 17, 0, 0, Math.PI * 2);
-          ctx.fillStyle = isLocked ? 'rgba(255, 72, 108, 0.34)' : s.fill;
-          ctx.fill();
-          ctx.strokeStyle = isLocked ? 'rgba(255, 92, 128, 0.92)' : s.stroke;
-          ctx.lineWidth = isLocked ? 2.4 : 1.1;
-          ctx.stroke();
-          if (isLocked) {
+          if (!this.magicSqImg || isLocked) {
             ctx.beginPath();
-            ctx.ellipse(0, 4, 54, 21, 0, 0, Math.PI * 2);
-            ctx.strokeStyle = 'rgba(255, 186, 198, 0.72)';
-            ctx.lineWidth = 1.4;
+            ctx.ellipse(0, 4, 46, 16, 0, 0, Math.PI * 2);
+            ctx.fillStyle = isLocked ? 'rgba(255, 72, 128, 0.28)' : s.fill;
+            ctx.fill();
+            ctx.strokeStyle = isLocked ? 'rgba(255, 118, 164, 0.96)' : s.stroke;
+            ctx.lineWidth = isLocked ? 2.5 : 1.1;
+            ctx.stroke();
+          }
+          if (isLocked) {
+            const rot = (this.framesRendered * 0.05) % (Math.PI * 2);
+            ctx.beginPath();
+            ctx.ellipse(0, 4, 56, 20, 0, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(255, 214, 130, 0.85)';
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([10, 6]);
+            ctx.lineDashOffset = -rot * 18;
             ctx.stroke();
           }
           ctx.restore();

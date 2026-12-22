@@ -5553,16 +5553,45 @@ async function runM5aBattleSdSmoke(ctx: {
       'Quest 1011011 mounted in default SD mode with loaded player & enemy armatures'
     );
 
-    const mountDiag = (await ctx.mainWindow.webContents.executeJavaScript(
-      `window.__MAGIA_BATTLE_STAGE__.getDiagnostics()`
-    )) as {
+    const mountDiag = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const d = bs.getDiagnostics();
+      const deckEl = document.getElementById('battleBottomDeck');
+      const stageEl = document.getElementById('battleStageLayer');
+      const deckRect = deckEl ? deckEl.getBoundingClientRect() : null;
+      const stageRect = stageEl ? stageEl.getBoundingClientRect() : null;
+      const deckTopLogical =
+        deckRect && stageRect && stageRect.height > 0
+          ? ((deckRect.top - stageRect.top) / stageRect.height) * 576
+          : 0;
+      const discLabels = Array.from(document.querySelectorAll('#battleDiscRow .battle-disc-type-label')).map(
+        (el) => (el.textContent || '').trim()
+      );
+      return Object.assign({}, d, {
+        deckTopLogical: Math.round(deckTopLogical),
+        discLabels,
+        i18nLoaded: Boolean(bs.i18nExact && Object.keys(bs.i18nExact).length > 10000),
+      });
+    })()`)) as {
       stageMode: string;
       sdLoadedCount: number;
       sdFallbackCount: number;
       armatureFramesRendered: number;
       renderedEnemyCards: number;
       renderedPlayerCards: number;
+      deckTopLogical: number;
+      discLabels: string[];
+      i18nLoaded: boolean;
     };
+    if (mountDiag.deckTopLogical < 360) {
+      throw new Error(`SD bottom deck floated too high (logical top=${mountDiag.deckTopLogical} < 360)`);
+    }
+    if (mountDiag.discLabels.some((l) => l === 'Attack' || !l)) {
+      throw new Error(`Invalid disc type label detected: ${JSON.stringify(mountDiag.discLabels)}`);
+    }
+    if (!mountDiag.i18nLoaded) {
+      throw new Error('Native battle engine_i18n.tsv dictionary failed to load in renderer');
+    }
     checks.sdMount = {
       questId: startInfo.questId,
       stageMode: mountDiag.stageMode,
@@ -5571,6 +5600,9 @@ async function runM5aBattleSdSmoke(ctx: {
       armatureFramesRendered: mountDiag.armatureFramesRendered,
       renderedEnemyCards: mountDiag.renderedEnemyCards,
       renderedPlayerCards: mountDiag.renderedPlayerCards,
+      deckTopLogical: mountDiag.deckTopLogical,
+      discLabels: mountDiag.discLabels,
+      i18nLoaded: mountDiag.i18nLoaded,
     };
 
     // 2. Select 3 real discs manually & complete Turn 1 (2x speed so frame events & VFX fire naturally)
@@ -5614,11 +5646,16 @@ async function runM5aBattleSdSmoke(ctx: {
           });
         }
       }
+      const mediaDiag =
+        window.__MAGIA_MEDIA_RUNTIME__ && typeof window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics === 'function'
+          ? window.__MAGIA_MEDIA_RUNTIME__.getDiagnostics()
+          : null;
       return {
         totalTurn: d.totalTurn,
         frameEventsProcessed: d.frameEventsProcessed,
         vfxTriggeredCount: d.vfxTriggeredCount,
         armatureFramesRendered: d.armatureFramesRendered,
+        voicePlays: mediaDiag ? mediaDiag.voicePlays : -1,
         unitCountChecked: allUnits.length,
         mismatches,
       };
@@ -5627,6 +5664,7 @@ async function runM5aBattleSdSmoke(ctx: {
       frameEventsProcessed: number;
       vfxTriggeredCount: number;
       armatureFramesRendered: number;
+      voicePlays: number;
       unitCountChecked: number;
       mismatches: unknown[];
     };
@@ -5634,9 +5672,10 @@ async function runM5aBattleSdSmoke(ctx: {
     if (
       turn1Check.frameEventsProcessed <= 0 ||
       turn1Check.vfxTriggeredCount <= 0 ||
-      turn1Check.mismatches.length > 0
+      turn1Check.mismatches.length > 0 ||
+      (turn1Check.voicePlays >= 0 && turn1Check.voicePlays <= 0)
     ) {
-      throw new Error(`M5.1 Turn 1 frame-event/VFX/shadow sync failed: ${JSON.stringify(turn1Check)}`);
+      throw new Error(`M5.1 Turn 1 frame-event/VFX/voice/shadow sync failed: ${JSON.stringify(turn1Check)}`);
     }
     checks.turn1Sync = turn1Check;
 

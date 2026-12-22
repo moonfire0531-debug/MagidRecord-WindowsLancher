@@ -296,6 +296,21 @@ export async function startDesktopAssetServer(
             res.end(body);
             return;
           }
+          // P2-3: Fallback `/_launcher/vendor/font.ttf` to VFS font to eliminate launcher 404 noise
+          if (rel.toLowerCase() === 'font.ttf') {
+            const fallbackFont =
+              options.resolver.resolveMagica('/fonts/TTZhiHeiGB3-W4.ttf') ||
+              options.resolver.resolveMagica('/fonts/mbm_20160902.ttf');
+            if (fallbackFont && fallbackFont.status === 200 && fallbackFont.body.length > 0) {
+              res.writeHead(200, {
+                'Content-Type': 'font/ttf',
+                'Content-Length': fallbackFont.body.length,
+                'Cache-Control': 'public, max-age=86400',
+              });
+              res.end(fallbackFont.body);
+              return;
+            }
+          }
           sendJson(res, 404, { errorCode: 'launcher_vendor_not_found', pathname });
           return;
         }

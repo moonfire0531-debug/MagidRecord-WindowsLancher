@@ -2275,6 +2275,56 @@
       }, 40);
     }
 
+    _stopWeeklyQuestOrbit() {
+      if (!this.stageDisplayFx) return;
+      const existing = this.stageDisplayFx.querySelector('.stage-weekly-orbit');
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+      if (!this.displaySdState.active && !this.stageDisplayFx.querySelector('.stage-weekly-orbit')) {
+        this.stageDisplayFx.classList.add('hidden');
+      }
+    }
+
+    _mountWeeklyQuestOrbit(rawItems) {
+      if (!this.stageDisplayFx) return;
+      this._stopWeeklyQuestOrbit();
+      const paths = (Array.isArray(rawItems) ? rawItems : [])
+        .map((p) => String(p || '').trim().replace(/^\/+/, ''))
+        .filter((p) => /\.(png|jpg|jpeg|webp)$/i.test(p))
+        .slice(0, 8);
+      if (paths.length === 0) return;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'stage-weekly-orbit';
+      const ring = document.createElement('div');
+      ring.className = 'stage-weekly-orbit-ring';
+      const count = paths.length;
+      const radiusX = 76;
+      const radiusY = 66;
+      paths.forEach((rel, idx) => {
+        const angle = (idx / count) * Math.PI * 2 - Math.PI / 2;
+        const x = Math.cos(angle) * radiusX;
+        const y = Math.sin(angle) * radiusY;
+        const item = document.createElement('div');
+        item.className = 'stage-weekly-orbit-item';
+        item.style.left = `${(110 + x).toFixed(1)}px`;
+        item.style.top = `${(110 + y).toFixed(1)}px`;
+        item.style.animationDelay = `${(idx * -0.45).toFixed(2)}s`;
+        const img = document.createElement('img');
+        img.src = `/magica/${rel}`;
+        img.alt = '';
+        img.onerror = () => {
+          item.style.display = 'none';
+        };
+        item.appendChild(img);
+        ring.appendChild(item);
+      });
+      wrap.appendChild(ring);
+      this.stageDisplayFx.appendChild(wrap);
+      this.stageDisplayFx.classList.remove('hidden');
+    }
+
     _stopDisplaySdPreview() {
       const st = this.displaySdState;
       st.seq += 1;
@@ -2295,7 +2345,7 @@
       }
       this.diagnostics.displayMiniActive = false;
       this.diagnostics.displayMiniLoadedCount = 0;
-      if (this.stageDisplayFx) {
+      if (this.stageDisplayFx && !this.stageDisplayFx.querySelector('.stage-weekly-orbit')) {
         this.stageDisplayFx.classList.add('hidden');
       }
     }
@@ -2446,7 +2496,11 @@
         else setTimeout(() => callbacks?.emitNoArg('nativeCallback', 0), Math.min(fadeMs, 400));
         return;
       }
-      if (code === 431 || code === 433 || code === 601 || code === 611 || code === 621) {
+      if (code === 611) {
+        this._stopWeeklyQuestOrbit();
+        return;
+      }
+      if (code === 431 || code === 433 || code === 601 || code === 621) {
         // Cascading stop & clean loop teardown (zero leaks)
         this.miniCharMotion = 'wait';
         if (code === 431 && this.mediaRuntime) this.mediaRuntime.stopSurround();
@@ -2461,13 +2515,19 @@
         callbacks?.emitNoArg('nativeCallback', 10);
         return;
       }
-      if (code === 600 || code === 610 || code === 620) {
+      if (code === 610) {
+        // DISPLAY_PLAY_WEEKLY_QUEST_TOP: 6 floating rotating drop icons on EventQuest left pane
+        this._mountWeeklyQuestOrbit(payloadObj);
+        return;
+      }
+      if (code === 600 || code === 620) {
+        // 600 = DISPLAY_PLAY_FORMATION (player), 620 = DISPLAY_PLAY_FORMATION_ENEMY (enemy)
         const items = this._extractFormationItems(payloadObj);
         if (items.length > 0) {
           void this._mountDisplayMiniItems(items, {
             invertY: false,
-            side: code === 610 ? 'enemy' : 'player',
-            useFormationGrid: code === 600 || code === 610,
+            side: code === 620 ? 'enemy' : 'player',
+            useFormationGrid: true,
           });
         }
         return;

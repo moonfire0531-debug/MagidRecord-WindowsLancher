@@ -1032,9 +1032,106 @@ test('PROTECT (0x2000) redirects hit to protector and blocks protector from trig
 // 17. Battle mission Japanese -> Chinese fallback table (1.8.1 MagiaLegacy)
 // ---------------------------------------------------------------------------
 test('translateBattleMissionDescription translates known JP missions and preserves unknown text', () => {
+  assert.equal(translateBattleMissionDescription('一人も倒れずにクリア'), '无人退场下通关');
+  assert.equal(translateBattleMissionDescription('コンティニュー無しでクリア'), '不使用续关下通关');
   assert.equal(translateBattleMissionDescription('10ターン以内クリア'), '10回合内通关');
   assert.equal(translateBattleMissionDescription('マギアを1回発動'), '发动1次Magia');
   assert.equal(translateBattleMissionDescription('合計残HPが50％以上でクリア'), '总计剩余HP在50 ％以上通关');
   assert.equal(translateBattleMissionDescription('環 いろはを含めてクリア'), '包含环彩羽通关');
   assert.equal(translateBattleMissionDescription('自定义未收录任务'), '自定义未收录任务');
+});
+
+// ---------------------------------------------------------------------------
+// 18. Official Donor-Disc Connect (`connectDonorDisc`), Puella intersection & IndicateArts
+// ---------------------------------------------------------------------------
+test('connectDonorDisc transfers donor disc to receiver without requiring receiver hand disc & triggers Puella intersection', () => {
+  const eng = new BattleEngine(
+    makeMinimalBattle({
+      artList: [
+        { artId: 101, code: 'BUFF', sub: 'ATTACK', target: 'CONNECT', effect: 500, turn: 1 },
+        { artId: 102, code: 'CONDITION_GOOD', sub: 'CRITICAL', target: 'SELF', rate: 1000, turn: 2 },
+      ],
+      connectList: [
+        { connectId: 501, name: 'TestConnect', artList: [101] },
+      ],
+      memoriaList: [
+        { memoriaId: 601, type: 'ABILITY', name: 'GuaranteedCrit', artList: [102] },
+      ],
+      playerList: [
+        {
+          cardId: 10015,
+          charId: 1001,
+          align: 'LIGHT',
+          hp: 20000,
+          attack: 4000,
+          defence: 1000,
+          pos: 5,
+          leader: true,
+          connectId: 501,
+          discType1: 'MPUP',
+          discType2: 'MPUP',
+          discType3: 'MPUP',
+          discType4: 'MPUP',
+          discType5: 'MPUP',
+        },
+        {
+          cardId: 10025,
+          charId: 1002,
+          align: 'WATER',
+          hp: 20000,
+          attack: 4500,
+          defence: 1000,
+          pos: 2,
+          memoriaList: [601],
+          discType1: 'CHARGE',
+          discType2: 'CHARGE',
+          discType3: 'CHARGE',
+          discType4: 'CHARGE',
+          discType5: 'CHARGE',
+        },
+      ],
+      waveList: [
+        {
+          enemyList: [
+            { cardId: 9001, align: 'VOID', hp: 80000, attack: 1000, defence: 0, pos: 5 },
+          ],
+        },
+      ],
+    }),
+    { seed: 777 }
+  );
+
+  const donor = eng.model.playerCamp.getUnitByPos(5);
+  const receiver = eng.model.playerCamp.getUnitByPos(2);
+  donor.cp = 3;
+
+  // Force hand to have 3 donor discs (receiver has ZERO discs in hand!)
+  const hand = eng.getHand();
+  for (let i = 0; i < 3; i++) {
+    hand[i].ownerUniqueId = donor.uniqueId;
+    hand[i].ownerPos = donor.pos;
+    hand[i].discType = 6; // ACCELE
+  }
+
+  // Select 2 donor normal discs + 1 donor disc dragged onto receiver -> Puella Combo via {actor, connectDonor} intersection!
+  assert.equal(eng.selectDisc(hand[0].discId, 5), true);
+  assert.equal(eng.selectDisc(hand[1].discId, 5), true);
+  assert.equal(eng.connectDonorDisc(hand[2].discId, receiver.pos, 5), true);
+
+  const reports = eng.commitPlayerActions();
+  const playerRep = reports[0];
+  assert.equal(playerRep.combo.isPuella, true, '2 donor discs + 1 donor->receiver Connect disc must trigger Puella Combo');
+  assert.equal(playerRep.combo.sameColor, 'ACCELE');
+
+  // Verify CONNECT ticket preceded receiver's ATTACK ticket & donor CP reset to 0
+  const connectIdx = playerRep.tickets.findIndex((t) => t.ticketType === TicketType.CONNECT);
+  assert.ok(connectIdx >= 0, 'CONNECT ticket must be emitted');
+  const receiverAtk = playerRep.tickets[connectIdx + 1];
+  assert.equal(receiverAtk.actionResult.actorUniqueId, receiver.uniqueId, 'Receiver must execute donor dragged disc');
+  assert.equal(donor.cp, 0, 'Donor CP resets to 0 after Connect');
+
+  // Verify QbUiCutin indicateArts were populated (Combo=10, Passive/Crit=1/3)
+  const allIndicates = playerRep.tickets.flatMap((t) => t.actionResult.indicateArts || []);
+  assert.ok(allIndicates.some((x) => x.indicateType === 10), 'IndicateType 10 (Combo) must be recorded');
+  assert.ok(allIndicates.some((x) => x.indicateType === 3), 'IndicateType 3 (Crit) must be recorded on receiver');
 });

@@ -338,9 +338,24 @@
       void stageRuntime.handleL2dCommand(code, payload, callbacks);
     },
     topSceneCommand(code, payload, callbacks) {
+      // Prevent TopPage intro/BGM from firing over an active battle or resumed battle session
+      if (battleStage.active && code !== 202) {
+        return;
+      }
       void stageRuntime.handleTopSceneCommand(code, payload, callbacks);
     },
+    stopNonBattleStage() {
+      try {
+        void stageRuntime.handleTopSceneCommand(202, null, null);
+        stageRuntime.handleDisplayCommand(611, '', null, null);
+        stageRuntime.handleDisplayCommand(601, '', null, null);
+      } catch {}
+    },
     audioCommand(code, payloadRaw, callbacks) {
+      // Ignore stray non-battle TopPage BGM/Voice commands while battle stage owns audio
+      if (battleStage.active && (code === 100 || code === 120)) {
+        return;
+      }
       mediaRuntime.handleAudioCommand(code, payloadRaw, callbacks);
     },
     movieCommand(code, payloadRaw, onFinish) {

@@ -31,7 +31,7 @@ import {
 } from './art-system';
 import type { BattleCamp, BattleModel, BattleUnit } from './model';
 import type { Prng } from './prng';
-import type { ParsedArtBase } from './types';
+import type { BattleIndicateArtRecord, ParsedArtBase } from './types';
 
 export interface NormalAttackTargetResolution {
   primaryTarget: BattleUnit;
@@ -182,7 +182,8 @@ export class TargetResolver {
     attacker: BattleUnit,
     discType: DiscType,
     preferredTargetPos: number | null | undefined,
-    isCounterOrPursue: boolean
+    isCounterOrPursue: boolean,
+    onIndicate?: (rec: BattleIndicateArtRecord) => void
   ): NormalAttackTargetResolution | null {
     const opponentCamp = this.model.getOpponentCamp(attacker.side);
     let primary = this.resolvePrimaryTarget(opponentCamp, preferredTargetPos);
@@ -193,6 +194,15 @@ export class TargetResolver {
       provokeUnit = this.checkProvoke(attacker, opponentCamp, primary);
       if (provokeUnit) {
         primary = provokeUnit;
+        if (onIndicate) {
+          onIndicate({
+            indicateType: 2,
+            unitUniqueId: provokeUnit.uniqueId,
+            artUnitId: 0,
+            artUnitName: '挑衅',
+            artUnitIcon: 0,
+          });
+        }
       }
     }
 
@@ -247,6 +257,15 @@ export class TargetResolver {
         );
         if (avoidMatch && ignoreAvoidRank < avoidMatch.artBase.param) {
           evaded = true;
+          if (onIndicate) {
+            onIndicate({
+              indicateType: 4,
+              unitUniqueId: body.uniqueId,
+              artUnitId: avoidMatch.artUnit.id,
+              artUnitName: avoidMatch.artUnit.name || '回避',
+              artUnitIcon: avoidMatch.artUnit.icon,
+            });
+          }
         }
       }
       bodyOutcome.set(body.uniqueId, { isMiss: false, isEvade: evaded });
@@ -290,6 +309,15 @@ export class TargetResolver {
         if (protectResult) {
           protectUnit = protectResult.protector;
           protectedUnit = protectResult.victim;
+          if (onIndicate) {
+            onIndicate({
+              indicateType: 2,
+              unitUniqueId: protectUnit.uniqueId,
+              artUnitId: 0,
+              artUnitName: '援护',
+              artUnitIcon: 0,
+            });
+          }
           for (const e of hitEntries) {
             if (e.bodyUnit.uniqueId === protectedUnit.uniqueId) {
               e.isProtected = true;
