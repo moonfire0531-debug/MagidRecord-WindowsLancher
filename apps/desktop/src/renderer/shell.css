@@ -1901,6 +1901,175 @@ body.battle-active #desktopBar .controls input {
   background: rgba(172, 42, 64, 0.95);
 }
 
+/* Stage 2A SD Armature Battlefield (1024x576 Canvas + Anchored Unit HUD Overlay) */
+.battle-sd-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.battle-sd-canvas {
+  position: absolute;
+  inset: 0;
+  width: 1024px;
+  height: 576px;
+  display: block;
+  pointer-events: none;
+}
+
+.battle-sd-hud-layer {
+  position: absolute;
+  inset: 0;
+  width: 1024px;
+  height: 576px;
+  pointer-events: none;
+}
+
+.battle-sd-unit-hud {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  width: 122px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.battle-sd-unit-hud.boss-multi {
+  width: 168px;
+}
+
+.battle-sd-unit-hud.is-dead {
+  opacity: 0.16;
+  filter: grayscale(1);
+}
+
+.battle-sd-hitbox {
+  position: relative;
+  width: 92px;
+  height: 108px;
+  border-radius: 14px;
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  transition: box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+.battle-sd-unit-hud.boss-multi .battle-sd-hitbox {
+  width: 158px;
+  height: 126px;
+}
+
+.battle-sd-unit-hud.is-locked .battle-sd-hitbox {
+  box-shadow: inset 0 0 0 2px rgba(255, 77, 109, 0.85), 0 0 14px rgba(255, 77, 109, 0.45);
+  background: rgba(255, 77, 109, 0.08);
+}
+
+.battle-sd-unit-hud.is-acting .battle-sd-hitbox {
+  box-shadow: inset 0 0 0 2px rgba(255, 226, 122, 0.85), 0 0 14px rgba(255, 226, 122, 0.45);
+}
+
+.battle-sd-unit-hud.connect-drop-ready .battle-sd-hitbox {
+  box-shadow: inset 0 0 0 2px #ffdd66, 0 0 16px rgba(255, 221, 102, 0.72);
+  background: rgba(255, 221, 102, 0.12);
+}
+
+.battle-sd-unit-hud.connect-drop-hover .battle-sd-hitbox {
+  box-shadow: inset 0 0 0 2.5px #7df9ff, 0 0 22px rgba(125, 249, 255, 0.9);
+  background: rgba(125, 249, 255, 0.18);
+}
+
+.battle-sd-fallback-badge {
+  position: absolute;
+  inset: 14px 12px 6px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(235, 200, 134, 0.55);
+  background: linear-gradient(180deg, rgba(31, 21, 48, 0.88) 0%, rgba(18, 12, 30, 0.92) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.battle-sd-fallback-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.battle-sd-bar-plate {
+  width: 100%;
+  padding: 3px 5px 4px;
+  border-radius: 6px;
+  border: 1px solid rgba(232, 200, 134, 0.36);
+  background: rgba(16, 10, 28, 0.86);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.battle-sd-unit-hud.side-enemy .battle-sd-bar-plate {
+  border-color: rgba(255, 118, 138, 0.45);
+}
+
+.battle-sd-unit-hud.side-player .battle-sd-bar-plate {
+  border-color: rgba(114, 186, 255, 0.48);
+}
+
+.battle-sd-unit-hud.is-locked .battle-sd-bar-plate {
+  border-color: #ff4d6d;
+  box-shadow: 0 0 10px rgba(255, 77, 109, 0.55);
+}
+
+.battle-sd-plate-head {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.battle-sd-align-dot {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  color: #fff;
+}
+
+.battle-sd-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff7e8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.battle-sd-bar-val {
+  flex: 0 0 auto;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #e9dff4;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Main Tactical Arena (Left Enemy 3x3 + Center Divider + Right Player 3x3) */
 .battle-arena {
   position: relative;

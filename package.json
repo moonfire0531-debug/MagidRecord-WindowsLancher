@@ -21,6 +21,7 @@
     "smoke-m3": "pnpm --filter @magia/desktop smoke-m3",
     "smoke-m4a": "pnpm --filter @magia/desktop smoke-m4a",
     "smoke-m4b": "pnpm --filter @magia/desktop smoke-m4b",
+    "smoke-m5a": "pnpm --filter @magia/desktop smoke-m5a",
     "smoke-diag": "pnpm --filter @magia/desktop smoke-diag",
     "verify-battle": "node tools/verify-battle-contract.mjs"
   },

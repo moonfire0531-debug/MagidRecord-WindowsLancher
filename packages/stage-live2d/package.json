@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test tests/stage-live2d.test.cjs tests/emotion-board.test.cjs"
+    "test": "node --test tests/stage-live2d.test.cjs tests/emotion-board.test.cjs tests/armature-core.test.cjs"
   },
   "dependencies": {
     "pixi-live2d-display": "^0.4.0",

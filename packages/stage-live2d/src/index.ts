@@ -6,3 +6,7 @@ export * from './particle-plist';
 export * from './bg-resolver';
 export * from './light-scenes';
 export * from './emotion-board';
+export * from './armature-core';
+export * from './frame-event-interpreter';
+export * from './vfxj-parser';
+export * from './battle-presentation-math';

@@ -82,6 +82,27 @@
     C_COMBO_PLUS: 'Charge+层',
   };
 
+  // Exact 287 SeNumberTable entries supported by magireco.acb (avoids 404 console noise for unknown SE IDs)
+  const KNOWN_BATTLE_SE_SET = new Set([
+    1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1101, 1102, 1103, 1104, 1105, 1106, 1111, 1121, 1122,
+    1131, 1132, 1133, 1134, 1135, 1136, 1201, 1202, 1203, 1204, 1205, 1206, 1301, 1305, 1306, 1307, 1501,
+    1502, 1503, 1504, 1601, 1602, 1603, 1604, 1606, 1607, 1701, 1702, 1703, 2001, 2002, 2003, 2004, 2005,
+    2006, 2008, 2010, 2011, 2012, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 3001, 3002,
+    3003, 3004, 3005, 3006, 3007, 3008, 3101, 3102, 3103, 3201, 3202, 3203, 3204, 3205, 3206, 3207, 3208,
+    3209, 3210, 3211, 3212, 3213, 3214, 3215, 3220, 3221, 3222, 3223, 4000, 4001, 4002, 4003, 4004, 4005,
+    4006, 4007, 4008, 4009, 4010, 4011, 4012, 4013, 4014, 4015, 4016, 4017, 4018, 4019, 4020, 4021, 4022,
+    4024, 4025, 4026, 4027, 4028, 4050, 4051, 4052, 4053, 4054, 4055, 4056, 4057, 4058, 4059, 4060, 4061,
+    4062, 4063, 4064, 4065, 4066, 4067, 4068, 4069, 4070, 4071, 4072, 4073, 4074, 4141, 5000, 5001, 5002,
+    5003, 5004, 5005, 5006, 5007, 5008, 5009, 5010, 5011, 5012, 5013, 5014, 5015, 5016, 5017, 5018, 5019,
+    5050, 5051, 5100, 5101, 6000, 6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6011, 6012,
+    6013, 6014, 6015, 6016, 6017, 6050, 6051, 6052, 6053, 6054, 6055, 6056, 6057, 6058, 6059, 6060, 6061,
+    6062, 6063, 6064, 6065, 6066, 6067, 6068, 6069, 6070, 6071, 6072, 6073, 6074, 6075, 6076, 6077, 6078,
+    6079, 6080, 6100, 6101, 6102, 6103, 6104, 6105, 6106, 6107, 6108, 6109, 6110, 6111, 6112, 6113, 6114,
+    6115, 6116, 6117, 6118, 6119, 6120, 6121, 6150, 6151, 6152, 6200, 6252, 6253, 6254, 6255, 6256, 6257,
+    6258, 6259, 6260, 6261, 7101, 7103, 7106, 7107, 7108, 7201, 7203, 7204, 7205, 7208, 7209, 7210, 7211,
+    7212, 7213, 7214, 7215, 7216, 7217, 7218, 7219, 7222, 7224, 7226, 8000, 8001, 8002,
+  ]);
+
   function getBattleApi() {
     const api = root.MagiaBattleEngine;
     if (!api || !api.BattleEngine) {
@@ -192,9 +213,33 @@
       // Mirror scripted battle state (1005)
       this.mirrorState = null;
 
+      // Stage 2A SD Armature & VFX state (M5.1)
+      const persistedCfg =
+        root.MagiaDesktop && typeof root.MagiaDesktop.getBattleStageConfig === 'function'
+          ? root.MagiaDesktop.getBattleStageConfig()
+          : { battleStageMode: 'sd' };
+      this.stageMode = persistedCfg && persistedCfg.battleStageMode === 'card' ? 'card' : 'sd';
+      this.battleClock =
+        root.MagiaArmatureCore && typeof root.MagiaArmatureCore.BattleClock === 'function'
+          ? new root.MagiaArmatureCore.BattleClock()
+          : null;
+      this.vfxPlayer =
+        typeof root.ProceduralBattleVfxPlayer === 'function'
+          ? new root.ProceduralBattleVfxPlayer()
+          : null;
+      this.armatureRenderer = null;
+      this.frameEventInterpreter = null;
+      this.sdLoadedUids = new Set();
+      this.sdFallbackUids = new Set();
+      this.activeTicketPlayback = null;
+      this._rafId = 0;
+      this._watchdogTimer = 0;
+      this._lastTickMs = 0;
+
       this.diagnostics = {
         active: false,
         mode: null,
+        stageMode: this.stageMode,
         questId: null,
         waveIndex: 0,
         totalWaves: 0,
@@ -212,9 +257,15 @@
         continueModalOpen: false,
         sessionsStarted: 0,
         ticketsPlayed: 0,
+        sdLoadedCount: 0,
+        sdFallbackCount: 0,
+        armatureFramesRendered: 0,
+        frameEventsProcessed: 0,
+        vfxTriggeredCount: 0,
       };
 
       this._buildDom();
+      this._initStage2ARuntime();
       this._bindGlobalEvents();
     }
 
@@ -239,12 +290,17 @@
         '  </div>' +
         '  <div class="battle-top-right">' +
         '    <button id="battleSkipPrologueBtn" type="button" class="battle-ctrl-btn danger hidden">跳过序章战斗</button>' +
+        '    <button id="battleViewToggleBtn" type="button" class="battle-ctrl-btn" title="切换 SD 骨骼 / 精简卡片视图 (V)">SD 骨骼</button>' +
         '    <button id="battleSkillDrawerBtn" type="button" class="battle-ctrl-btn">主动技能</button>' +
         '    <button id="battleAutoBtn" type="button" class="battle-ctrl-btn" title="切换自动战斗 (A / Space)">AUTO</button>' +
         '    <button id="battleSpeedBtn" type="button" class="battle-ctrl-btn" title="切换倍速 (S)">1x</button>' +
         '    <button id="battlePauseBtn" type="button" class="battle-ctrl-btn" title="暂停 / 任务 / 撤退 (Esc)">暂停</button>' +
         '  </div>' +
         '</header>' +
+        '<section id="battleSdStage" class="battle-sd-stage">' +
+        '  <canvas id="battleSdCanvas" class="battle-sd-canvas" width="1024" height="576"></canvas>' +
+        '  <div id="battleSdHudLayer" class="battle-sd-hud-layer"></div>' +
+        '</section>' +
         '<section id="battleArenaEl" class="battle-arena">' +
         '  <div class="battle-camp-panel">' +
         '    <div class="battle-camp-header"><span class="camp-label enemy">ENEMY · 敌方九宫格</span><span id="battleEnemyCountLabel"></span></div>' +
@@ -288,10 +344,14 @@
         chargePill: this.rootEl.querySelector('#battleChargePill'),
         modePill: this.rootEl.querySelector('#battleModePill'),
         skipPrologueBtn: this.rootEl.querySelector('#battleSkipPrologueBtn'),
+        viewToggleBtn: this.rootEl.querySelector('#battleViewToggleBtn'),
         skillDrawerBtn: this.rootEl.querySelector('#battleSkillDrawerBtn'),
         autoBtn: this.rootEl.querySelector('#battleAutoBtn'),
         speedBtn: this.rootEl.querySelector('#battleSpeedBtn'),
         pauseBtn: this.rootEl.querySelector('#battlePauseBtn'),
+        sdStage: this.rootEl.querySelector('#battleSdStage'),
+        sdCanvas: this.rootEl.querySelector('#battleSdCanvas'),
+        sdHudLayer: this.rootEl.querySelector('#battleSdHudLayer'),
         arena: this.rootEl.querySelector('#battleArenaEl'),
         enemyGrid: this.rootEl.querySelector('#battleEnemyGrid'),
         playerGrid: this.rootEl.querySelector('#battlePlayerGrid'),
@@ -317,6 +377,7 @@
       this.els.autoBtn.addEventListener('click', () => this.toggleAuto());
       this.els.speedBtn.addEventListener('click', () => this.cycleSpeed());
       this.els.pauseBtn.addEventListener('click', () => this.togglePauseModal());
+      this.els.viewToggleBtn.addEventListener('click', () => this.toggleStageMode());
       this.els.skillDrawerBtn.addEventListener('click', () => this.toggleSkillDrawer());
       this.els.skillDrawerCloseBtn.addEventListener('click', () => this.closeSkillDrawer());
       this.els.undoBtn.addEventListener('click', () => this.cancelLastDisc());
@@ -375,6 +436,11 @@
           this.cycleSpeed();
           return;
         }
+        if (e.key === 'v' || e.key === 'V') {
+          e.preventDefault();
+          this.toggleStageMode();
+          return;
+        }
         if (e.key === 'Backspace') {
           e.preventDefault();
           this.cancelLastDisc();
@@ -389,11 +455,653 @@
     }
 
     // =========================================================================
+    // Stage 2A Runtime: BattleClock, ArmatureRenderer, FrameEventInterpreter & SD/Card Mode
+    // =========================================================================
+
+    _initStage2ARuntime() {
+      const core = root.MagiaArmatureCore;
+      if (typeof root.BattleArmatureRenderer === 'function' && this.els && this.els.sdCanvas) {
+        this.armatureRenderer = new root.BattleArmatureRenderer({
+          canvas: this.els.sdCanvas,
+          vfxPlayer: this.vfxPlayer,
+          onFrameEvent: (evt, av, boneName, frameIndex) => {
+            this._handleArmatureFrameEvent(evt, av, boneName, frameIndex);
+          },
+        });
+      }
+      if (core && typeof core.FrameEventInterpreter === 'function') {
+        this.frameEventInterpreter = new core.FrameEventInterpreter({
+          onSe: (cmd) => {
+            if (cmd.seId && KNOWN_BATTLE_SE_SET.has(cmd.seId)) {
+              this._playSeSafe(String(cmd.seId));
+            }
+          },
+          onBgm: (cmd) => {
+            if (
+              cmd.name &&
+              this.mediaRuntime &&
+              typeof this.mediaRuntime.playBgm === 'function' &&
+              root.MagiaDesktop &&
+              root.MagiaDesktop.assetExists([`resource/sound_native/bgm/${cmd.name}.hca`])
+            ) {
+              void this.mediaRuntime.playBgm(cmd.name);
+            }
+          },
+          onJingle: (cmd) => {
+            if (
+              cmd.name &&
+              this.mediaRuntime &&
+              typeof this.mediaRuntime.playJingle === 'function' &&
+              root.MagiaDesktop &&
+              root.MagiaDesktop.assetExists([`resource/sound_native/jingle/${cmd.name}.hca`])
+            ) {
+              void this.mediaRuntime.playJingle(cmd.name);
+            }
+          },
+          onSurround: (cmd) => {
+            if (
+              cmd.name &&
+              this.mediaRuntime &&
+              typeof this.mediaRuntime.playSurround === 'function' &&
+              root.MagiaDesktop &&
+              root.MagiaDesktop.assetExists([
+                `resource/sound_native/surround/${cmd.name}.hca`,
+                `resource/sound_native/surround/${cmd.name}_hca.hca`,
+              ])
+            ) {
+              void this.mediaRuntime.playSurround(cmd.name, false);
+            }
+          },
+          onVoice: (cmd, ctx) => {
+            const av = ctx && ctx.avatar;
+            if (!av || !cmd.voiceId || !this.mediaRuntime || typeof this.mediaRuntime.playVoice !== 'function') return;
+            const unit = this._findUnitByUniqueId(av.uniqueId);
+            if (!unit || !unit.charId) return;
+            const pad = String(cmd.voiceId).padStart(2, '0');
+            const vName = `vo_char_${unit.charId}_00_${pad}`;
+            if (root.MagiaDesktop && root.MagiaDesktop.hasVoice && root.MagiaDesktop.hasVoice(vName)) {
+              void this.mediaRuntime.playVoice(vName);
+            }
+          },
+          onShake: (cmd) => {
+            if (this.armatureRenderer) {
+              this.armatureRenderer.triggerShake(cmd.cmd, cmd.frames || 10, cmd.amplitude || 18);
+            }
+          },
+          onFade: (cmd) => {
+            if (this.armatureRenderer && cmd.color) {
+              this.armatureRenderer.triggerFade(
+                cmd.color.r,
+                cmd.color.g,
+                cmd.color.b,
+                cmd.fadeDirection || 'out',
+                cmd.frames || 15,
+                cmd.fadeOpacity || 75
+              );
+            }
+          },
+          onSlow: (cmd) => {
+            if (this.battleClock) {
+              this.battleClock.pushSlow(cmd.frames || 20, cmd.percent || 50);
+            }
+          },
+          onSlowCancel: () => {
+            if (this.battleClock) {
+              this.battleClock.cancelSlow();
+            }
+          },
+          onZoom: (cmd, ctx) => {
+            if (!this.armatureRenderer) return;
+            const dur = Math.max(0.08, cmd.durationSec || 0.25);
+            if (cmd.cmd === 'zoomSelfCancel' || cmd.cmd === 'zoomUnitCancel') {
+              this.armatureRenderer.resetCamera(dur, cmd.easeOff);
+              return;
+            }
+            const scale = Math.max(0.85, Math.min(1.65, (cmd.scalePct || 135) / 100));
+            const av = ctx && ctx.avatar;
+            if (cmd.cmd === 'zoomSelf' && av) {
+              this.armatureRenderer.moveCamera(av.worldX * 0.45, av.worldY * 0.45, scale, dur, cmd.easeOff);
+            } else if (cmd.cmd === 'zoomTarget') {
+              const targetPos = this._resolvePrimaryHitWorldPos();
+              if (targetPos) {
+                this.armatureRenderer.moveCamera(targetPos.x * 0.45, targetPos.y * 0.45, scale, dur, cmd.easeOff);
+              }
+            } else if (av) {
+              this.armatureRenderer.moveCamera(av.worldX * 0.35, av.worldY * 0.35, scale, dur, cmd.easeOff);
+            }
+          },
+          onCameraShift: (cmd) => {
+            if (!this.armatureRenderer) return;
+            const dur = Math.max(0.08, cmd.durationSec || 0.25);
+            const dir = cmd.direction === 1 ? 1 : -1;
+            const mult = Math.min(4, Math.max(1, cmd.multiplier || 1));
+            if (cmd.cmd === 'pan') {
+              this.armatureRenderer.shiftCamera(dir * 28 * mult, 0, dur);
+            } else {
+              this.armatureRenderer.shiftCamera(0, dir * 18 * mult, dur);
+            }
+          },
+          onMoveTarget: (cmd, ctx) => {
+            const av = ctx && ctx.avatar;
+            if (!av || !this.armatureRenderer) return;
+            const targetPos = this._resolvePrimaryHitWorldPos();
+            if (!targetPos) return;
+            const offsetX = av.side === 'player' ? 112 : -112;
+            const dist = Math.abs(av.worldX - (targetPos.x + offsetX));
+            const dur = Math.max(0.12, 0.33 * (dist / 640));
+            this.armatureRenderer.moveAvatarTo(av.id, targetPos.x + offsetX, targetPos.y, dur, cmd.jump ? 150 : 0);
+          },
+          onJumpHome: (_cmd, ctx) => {
+            const av = ctx && ctx.avatar;
+            if (av && this.armatureRenderer) {
+              this.armatureRenderer.returnAvatarHome(av.id, true);
+            }
+          },
+          onVanish: (_cmd, ctx) => {
+            const av = ctx && ctx.avatar;
+            if (av) av.vanished = true;
+          },
+          onSilhouette: (cmd) => {
+            if (!this.armatureRenderer) return;
+            for (const av of this.armatureRenderer.avatars.values()) {
+              av.silhouette = !cmd.off;
+            }
+          },
+          onFreeze: (cmd) => {
+            if (this.armatureRenderer) {
+              this.armatureRenderer.frozenField = !cmd.off;
+            }
+          },
+          onChangeBg: (cmd) => {
+            if (!this.engine || !this.els || !this.els.bgImg) return;
+            const wave = this.engine.model.waves[this.engine.model.currentWaveIndex];
+            const list = wave && Array.isArray(wave.fieldList) ? wave.fieldList : [];
+            const slot = Number(cmd.bgSlot) || 0;
+            const bgId = list[slot] || (wave && wave.field);
+            if (bgId) {
+              this.els.bgImg.src = `/_battle/api/bg?name=${encodeURIComponent(String(bgId))}`;
+              this.els.bgImg.classList.remove('hidden');
+            }
+          },
+          onVfx: (cmd, ctx) => {
+            const av = ctx && ctx.avatar;
+            if (!this.vfxPlayer || !av) return;
+            if (cmd.vfxAction === 'stop' || cmd.vfxAction === 'finish') {
+              this.vfxPlayer.stopVfx(av, cmd.vfxKeyframe);
+            } else if (cmd.vfxKeyframe) {
+              this.vfxPlayer.playKeyframe(av, cmd.vfxKeyframe, av.align);
+            }
+          },
+          onPlayUnit: (cmd, ctx) => {
+            this._handleSpatialPlayEvent(cmd, ctx, false);
+          },
+          onPlayField: (cmd, ctx) => {
+            this._handleSpatialPlayEvent(cmd, ctx, true);
+          },
+          onAttack: (cmd, ctx) => {
+            this._handleAttackFrameEvent(cmd, ctx);
+          },
+        });
+      }
+      this._applyStageModeUi();
+    }
+
+    _handleArmatureFrameEvent(rawEvt, avatar, boneName, frameIndex) {
+      if (!this.frameEventInterpreter || !rawEvt) return;
+      this.frameEventInterpreter.dispatch(rawEvt, {
+        actorUniqueId: avatar ? avatar.uniqueId : 0,
+        avatar,
+        boneName,
+        frameIndex,
+      });
+      this.diagnostics.frameEventsProcessed = this.frameEventInterpreter.processedCount;
+      if (this.vfxPlayer) {
+        this.diagnostics.vfxTriggeredCount = this.vfxPlayer.triggeredCount;
+      }
+    }
+
+    _handleSpatialPlayEvent(cmd, ctx, isField) {
+      const av = ctx && ctx.avatar;
+      const core = root.MagiaArmatureCore;
+      if (!av || !core) return;
+      const targetSide = av.side === 'player' ? 'enemy' : 'player';
+      const pb = this.activeTicketPlayback;
+      const points = [];
+
+      if (pb && Array.isArray(pb.hits) && pb.hits.length > 0) {
+        const matched = this._filterHitsBySpatial(pb.hits, cmd.spatialMode || 'a', cmd.spatialIndex || 0);
+        const list = matched.length > 0 ? matched : pb.hits;
+        for (const hit of list) {
+          const tAv = this.armatureRenderer && this.armatureRenderer.getAvatar(hit.targetUniqueId);
+          if (tAv) {
+            points.push({ x: tAv.worldX, y: tAv.worldY });
+          } else if (hit.targetPos >= 1 && hit.targetPos <= 9) {
+            const gp = core.getGridWorldPos(targetSide, hit.targetPos);
+            points.push({ x: gp.worldX, y: gp.worldY });
+          }
+        }
+      }
+      if (points.length === 0) {
+        const gp = core.getGridWorldPos(targetSide, 5);
+        points.push({ x: gp.worldX, y: gp.worldY });
+      }
+
+      const seen = new Set();
+      for (const pt of points) {
+        const k = `${Math.round(pt.x)}:${Math.round(pt.y)}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const spawned =
+          cmd.clip && this.armatureRenderer
+            ? this.armatureRenderer.spawnSubClip(av.id, cmd.clip, pt.x, pt.y, {
+                zOrder: cmd.zOrder || (isField ? 20000000 : 30050),
+              })
+            : false;
+        if (!spawned && this.vfxPlayer) {
+          this.vfxPlayer.playNamedVfx(cmd.clip || cmd.raw, pt.x, -pt.y - 45, 'front', av.align);
+        }
+      }
+    }
+
+    _filterHitsBySpatial(hits, mode, idx) {
+      const core = root.MagiaArmatureCore;
+      if (!core || !Array.isArray(hits) || hits.length === 0) return [];
+      const m = String(mode || 'all').toLowerCase();
+      if (m === 'all' || m === 'a') return hits;
+      if (m === 'n') {
+        const item = hits[idx];
+        return item ? [item] : [];
+      }
+      if (m === 'f') {
+        const targetGx = idx % 3;
+        const targetGy = Math.floor(idx / 3);
+        return hits.filter((h) => {
+          const g = core.posToGridXY(h.targetPos || 5);
+          return g.gx === targetGx && g.gy === targetGy;
+        });
+      }
+      if (m === 'h' || m === 'hb') {
+        return hits.filter((h) => core.posToGridXY(h.targetPos || 5).gy === idx);
+      }
+      if (m === 'v' || m === 'vb') {
+        return hits.filter((h) => core.posToGridXY(h.targetPos || 5).gx === idx);
+      }
+      if (m === 's' || m === 'b') {
+        return hits.filter((h) => {
+          const g = core.posToGridXY(h.targetPos || 5);
+          return m === 's' ? g.gx + g.gy === idx : g.gx - g.gy + 2 === idx;
+        });
+      }
+      if (m === 'w' || m === 'r') {
+        const primary = hits[0];
+        if (!primary) return [];
+        if (idx === 0) return [primary];
+        const pCoord = core.posToGridXY(primary.targetPos || 5);
+        if (m === 'w') {
+          const ring = idx <= 1 ? core.GRID_RANGE_BIAS_TABLE_1 : core.GRID_RANGE_BIAS_TABLE_2;
+          return hits.filter((h) => {
+            const g = core.posToGridXY(h.targetPos || 5);
+            return ring.some(([dx, dy]) => pCoord.gx + dx === g.gx && pCoord.gy + dy === g.gy);
+          });
+        }
+        const table = idx <= 8 ? core.GRID_RANGE_BIAS_TABLE_1 : core.GRID_RANGE_BIAS_TABLE_2;
+        const entry = table[idx <= 8 ? idx - 1 : idx - 9];
+        if (!entry) return [];
+        return hits.filter((h) => {
+          const g = core.posToGridXY(h.targetPos || 5);
+          return pCoord.gx + entry[0] === g.gx && pCoord.gy + entry[1] === g.gy;
+        });
+      }
+      return hits;
+    }
+
+    _handleAttackFrameEvent(cmd, ctx) {
+      const pb = this.activeTicketPlayback;
+      if (!pb || !Array.isArray(pb.hits) || pb.hits.length === 0) return;
+
+      const mode = cmd.attackMode || 'all';
+      let matched = this._filterHitsBySpatial(pb.hits, mode, cmd.index || 0);
+      // Graceful fallback when enemy stands in a different column/row than the clip's spatial index
+      if (matched.length === 0 && mode !== 'all') {
+        const remaining = pb.hits.filter((_, i) => !pb.emittedHitIndices.has(i));
+        if (remaining.length > 0) {
+          matched = [remaining[0]];
+        }
+      }
+      if (matched.length === 0) return;
+
+      const av = ctx && ctx.avatar;
+      const hitRate = Math.max(0.1, Math.min(1.0, (cmd.hitRatePct || 100) / 100));
+
+      for (const hit of matched) {
+        const hitIdx = pb.hits.indexOf(hit);
+        const alreadyFull = pb.emittedHitIndices.has(hitIdx);
+        const targetUid = hit.targetUniqueId;
+        if (targetUid <= 0) continue;
+
+        this.hitUids.add(targetUid);
+        const tAv = this.armatureRenderer && this.armatureRenderer.getAvatar(targetUid);
+        if (tAv && !tAv.dead) {
+          if (!hit.isHeal && !hit.isMiss && !hit.isEvade && cmd.daOn !== false) {
+            this.armatureRenderer.playClip(tAv.id, 'damage', {
+              loop: false,
+              onComplete: () => this._restoreAvatarIdle(tAv.uniqueId),
+            });
+          } else if (hit.isHeal) {
+            this.armatureRenderer.playClip(tAv.id, 'reaction', {
+              loop: false,
+              onComplete: () => this._restoreAvatarIdle(tAv.uniqueId),
+            });
+          }
+          if (this.vfxPlayer && cmd.efOn !== false) {
+            this.vfxPlayer.playNamedVfx(
+              hit.isHeal ? 'resurrect' : 'hit',
+              tAv.worldX,
+              -tAv.worldY - 52,
+              'front',
+              av ? av.align : tAv.align
+            );
+          }
+        }
+
+        // Incremental segmented shadow HP update (always clamped to authoritative gaugeHp)
+        if (!alreadyFull) {
+          const curShadow = this.shadowByUid.get(targetUid);
+          if (curShadow && !hit.isMiss && !hit.isEvade && hit.damage > 0) {
+            const prevApplied = pb.appliedDamageByHitIdx.get(hitIdx) || 0;
+            const segAmt = Math.min(
+              hit.damage - prevApplied,
+              Math.max(1, Math.round(hit.damage * hitRate))
+            );
+            const totalApplied = prevApplied + segAmt;
+            pb.appliedDamageByHitIdx.set(hitIdx, totalApplied);
+
+            const nextHp = hit.isHeal
+              ? Math.min(curShadow.maxHp, curShadow.hp + segAmt)
+              : Math.max(hit.gaugeHp, curShadow.hp - segAmt);
+            this.shadowByUid.set(targetUid, Object.assign({}, curShadow, { hp: nextHp }));
+            if (totalApplied >= hit.damage) {
+              pb.emittedHitIndices.add(hitIdx);
+              this._emitHitPopups(hit);
+            } else {
+              this._spawnUnitPopup(
+                targetUid,
+                hit.isHeal ? `+${formatNum(segAmt)}` : `-${formatNum(segAmt)}`,
+                hit.isHeal ? 'heal' : hit.isCritical ? 'crit' : 'dmg'
+              );
+            }
+          } else {
+            pb.emittedHitIndices.add(hitIdx);
+            this._emitHitPopups(hit);
+          }
+        }
+      }
+
+      this._renderBattlefield();
+    }
+
+    _resolvePrimaryHitWorldPos() {
+      const pb = this.activeTicketPlayback;
+      if (pb && Array.isArray(pb.hits) && pb.hits.length > 0) {
+        const uid = pb.hits[0].targetUniqueId;
+        const tAv = this.armatureRenderer && this.armatureRenderer.getAvatar(uid);
+        if (tAv) return { x: tAv.worldX, y: tAv.worldY };
+      }
+      return null;
+    }
+
+    _findUnitByUniqueId(uniqueId) {
+      if (!this.engine) return null;
+      return (
+        this.engine.model.playerCamp.getUnitById(uniqueId) ||
+        this.engine.model.enemyCamp.getUnitById(uniqueId) ||
+        null
+      );
+    }
+
+    _startStageLoop() {
+      if (this._rafId || this._watchdogTimer) return;
+      this._lastTickMs = performance.now();
+      const onRaf = (now) => {
+        if (!this.active) {
+          this._rafId = 0;
+          return;
+        }
+        this._tickStage2A(now);
+        this._rafId = window.requestAnimationFrame(onRaf);
+      };
+      this._rafId = window.requestAnimationFrame(onRaf);
+      // Hidden-window wall-clock protection so headless/background smoke never stalls
+      this._watchdogTimer = window.setInterval(() => {
+        if (!this.active) {
+          this._stopStageLoop();
+          return;
+        }
+        const now = performance.now();
+        if (now - this._lastTickMs >= 28) {
+          this._tickStage2A(now);
+        }
+      }, 33);
+    }
+
+    _stopStageLoop() {
+      if (this._rafId) {
+        window.cancelAnimationFrame(this._rafId);
+        this._rafId = 0;
+      }
+      if (this._watchdogTimer) {
+        window.clearInterval(this._watchdogTimer);
+        this._watchdogTimer = 0;
+      }
+    }
+
+    _tickStage2A(nowMs) {
+      const rawDt = Math.max(0, (nowMs - this._lastTickMs) / 1000);
+      this._lastTickMs = nowMs;
+      if (!this.armatureRenderer || !this.active || !this.engine) return;
+
+      const scaledDt = this.battleClock ? this.battleClock.step(rawDt) : Math.min(rawDt, 0.1) * this.speedLevel;
+      if (scaledDt > 0) {
+        this.armatureRenderer.update(scaledDt);
+      }
+      if (this.stageMode === 'sd') {
+        this.armatureRenderer.render();
+        this.diagnostics.armatureFramesRendered = this.armatureRenderer.framesRendered;
+      }
+      if (this.frameEventInterpreter) {
+        this.diagnostics.frameEventsProcessed = this.frameEventInterpreter.processedCount;
+      }
+      if (this.vfxPlayer) {
+        this.diagnostics.vfxTriggeredCount = this.vfxPlayer.triggeredCount;
+      }
+    }
+
+    setStageMode(mode, persist = true) {
+      const next = mode === 'card' ? 'card' : 'sd';
+      this.stageMode = next;
+      this.diagnostics.stageMode = next;
+      if (persist && root.MagiaDesktop && typeof root.MagiaDesktop.setBattleStageConfig === 'function') {
+        root.MagiaDesktop.setBattleStageConfig({ battleStageMode: next });
+      }
+      this._applyStageModeUi();
+      if (this.active && this.engine && this.mode !== 'mirror') {
+        this._renderBattlefield();
+        if (this.stageMode === 'sd' && this.armatureRenderer) {
+          this.armatureRenderer.render();
+          this.diagnostics.armatureFramesRendered = this.armatureRenderer.framesRendered;
+        }
+      }
+      return next;
+    }
+
+    toggleStageMode() {
+      return this.setStageMode(this.stageMode === 'sd' ? 'card' : 'sd', true);
+    }
+
+    _applyStageModeUi() {
+      if (!this.els) return;
+      const isSd = this.stageMode === 'sd';
+      if (this.els.viewToggleBtn) {
+        this.els.viewToggleBtn.textContent = isSd ? 'SD 骨骼' : '精简卡片';
+        this.els.viewToggleBtn.classList.toggle('active', isSd);
+      }
+      const inBattleBoard = Boolean(this.engine && this.mode !== 'mirror' && !this.resumeModalState);
+      if (this.els.sdStage) {
+        this.els.sdStage.classList.toggle('hidden', !(inBattleBoard && isSd));
+      }
+      if (this.els.arena) {
+        this.els.arena.classList.toggle('hidden', !(inBattleBoard && !isSd));
+      }
+      const pauseToggle = this.els.modalBackdrop && this.els.modalBackdrop.querySelector('#battlePauseViewToggleBtn');
+      if (pauseToggle) {
+        pauseToggle.textContent = isSd ? '切换视图：精简卡片' : '切换视图：SD 骨骼';
+      }
+    }
+
+    _chooseIdleClip(unit, snap) {
+      if (!unit || !snap) return 'wait';
+      if (snap.isDead) return 'dead';
+      const activeConds = Array.isArray(snap.activeConditions) ? snap.activeConditions : [];
+      if (
+        activeConds.some((c) => c === 'STUN' || c === 'CHARM' || c === 'RESTRAINT') ||
+        (unit.side === 0 && unit.canConnect())
+      ) {
+        return 'stance_con';
+      }
+      const selected = this.engine ? this.engine.getSelectedCommands() : [];
+      if (
+        selected.some(
+          (c) =>
+            (c.kind === 'DISC' &&
+              this.engine.getHand().some((d) => d.discId === c.discId && d.ownerUniqueId === unit.uniqueId)) ||
+            ((c.kind === 'MAGIA' || c.kind === 'DOPPEL') && c.casterPos === unit.pos)
+        )
+      ) {
+        return 'stance_con';
+      }
+      if (snap.maxHp > 0 && snap.hp / snap.maxHp < 0.2) {
+        return 'flatline';
+      }
+      return 'wait';
+    }
+
+    _restoreAvatarIdle(uniqueId) {
+      if (!this.armatureRenderer || !this.engine) return;
+      const av = this.armatureRenderer.getAvatar(uniqueId);
+      const unit = this._findUnitByUniqueId(uniqueId);
+      if (!av || !unit) return;
+      const snap = this.shadowByUid.get(uniqueId) || unit.toShadowSnapshot();
+      av.dead = Boolean(snap.isDead);
+      if (av.dead) return;
+      const clip = this._chooseIdleClip(unit, snap);
+      if (av.instance.movementName !== clip) {
+        this.armatureRenderer.playClip(av.id, clip, { loop: true });
+      }
+    }
+
+    _syncAvatarStatusAuras() {
+      if (!this.vfxPlayer || !this.armatureRenderer || !this.engine) return;
+      for (const av of this.armatureRenderer.avatars.values()) {
+        const unit = this._findUnitByUniqueId(av.uniqueId);
+        const snap = unit ? this.shadowByUid.get(unit.uniqueId) || unit.toShadowSnapshot() : null;
+        if (!unit || !snap || snap.isDead) {
+          this.vfxPlayer.setStatusAura(av, []);
+          continue;
+        }
+        const statusTags = Array.isArray(snap.activeConditions) ? snap.activeConditions.slice() : [];
+        if (snap.barrierHp > 0) statusTags.push('BARRIER');
+        this.vfxPlayer.setStatusAura(av, statusTags);
+      }
+    }
+
+    async _loadSdAvatarsForWave(seq) {
+      if (!this.armatureRenderer || !this.engine) return;
+      this.armatureRenderer.clearAvatars();
+      this.sdLoadedUids.clear();
+      this.sdFallbackUids.clear();
+
+      const tasks = [];
+      const mountCamp = (camp, side) => {
+        for (const body of camp.getBodyUnits()) {
+          const allCells = [body, ...(body.partUnits || [])];
+          const posList = allCells.map((c) => c.pos);
+          const isMultiPart = posList.length > 1;
+          const snap = this.shadowByUid.get(body.uniqueId) || body.toShadowSnapshot();
+
+          const candidateMiniIds = [];
+          const pushId = (v) => {
+            const s = String(v || '').replace(/\D/g, '');
+            if (s && s !== '0' && !candidateMiniIds.includes(s)) candidateMiniIds.push(s);
+          };
+          pushId(body.miniCharId);
+          if (body.charId) pushId(body.charId * 100);
+          if (body.cardId && body.cardId >= 10000) pushId(Math.floor(body.cardId / 10) * 100);
+          if (body.cardId) pushId(body.cardId);
+
+          tasks.push(
+            (async () => {
+              let asset = null;
+              for (const cand of candidateMiniIds) {
+                asset = await this.armatureRenderer.loadMiniAsset(cand, side === 'enemy' ? 'l' : 'r');
+                if (asset) break;
+              }
+              if (seq !== this.sessionSeq || !this.armatureRenderer) return;
+              if (asset) {
+                const av = this.armatureRenderer.mountAvatar(body.uniqueId, asset, {
+                  uniqueId: body.uniqueId,
+                  side,
+                  align: snap.align,
+                  pos: body.pos,
+                  posList,
+                  isMultiPart,
+                  name: body.name,
+                  isDead: snap.isDead,
+                  initialClip: snap.isDead ? 'dead' : 'app',
+                });
+                this.sdLoadedUids.add(body.uniqueId);
+                if (!snap.isDead) {
+                  this.armatureRenderer.playClip(av.id, 'app', {
+                    loop: false,
+                    onComplete: () => this._restoreAvatarIdle(body.uniqueId),
+                  });
+                }
+              } else {
+                this.sdFallbackUids.add(body.uniqueId);
+              }
+            })()
+          );
+        }
+      };
+
+      mountCamp(this.engine.model.playerCamp, 'player');
+      mountCamp(this.engine.model.enemyCamp, 'enemy');
+      await Promise.all(tasks);
+      if (seq !== this.sessionSeq) return;
+
+      this.diagnostics.sdLoadedCount = this.sdLoadedUids.size;
+      this.diagnostics.sdFallbackCount = this.sdFallbackUids.size;
+      this._syncAvatarStatusAuras();
+      if (this.stageMode === 'sd' && this.armatureRenderer) {
+        this.armatureRenderer.lockedTargetPos = this.engine.getLockedTargetPos();
+        this.armatureRenderer.render();
+        this.diagnostics.armatureFramesRendered = this.armatureRenderer.framesRendered;
+      }
+    }
+
+    // =========================================================================
     // Timer & Stage Helper Utilities
     // =========================================================================
 
     _sleep(ms) {
-      const scaled = Math.max(12, Math.round(ms / (this.speedLevel === 3 ? 3.5 : this.speedLevel === 2 ? 2.0 : 1.0)));
+      const scale =
+        this.battleClock && this.battleClock.getTimeScale() > 0
+          ? this.battleClock.getTimeScale()
+          : this.speedLevel === 3
+            ? 3.0
+            : this.speedLevel === 2
+              ? 2.0
+              : 1.0;
+      const scaled = Math.max(16, Math.round(ms / scale));
       return new Promise((resolve) => {
         const id = window.setTimeout(() => {
           this.pendingTimers.delete(id);
@@ -743,6 +1451,7 @@
 
       this._setActive(true);
       this.els.arena.classList.add('hidden');
+      if (this.els.sdStage) this.els.sdStage.classList.add('hidden');
       this.els.bottomDeck.classList.add('hidden');
       this.els.mirrorEl.classList.add('hidden');
       this.els.title.textContent = '检测到中断战斗存档';
@@ -889,6 +1598,7 @@
 
       this._setActive(true);
       this.els.arena.classList.add('hidden');
+      if (this.els.sdStage) this.els.sdStage.classList.add('hidden');
       this.els.bottomDeck.classList.add('hidden');
       this.els.mirrorEl.classList.add('hidden');
       this.els.title.textContent = modalTitle;
@@ -1143,9 +1853,11 @@
 
       this._setActive(true);
       this.els.arena.classList.add('hidden');
+      if (this.els.sdStage) this.els.sdStage.classList.add('hidden');
       this.els.bottomDeck.classList.add('hidden');
       this.els.mirrorEl.classList.remove('hidden');
       this.els.skipPrologueBtn.classList.add('hidden');
+      if (this.els.viewToggleBtn) this.els.viewToggleBtn.classList.add('hidden');
       this.els.skillDrawerBtn.classList.add('hidden');
       this.els.autoBtn.classList.add('hidden');
       this.els.speedBtn.classList.add('hidden');
@@ -1301,14 +2013,21 @@
       this.diagnostics.sessionsStarted += 1;
 
       this._setActive(true);
-      this.els.arena.classList.remove('hidden');
+      this._applyStageModeUi();
       this.els.bottomDeck.classList.remove('hidden');
       this.els.mirrorEl.classList.add('hidden');
       this.els.chargePill.classList.remove('hidden');
+      if (this.els.viewToggleBtn) this.els.viewToggleBtn.classList.remove('hidden');
       this.els.skillDrawerBtn.classList.remove('hidden');
       this.els.autoBtn.classList.remove('hidden');
       this.els.speedBtn.classList.remove('hidden');
       this.els.skipPrologueBtn.classList.toggle('hidden', mode !== 'prologue');
+
+      if (this.battleClock) {
+        this.battleClock.reset();
+        this.battleClock.setRapidScale(this.speedLevel);
+      }
+      this._startStageLoop();
 
       if (mode === 'prologue') {
         this.els.modePill.textContent = `序章战斗 ${meta.prologueIndex || 1}/3`;
@@ -1347,6 +2066,8 @@
     _teardownBattle(hideLayer) {
       this.sessionSeq += 1;
       this._clearPendingTimers();
+      this._stopStageLoop();
+      this.activeTicketPlayback = null;
       this.connectDrag = null;
       this.mirrorState = null;
       this.autoEnabled = false;
@@ -1358,10 +2079,20 @@
       if (this.resumeModalState) {
         this.resumeModalState = null;
       }
+      if (this.battleClock) {
+        this.battleClock.reset();
+      }
+      if (this.armatureRenderer) {
+        this.armatureRenderer.clearAvatars();
+      }
+      this.sdLoadedUids.clear();
+      this.sdFallbackUids.clear();
       this.diagnostics.autoEnabled = false;
       this.diagnostics.isAnimating = false;
       this.diagnostics.resumeModalOpen = false;
       this.diagnostics.continueModalOpen = false;
+      this.diagnostics.sdLoadedCount = 0;
+      this.diagnostics.sdFallbackCount = 0;
       this.engine = null;
       this.sessionMeta = null;
       this.mode = null;
@@ -1375,6 +2106,7 @@
         this.els.modalBackdrop.innerHTML = '';
         this.els.banner.classList.add('hidden');
         this.els.popupsLayer.innerHTML = '';
+        if (this.els.sdHudLayer) this.els.sdHudLayer.innerHTML = '';
         this._clearFxSvg();
       }
       if (hideLayer) {
@@ -1427,6 +2159,9 @@
         this.els.bgImg.removeAttribute('src');
         this.els.bgImg.classList.add('hidden');
       }
+
+      // Load real SD mini armatures in parallel for Stage 2A
+      await this._loadSdAvatarsForWave(this.sessionSeq);
     }
 
     // =========================================================================
@@ -1482,14 +2217,211 @@
       this.diagnostics.speedLevel = this.speedLevel;
       this.diagnostics.isAnimating = this.isAnimating;
 
-      this._renderEnemyGrid();
-      this._renderPlayerGrid();
+      this._applyStageModeUi();
+      this._renderBattlefield();
       this._renderMagiaBar();
       this._renderDiscHand();
 
       if (this.skillDrawerOpen) {
         this._renderSkillDrawer();
       }
+    }
+
+    _renderBattlefield() {
+      if (!this.engine) return;
+      if (this.stageMode === 'sd') {
+        this._renderSdHudLayer();
+      } else {
+        this._renderEnemyGrid();
+        this._renderPlayerGrid();
+      }
+    }
+
+    _renderSdHudLayer() {
+      const hudLayer = this.els && this.els.sdHudLayer;
+      const core = root.MagiaArmatureCore;
+      if (!hudLayer || !core || !this.engine) return;
+      hudLayer.innerHTML = '';
+
+      const lockedPos = this.engine.getLockedTargetPos();
+      if (this.armatureRenderer) {
+        this.armatureRenderer.lockedTargetPos = lockedPos;
+      }
+
+      let livingEnemy = 0;
+      let livingPlayer = 0;
+      let multiBossCount = 0;
+
+      const renderCampUnits = (camp, side) => {
+        for (const body of camp.getBodyUnits()) {
+          const snap = this.shadowByUid.get(body.uniqueId) || body.toShadowSnapshot();
+          if (!snap.isDead) {
+            if (side === 'enemy') livingEnemy += 1;
+            else livingPlayer += 1;
+          }
+          const allCells = [body, ...(body.partUnits || [])];
+          const posList = allCells.map((c) => c.pos);
+          const isMultiPart = posList.length > 1;
+          if (side === 'enemy' && isMultiPart) multiBossCount += 1;
+          const isLocked = side === 'enemy' && lockedPos !== null && posList.includes(lockedPos);
+          const isFallback = this.sdFallbackUids.has(body.uniqueId) || !this.sdLoadedUids.has(body.uniqueId);
+
+          // Compute exact parallelogram screen anchor
+          const av = this.armatureRenderer && this.armatureRenderer.getAvatar(body.uniqueId);
+          let screenPt = null;
+          if (av) {
+            screenPt = this.armatureRenderer.worldToScreen(av.homeWorldX, av.homeWorldY);
+            // Sync idle pose when not animating
+            if (!this.isAnimating) {
+              this._restoreAvatarIdle(body.uniqueId);
+            }
+          } else {
+            let sumX = 0;
+            let sumY = 0;
+            for (const p of posList) {
+              const gp = core.getGridWorldPos(side, p);
+              sumX += gp.worldX;
+              sumY += gp.worldY;
+            }
+            const wx = sumX / posList.length;
+            const wy = sumY / posList.length;
+            screenPt = this.armatureRenderer
+              ? this.armatureRenderer.worldToScreen(wx, wy)
+              : core.worldToCanvas(wx, wy);
+          }
+
+          const align = ALIGN_META[snap.align] || ALIGN_META[0];
+          const hpPct = snap.maxHp > 0 ? Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100)) : 0;
+          const barrierPct =
+            snap.maxHp > 0 && snap.barrierHp > 0
+              ? Math.max(4, Math.min(100, (snap.barrierHp / snap.maxHp) * 100))
+              : 0;
+          const mpMax = snap.maxMp > 0 ? snap.maxMp : 1000;
+          const isDoppelTier = snap.mp >= 1000;
+          const mpPct = isDoppelTier
+            ? Math.min(100, ((snap.mp - 1000) / Math.max(1000, mpMax - 1000)) * 100 || 100)
+            : Math.min(100, (snap.mp / 1000) * 100);
+
+          const wrap = document.createElement('div');
+          wrap.className = `battle-sd-unit-hud side-${side}`;
+          wrap.dataset.uid = String(body.uniqueId);
+          wrap.dataset.pos = String(body.pos);
+          wrap.dataset.side = side;
+          if (isLocked) wrap.classList.add('is-locked');
+          if (isMultiPart) wrap.classList.add('boss-multi');
+          if (snap.isDead) wrap.classList.add('is-dead');
+          if (isFallback) wrap.classList.add('is-fallback');
+          if (this.actingUid === body.uniqueId) wrap.classList.add('is-acting');
+          if (this.hitUids.has(body.uniqueId)) wrap.classList.add('is-hit');
+
+          wrap.style.left = `${screenPt.x.toFixed(1)}px`;
+          wrap.style.top = `${(screenPt.y + 30).toFixed(1)}px`;
+          wrap.style.zIndex = String(10 + Math.round(screenPt.y));
+
+          const artKind = side === 'enemy' ? 'enemy' : 'face';
+          const artUrl = this.unitArtMap.get(this._unitArtKey(body, artKind)) || null;
+          const shortInitial = (body.name || '?').slice(0, 2);
+          const chips = this._buildUnitStatusChips(body, snap);
+          const cpHtml =
+            side === 'player'
+              ? `<div class="battle-cp-pips ${snap.cp >= 3 ? 'full' : ''}" title="Connect 充能 ${snap.cp}/3">` +
+                [1, 2, 3].map((i) => `<span class="battle-cp-pip ${snap.cp >= i ? 'on' : ''}"></span>`).join('') +
+                '</div>'
+              : '';
+          const mpHtml =
+            snap.maxMp > 0
+              ? '<div class="battle-bar-row">' +
+                `  <div class="battle-bar-track"><div class="battle-bar-fill mp ${isDoppelTier ? 'doppel' : ''}" style="width:${mpPct.toFixed(1)}%"></div></div>` +
+                `  <span class="battle-sd-bar-val">MP ${Math.floor(snap.mp / 10)}</span>` +
+                '</div>'
+              : '';
+
+          const fallbackInner = isFallback
+            ? `<div class="battle-sd-fallback-badge" style="border-color:${align.color};">` +
+              (artUrl ? `<img src="${escapeHtml(artUrl)}" alt="" />` : `<span>${escapeHtml(shortInitial)}</span>`) +
+              '</div>'
+            : '';
+
+          wrap.innerHTML =
+            '<div class="battle-sd-hitbox">' +
+            (isLocked ? '<div class="battle-lock-reticle">TARGET</div>' : '') +
+            fallbackInner +
+            '</div>' +
+            '<div class="battle-sd-bar-plate">' +
+            '  <div class="battle-sd-plate-head">' +
+            `    <span class="battle-sd-align-dot align-${align.key}">${align.label}</span>` +
+            `    <span class="battle-sd-name">${escapeHtml(body.name || `Unit ${body.cardId}`)}</span>` +
+            `    <span class="battle-sd-bar-val">${formatNum(snap.hp)}</span>` +
+            '  </div>' +
+            '  <div class="battle-bar-row">' +
+            '    <div class="battle-bar-track">' +
+            `      <div class="battle-bar-fill hp ${side === 'enemy' ? 'enemy' : ''} ${hpPct <= 25 ? 'low' : ''}" style="width:${hpPct.toFixed(1)}%"></div>` +
+            (barrierPct > 0 ? `<div class="battle-bar-fill barrier" style="width:${barrierPct.toFixed(1)}%"></div>` : '') +
+            '    </div>' +
+            '  </div>' +
+            mpHtml +
+            '  <div class="battle-unit-bottom">' +
+            cpHtml +
+            `    <div class="battle-status-row">${chips.slice(0, 3).join('')}</div>` +
+            '  </div>' +
+            '</div>';
+
+          // Multi-part Boss sub-cell lock buttons inside SD hitbox
+          if (side === 'enemy' && isMultiPart) {
+            const hitbox = wrap.querySelector('.battle-sd-hitbox');
+            const subOverlay = document.createElement('div');
+            subOverlay.className = 'battle-boss-cells';
+            subOverlay.style.gridTemplateColumns = `repeat(${Math.min(3, posList.length)}, 1fr)`;
+            for (const p of posList) {
+              const sub = document.createElement('div');
+              sub.className = 'battle-boss-subcell';
+              if (lockedPos === p) sub.classList.add('is-locked-cell');
+              sub.dataset.hitPos = String(p);
+              sub.innerHTML = `<span class="battle-boss-subcell-tag">#${p}</span>`;
+              sub.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (!this.engine || this.isAnimating || snap.isDead) return;
+                this.engine.setLockedTarget(p);
+                this._playSeSafe('1002');
+                this._renderSdHudLayer();
+              });
+              subOverlay.appendChild(sub);
+            }
+            if (hitbox) hitbox.appendChild(subOverlay);
+          }
+
+          const onUnitClick = () => {
+            if (!this.engine || this.isAnimating || snap.isDead) return;
+            if (side === 'enemy') {
+              this.engine.setLockedTarget(body.pos);
+              this._playSeSafe('1002');
+              this._renderSdHudLayer();
+            } else if (body.getActiveMemorias().length > 0) {
+              this.openSkillDrawer(body.pos);
+            }
+          };
+
+          const hitboxEl = wrap.querySelector('.battle-sd-hitbox');
+          const plateEl = wrap.querySelector('.battle-sd-bar-plate');
+          for (const target of [hitboxEl, plateEl]) {
+            if (!target) continue;
+            target.addEventListener('click', onUnitClick);
+            target.addEventListener('mouseenter', (e) => this._showUnitTooltip(body, snap, e));
+            target.addEventListener('mousemove', (e) => this._positionTooltip(e));
+            target.addEventListener('mouseleave', () => this._hideTooltip());
+          }
+
+          hudLayer.appendChild(wrap);
+        }
+      };
+
+      renderCampUnits(this.engine.model.enemyCamp, 'enemy');
+      renderCampUnits(this.engine.model.playerCamp, 'player');
+
+      this.diagnostics.enemyCount = livingEnemy;
+      this.diagnostics.playerCount = livingPlayer;
+      this.diagnostics.bossMultiPartCount = multiBossCount;
+      this._syncAvatarStatusAuras();
     }
 
     _renderEnemyGrid() {
@@ -1955,8 +2887,10 @@
       }
       if (!drag.moved) return;
 
-      // Highlight valid ally drop targets
-      const playerCards = this.els.playerGrid.querySelectorAll('.battle-unit-card.side-player');
+      // Highlight valid ally drop targets (works in both SD and Card view)
+      const playerSelector =
+        this.stageMode === 'sd' ? '.battle-sd-unit-hud.side-player' : '.battle-unit-card.side-player';
+      const playerCards = this.rootEl.querySelectorAll(playerSelector);
       let hoveredPos = null;
       playerCards.forEach((el) => {
         const pos = Number(el.dataset.pos);
@@ -1995,7 +2929,9 @@
       this.connectDrag = null;
       this._clearFxSvg();
 
-      const playerCards = this.els.playerGrid.querySelectorAll('.battle-unit-card.side-player');
+      const playerCards = this.rootEl.querySelectorAll(
+        '.battle-unit-card.side-player, .battle-sd-unit-hud.side-player'
+      );
       playerCards.forEach((el) => {
         el.classList.remove('connect-drop-ready', 'connect-drop-hover');
       });
@@ -2204,6 +3140,9 @@
 
     setSpeed(level) {
       this.speedLevel = level === 3 ? 3 : level === 2 ? 2 : 1;
+      if (this.battleClock) {
+        this.battleClock.setRapidScale(this.speedLevel);
+      }
       this.diagnostics.speedLevel = this.speedLevel;
       if (this.els && this.els.speedBtn) {
         this.els.speedBtn.textContent = `${this.speedLevel}x`;
@@ -2331,6 +3270,7 @@
       if (!Array.isArray(tickets) || tickets.length === 0) return;
       const api = getBattleApi();
       const TT = api.TicketType;
+      const DT = api.DiscType;
 
       for (const ticket of tickets) {
         if (seq !== this.sessionSeq || !this.active) return;
@@ -2340,8 +3280,22 @@
         this._applySnapshotsToShadow(ticket.beforeSnapshots);
         this.actingUid = ar && ar.actorUniqueId > 0 ? ar.actorUniqueId : null;
         this.hitUids.clear();
-        this._renderEnemyGrid();
-        this._renderPlayerGrid();
+        this._renderBattlefield();
+
+        const actorAv =
+          this.armatureRenderer && this.actingUid
+            ? this.armatureRenderer.getAvatar(this.actingUid)
+            : null;
+        const hits = (ar && ar.results) || [];
+
+        // Track active ticket for frame-event-driven segmented damage sync
+        this.activeTicketPlayback = {
+          ticket,
+          actorAvatar: actorAv,
+          hits,
+          emittedHitIndices: new Set(),
+          appliedDamageByHitIdx: new Map(),
+        };
 
         // Announce Magia / Doppel / Skill / Counter / Pursue
         if (ticket.ticketType === TT.MAGIA || ticket.ticketType === TT.DOPPEL) {
@@ -2351,42 +3305,208 @@
             620
           );
           this._playSeSafe('1006');
+          if (actorAv && this.vfxPlayer) {
+            this.vfxPlayer.playNamedVfx(
+              'ef_battle1000',
+              actorAv.worldX,
+              -actorAv.worldY - 40,
+              'rear',
+              actorAv.align
+            );
+          }
         } else if (ticket.ticketType === TT.SKILL && ticket.artUnitName) {
           this._showBanner(`SKILL · ${ticket.artUnitName}`, 'combo-ACCELE', 440);
           this._playSeSafe('1004');
-        } else if (ticket.ticketType === TT.COUNTER) {
+          if (actorAv && this.vfxPlayer) {
+            this.vfxPlayer.playNamedVfx(
+              actorAv.side === 'player' ? 'ef_battle1000' : 'ef_battle1002',
+              actorAv.worldX,
+              -actorAv.worldY - 36,
+              'rear',
+              actorAv.align
+            );
+          }
+        } else if (ticket.ticketType === TT.ATTACK_COUNTER) {
           this._spawnUnitPopup(ar.actorUniqueId, 'COUNTER!', 'tag');
-        } else if (ticket.ticketType === TT.PURSUE) {
+        } else if (ticket.ticketType === TT.ATTACK_PURSUE) {
           this._spawnUnitPopup(ar.actorUniqueId, 'PURSUE!', 'tag');
         }
 
-        // Draw trajectory from actor -> hit targets & show impact popups
-        const hits = (ar && ar.results) || [];
-        const trajectoryPairs = [];
-        for (const hit of hits) {
-          if (hit.targetUniqueId > 0) {
-            this.hitUids.add(hit.targetUniqueId);
-            if (ar.actorUniqueId > 0 && ar.actorUniqueId !== hit.targetUniqueId) {
-              trajectoryPairs.push([ar.actorUniqueId, hit.targetUniqueId]);
+        // Play SD Armature action sequence when available
+        if (actorAv && this.armatureRenderer) {
+          actorAv.zBias = 5120;
+          if (ticket.ticketType === TT.SKILL || ticket.ticketType === TT.CONNECT) {
+            this.armatureRenderer.playClip(actorAv.id, 'activate', { loop: false });
+            await this._sleep(260);
+          } else if (ticket.ticketType === TT.DOPPEL) {
+            this.armatureRenderer.playClip(actorAv.id, 'meta', { loop: false });
+            await this._sleep(260);
+            if (seq !== this.sessionSeq) return;
+            this.armatureRenderer.playClip(actorAv.id, 'attack_out', { loop: false });
+            await this._sleep(360);
+          } else if (
+            ticket.ticketType === TT.ATTACK ||
+            ticket.ticketType === TT.MAGIA ||
+            ticket.ticketType === TT.ATTACK_COUNTER ||
+            ticket.ticketType === TT.ATTACK_PURSUE
+          ) {
+            const dType = ar ? ar.discType : 0;
+            const isBlastH = dType === DT.BLAST_HORIZONTAL || dType === DT.RANGE_H;
+            const isBlastV = dType === DT.BLAST_VERTICAL || dType === DT.RANGE_V;
+            const isBlastS = dType === DT.BLAST_SLASH || dType === DT.RANGE_S;
+            const isBlastB = dType === DT.BLAST_BACKSLASH || dType === DT.RANGE_B;
+
+            let inClip = 'attack_in';
+            let outClip = 'attack_out';
+            if (isBlastH) {
+              inClip = 'attackh_in';
+              outClip = 'attackh_out';
+            } else if (isBlastV) {
+              inClip = 'attackv_in';
+              outClip = 'attackv_out';
+            } else if (isBlastS) {
+              inClip = 'attacks_in';
+              outClip = 'attacks_out';
+            } else if (isBlastB) {
+              inClip = 'attackb_in';
+              outClip = 'attackb_out';
+            }
+
+            // Phase 1: attack_in windup (emits vfx_attacks / se_4000 etc.)
+            this.armatureRenderer.playClip(actorAv.id, inClip, { loop: false });
+            await this._sleep(210);
+            if (seq !== this.sessionSeq) return;
+
+            // Melee dash/jump toward target if moveType is 1 or 2
+            const moveTypes = actorAv.asset && actorAv.asset.armature && actorAv.asset.armature.attackMoveTypes;
+            const mType = isBlastH
+              ? moveTypes && moveTypes.horizontal
+              : isBlastV
+                ? moveTypes && moveTypes.vertical
+                : moveTypes && moveTypes.normal;
+            if (mType === 1 || mType === 2) {
+              const targetPos = this._resolvePrimaryHitWorldPos();
+              if (targetPos) {
+                const offsetX = actorAv.side === 'player' ? 112 : -112;
+                this.armatureRenderer.moveAvatarTo(
+                  actorAv.id,
+                  targetPos.x + offsetX,
+                  targetPos.y,
+                  0.18,
+                  mType === 2 ? 120 : 0
+                );
+              }
+            }
+
+            // Phase 2: attack_out strike (emits vfx_*Out, shake, playUnit/playField, attack* frame events)
+            this.armatureRenderer.playClip(actorAv.id, outClip, { loop: false });
+            await this._sleep(420);
+            if (seq !== this.sessionSeq) return;
+          } else {
+            await this._sleep(180);
+          }
+        } else {
+          // Card mode or SD fallback unit: draw tactical trajectory + brief beat
+          const trajectoryPairs = [];
+          for (const hit of hits) {
+            if (hit.targetUniqueId > 0) {
+              this.hitUids.add(hit.targetUniqueId);
+              if (ar && ar.actorUniqueId > 0 && ar.actorUniqueId !== hit.targetUniqueId) {
+                trajectoryPairs.push([ar.actorUniqueId, hit.targetUniqueId]);
+              }
+            }
+          }
+          if (trajectoryPairs.length > 0) {
+            const dMeta = discMeta(ar.discType);
+            this._drawTrajectories(trajectoryPairs, dMeta.color);
+            this._playSeSafe('1002');
+          }
+          await this._sleep(220);
+        }
+
+        if (seq !== this.sessionSeq || !this.active) return;
+
+        // =====================================================================
+        // AUTHORITATIVE ALIGNMENT RED LINE:
+        // Unconditionally flush any un-emitted hit popups & align ALL shadow
+        // HP/MP/status/death values to authoritative `ticket.afterSnapshots`.
+        // =====================================================================
+        const pb = this.activeTicketPlayback;
+        for (let i = 0; i < hits.length; i++) {
+          if (!pb || !pb.emittedHitIndices.has(i)) {
+            const hit = hits[i];
+            if (hit && hit.targetUniqueId > 0) {
+              this.hitUids.add(hit.targetUniqueId);
+              this._emitHitPopups(hit);
+              const tAv = this.armatureRenderer && this.armatureRenderer.getAvatar(hit.targetUniqueId);
+              if (tAv && !tAv.dead) {
+                if (!hit.isHeal && !hit.isMiss && !hit.isEvade) {
+                  this.armatureRenderer.playClip(tAv.id, 'damage', {
+                    loop: false,
+                    onComplete: () => this._restoreAvatarIdle(tAv.uniqueId),
+                  });
+                } else if (hit.isHeal) {
+                  this.armatureRenderer.playClip(tAv.id, 'reaction', {
+                    loop: false,
+                    onComplete: () => this._restoreAvatarIdle(tAv.uniqueId),
+                  });
+                }
+                if (this.vfxPlayer) {
+                  this.vfxPlayer.playNamedVfx(
+                    hit.isHeal ? 'resurrect' : 'hit',
+                    tAv.worldX,
+                    -tAv.worldY - 52,
+                    'front',
+                    actorAv ? actorAv.align : tAv.align
+                  );
+                }
+              }
             }
           }
         }
-        if (trajectoryPairs.length > 0) {
-          const dMeta = discMeta(ar.discType);
-          this._drawTrajectories(trajectoryPairs, dMeta.color);
-          this._playSeSafe('1002');
+
+        // Detect newly defeated units to trigger `dead` clip & dissipation VFX
+        const prevDeadSet = new Set();
+        for (const [uid, s] of this.shadowByUid.entries()) {
+          if (s && s.isDead) prevDeadSet.add(uid);
         }
 
-        // Apply post-ticket shadow state and float hit numbers
         this._applySnapshotsToShadow(ticket.afterSnapshots);
-        this._renderEnemyGrid();
-        this._renderPlayerGrid();
 
-        for (const hit of hits) {
-          this._emitHitPopups(hit);
+        if (this.armatureRenderer) {
+          for (const snap of ticket.afterSnapshots || []) {
+            if (!snap || !snap.isBody) continue;
+            const tAv = this.armatureRenderer.getAvatar(snap.uniqueId);
+            if (!tAv) continue;
+            if (snap.isDead && !prevDeadSet.has(snap.uniqueId)) {
+              tAv.dead = true;
+              this.armatureRenderer.playClip(tAv.id, 'dead', { loop: false });
+              if (this.vfxPlayer) {
+                this.vfxPlayer.playKeyframe(tAv, 'dead', tAv.align);
+              }
+            } else if (!snap.isDead) {
+              tAv.dead = false;
+            }
+          }
+          if (actorAv) {
+            actorAv.zBias = 0;
+            actorAv.vanished = false;
+            this.armatureRenderer.returnAvatarHome(actorAv.id, true);
+            this._restoreAvatarIdle(actorAv.uniqueId);
+          }
+          for (const av of this.armatureRenderer.avatars.values()) {
+            av.silhouette = false;
+          }
+          this.armatureRenderer.frozenField = false;
+          this.armatureRenderer.resetCamera(0.18, false);
+        }
+        if (this.battleClock) {
+          this.battleClock.cancelSlow();
         }
 
-        await this._sleep(230);
+        this.activeTicketPlayback = null;
+        this._renderBattlefield();
+        await this._sleep(100);
         this._clearFxSvg();
       }
       this.actingUid = null;
@@ -2436,7 +3556,15 @@
     }
 
     _getUnitCenterLogical(uniqueId) {
-      const card = this.rootEl.querySelector(`.battle-unit-card[data-uid="${uniqueId}"]`);
+      if (this.stageMode === 'sd' && this.armatureRenderer) {
+        const pt = this.armatureRenderer.getAvatarScreenPoint(uniqueId, 'point_mid');
+        if (pt) return pt;
+      }
+      const selector =
+        this.stageMode === 'sd'
+          ? `.battle-sd-unit-hud[data-uid="${uniqueId}"]`
+          : `.battle-unit-card[data-uid="${uniqueId}"]`;
+      const card = this.rootEl.querySelector(selector);
       if (!card) return null;
       const stageRect = this.rootEl.getBoundingClientRect();
       const cardRect = card.getBoundingClientRect();
@@ -2609,6 +3737,7 @@
     openPauseModal() {
       if (!this.engine) return;
       this.pauseModalOpen = true;
+      if (this.battleClock) this.battleClock.setPaused(true);
       const api = getBattleApi();
       const scenario = this.engine.model.rawInput.scenario || {};
       const missions = Array.isArray(scenario.missionList) ? scenario.missionList : [];
@@ -2637,18 +3766,23 @@
           : this.mode === 'replay'
             ? '结束回放'
             : '撤退 (RETIRE)';
+      const viewToggleLabel = this.stageMode === 'sd' ? '切换视图：精简卡片' : '切换视图：SD 骨骼';
 
       this.els.modalBackdrop.innerHTML =
         '<div class="battle-modal-card">' +
         `  <div class="battle-modal-title">暂停菜单 · ${escapeHtml(scenario.title || '战斗中')}</div>` +
         missionHtml +
         '  <div class="battle-modal-actions">' +
+        `    <button id="battlePauseViewToggleBtn" type="button" class="battle-modal-btn secondary">${viewToggleLabel}</button>` +
         '    <button id="battlePauseResumeBtn" type="button" class="battle-modal-btn primary">继续战斗</button>' +
         `    <button id="battlePauseRetireBtn" type="button" class="battle-modal-btn danger">${retireLabel}</button>` +
         '  </div>' +
         '</div>';
       this.els.modalBackdrop.classList.remove('hidden');
 
+      this.els.modalBackdrop.querySelector('#battlePauseViewToggleBtn').onclick = () => {
+        this.toggleStageMode();
+      };
       this.els.modalBackdrop.querySelector('#battlePauseResumeBtn').onclick = () => this.closePauseModal();
       this.els.modalBackdrop.querySelector('#battlePauseRetireBtn').onclick = () => {
         this.closePauseModal();
@@ -2665,6 +3799,7 @@
 
     closePauseModal() {
       this.pauseModalOpen = false;
+      if (this.battleClock) this.battleClock.setPaused(false);
       this.els.modalBackdrop.classList.add('hidden');
       this.els.modalBackdrop.innerHTML = '';
       if (this.autoEnabled && this.active && this.engine && !this.isAnimating && !this.isSettling) {
@@ -2862,9 +3997,20 @@
 
     getDiagnostics() {
       const st = this.engine ? this.engine.getBattleState() : null;
+      const renderedEnemyCards = this.els
+        ? this.stageMode === 'sd'
+          ? this.els.sdHudLayer.querySelectorAll('.battle-sd-unit-hud.side-enemy').length
+          : this.els.enemyGrid.querySelectorAll('.battle-unit-card').length
+        : 0;
+      const renderedPlayerCards = this.els
+        ? this.stageMode === 'sd'
+          ? this.els.sdHudLayer.querySelectorAll('.battle-sd-unit-hud.side-player').length
+          : this.els.playerGrid.querySelectorAll('.battle-unit-card').length
+        : 0;
       return Object.assign({}, this.diagnostics, {
         active: this.active,
         mode: this.mode,
+        stageMode: this.stageMode,
         waveIndex: st ? st.waveIndex : this.diagnostics.waveIndex,
         totalWaves: st ? st.totalWaves : this.diagnostics.totalWaves,
         totalTurn: st ? st.totalTurn : this.diagnostics.totalTurn,
@@ -2874,8 +4020,19 @@
         selectedCount: st ? st.selectedCommands.length : 0,
         lockedTargetPos: st ? st.lockedTargetPos : null,
         hasBgUrl: Boolean(this.bgUrl),
-        renderedEnemyCards: this.els ? this.els.enemyGrid.querySelectorAll('.battle-unit-card').length : 0,
-        renderedPlayerCards: this.els ? this.els.playerGrid.querySelectorAll('.battle-unit-card').length : 0,
+        sdLoadedCount: this.sdLoadedUids.size,
+        sdFallbackCount: this.sdFallbackUids.size,
+        armatureFramesRendered: this.armatureRenderer
+          ? this.armatureRenderer.framesRendered
+          : this.diagnostics.armatureFramesRendered,
+        frameEventsProcessed: this.frameEventInterpreter
+          ? this.frameEventInterpreter.processedCount
+          : this.diagnostics.frameEventsProcessed,
+        vfxTriggeredCount: this.vfxPlayer
+          ? this.vfxPlayer.triggeredCount
+          : this.diagnostics.vfxTriggeredCount,
+        renderedEnemyCards,
+        renderedPlayerCards,
         renderedDiscCards: this.els ? this.els.discRow.querySelectorAll('.battle-disc-card').length : 0,
       });
     }

@@ -109,6 +109,24 @@ const desktopHostApi = {
       return { bgm: 0.8, se: 0.8, voice: 1.0 };
     }
   },
+  getBattleStageConfig: () => {
+    try {
+      return JSON.parse(String(syncCall('getBattleStageConfig') || '{"battleStageMode":"sd"}')) as {
+        battleStageMode: 'sd' | 'card';
+      };
+    } catch {
+      return { battleStageMode: 'sd' as const };
+    }
+  },
+  setBattleStageConfig: (patch: { battleStageMode?: 'sd' | 'card' }) => {
+    try {
+      return JSON.parse(String(syncCall('setBattleStageConfig', patch) || '{"battleStageMode":"sd"}')) as {
+        battleStageMode: 'sd' | 'card';
+      };
+    } catch {
+      return { battleStageMode: 'sd' as const };
+    }
+  },
   getFontCharWhitelist: () => String(syncCall('getFontCharWhitelist') ?? ''),
   getStorySaveData: () => {
     try {

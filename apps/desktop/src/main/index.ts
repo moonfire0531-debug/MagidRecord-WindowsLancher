@@ -21,7 +21,11 @@ import { SaveEditorHost } from '@magia/save-editor';
 import { SlotLibrary, type SlotWriterLease } from '@magia/slot-store';
 import { FileStorySaveStore, validateStorySaveData } from '@magia/story-engine';
 import { createAssetResolver } from '@magia/web-middleware';
-import { BattleSaveFileStore } from './battle-api';
+import {
+  BattleSaveFileStore,
+  normalizeBattleStageSettings,
+  type BattleStageMode,
+} from './battle-api';
 import {
   DEFAULT_DIAGNOSTIC_SETTINGS,
   DiagnosticLogService,
@@ -48,6 +52,7 @@ interface CliOptions {
   smokeM3: boolean;
   smokeM4a: boolean;
   smokeM4b: boolean;
+  smokeM5a: boolean;
   smokeDiag: boolean;
   direct: boolean;
 }
@@ -65,6 +70,7 @@ function parseCli(argv: string[]): CliOptions {
     smokeM3: false,
     smokeM4a: false,
     smokeM4b: false,
+    smokeM5a: false,
     smokeDiag: false,
     direct: false,
   };
@@ -95,6 +101,8 @@ function parseCli(argv: string[]): CliOptions {
       opts.smokeM4a = true;
     } else if (a === '--smoke-m4b') {
       opts.smokeM4b = true;
+    } else if (a === '--smoke-m5a') {
+      opts.smokeM5a = true;
     } else if (a === '--smoke-diag') {
       opts.smokeDiag = true;
     } else if (a === '--direct') {
@@ -128,6 +136,7 @@ async function bootstrap(): Promise<void> {
     opts.smokeM3 ||
     opts.smokeM4a ||
     opts.smokeM4b ||
+    opts.smokeM5a ||
     opts.smokeDiag;
   const repoRoot = resolveRepoRoot();
   const runtimeAssetsDir = path.join(repoRoot, 'runtime-assets');
@@ -141,18 +150,21 @@ async function bootstrap(): Promise<void> {
   interface DesktopUserSettings {
     downloadConfig: { voice: number; movie: number };
     soundConfig: { bgm: number; se: number; voice: number };
+    battleStageMode: BattleStageMode;
     diagnostics: DiagnosticSettings;
   }
   function loadUserSettings(): DesktopUserSettings {
     const defaults: DesktopUserSettings = {
       downloadConfig: { voice: 1, movie: 1 },
       soundConfig: { bgm: 0.8, se: 0.8, voice: 1.0 },
+      battleStageMode: 'sd',
       diagnostics: { ...DEFAULT_DIAGNOSTIC_SETTINGS },
     };
     if (isAutomatedSmoke) return defaults;
     try {
       if (fs.existsSync(userSettingsPath)) {
         const raw = JSON.parse(fs.readFileSync(userSettingsPath, 'utf8')) as Partial<DesktopUserSettings>;
+        const battleCfg = normalizeBattleStageSettings(raw);
         return {
           downloadConfig: {
             voice: raw.downloadConfig?.voice === 0 ? 0 : 1,
@@ -163,6 +175,7 @@ async function bootstrap(): Promise<void> {
             se: typeof raw.soundConfig?.se === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.se)) : 0.8,
             voice: typeof raw.soundConfig?.voice === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.voice)) : 1.0,
           },
+          battleStageMode: battleCfg.battleStageMode,
           diagnostics: normalizeDiagnosticSettings(raw.diagnostics),
         };
       }
@@ -1079,6 +1092,19 @@ async function bootstrap(): Promise<void> {
         event.returnValue = JSON.stringify(userSettings.soundConfig);
         return;
       }
+      if (op === 'getBattleStageConfig') {
+        event.returnValue = JSON.stringify({ battleStageMode: userSettings.battleStageMode });
+        return;
+      }
+      if (op === 'setBattleStageConfig') {
+        const p = (msg.payload || {}) as { battleStageMode?: unknown };
+        if (p.battleStageMode === 'sd' || p.battleStageMode === 'card') {
+          userSettings.battleStageMode = p.battleStageMode;
+          saveUserSettings();
+        }
+        event.returnValue = JSON.stringify({ battleStageMode: userSettings.battleStageMode });
+        return;
+      }
       if (op === 'getFontCharWhitelist') {
         event.returnValue = getFontCharWhitelist();
         return;
@@ -1759,6 +1785,18 @@ async function bootstrap(): Promise<void> {
     });
   } else if (opts.smokeM4b) {
     void runM4bEventMapSmoke({
+      mainWindow,
+      runningServer,
+      runtime,
+      slotLibrary,
+      getActiveLease: () => activeLease,
+      launchSlotIntoGame,
+      releaseActiveSession,
+      pageErrors,
+      consoleLogs,
+    });
+  } else if (opts.smokeM5a) {
+    void runM5aBattleSdSmoke({
       mainWindow,
       runningServer,
       runtime,
@@ -5369,6 +5407,374 @@ async function runDiagnosticSuiteSmoke(ctx: {
     );
     ctx.releaseActiveSession();
     ctx.diagService.close();
+    app.exit(1);
+  }
+}
+
+/**
+ * M5.1 end-to-end automated smoke verification (`pnpm smoke-m5a`):
+ * 1) Enter real main story battle 1011011 in default `'sd'` mode -> assert player + enemy SD armatures loaded
+ *    (`sdLoadedCount >= 2`, `armatureFramesRendered > 0`)
+ * 2) Execute real manual 3-disc attack & finish >= 1 turn -> assert `frameEventsProcessed > 0`,
+ *    `vfxTriggeredCount > 0`, and 100% shadow HP/MP/death equality with authoritative engine state
+ * 3) Mid-battle toggle `'sd' -> 'card' -> 'sd'` while keeping 1 selected disc -> assert clean view swap
+ *    with zero dropped hand or stalled turn
+ * 4) Finish battle into `#/QuestResult` (3/3 stars) with 0 console errors
+ */
+async function runM5aBattleSdSmoke(ctx: {
+  mainWindow: BrowserWindow;
+  runningServer: RunningDesktopServer;
+  runtime: OfflineRuntimeManager;
+  slotLibrary: SlotLibrary;
+  getActiveLease: () => SlotWriterLease | null;
+  launchSlotIntoGame: (
+    req: LaunchRequest,
+    route?: string,
+    launchOpts?: { showSplash?: boolean }
+  ) => Promise<void>;
+  releaseActiveSession: () => void;
+  pageErrors: string[];
+  consoleLogs: string[];
+}): Promise<void> {
+  const t0 = Date.now();
+  const checks: Record<string, unknown> = {};
+  try {
+    const fullClock = buildContentClock('historical', '2024-07-20');
+    await ctx.launchSlotIntoGame(
+      {
+        slotId: 'full',
+        template: 'full',
+        contentClock: fullClock,
+        draftTime: '2024/07/20 16:00:00',
+        ownQuestSupport: false,
+        soloQuestSupport: true,
+      },
+      '#/MyPage',
+      { showSplash: false }
+    );
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const d = f && f.contentWindow && f.contentWindow.document;
+          return Boolean(d && d.getElementById('MyPage'));
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'full slot MyPage ready for M5.1 SD smoke'
+    );
+
+    // 1. Start real main quest 1011011
+    const startInfo = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const $ = w.jQuery || w.$;
+      const common = w.require('backboneCommon');
+
+      const startRaw = window.CNOfflineHost.dispatch('POST', '/magica/api/quest/start', {
+        questBattleId: 1011011,
+        deckType: 11,
+      });
+      const startReply = JSON.parse(startRaw);
+      const questId = startReply?.body?.userQuestBattleResultList?.[0]?.id;
+      if (!questId) throw new Error('Failed to start quest 1011011: ' + startRaw);
+
+      $('#commandDiv').off('nativeCallback').one('nativeCallback', function (_ev, resp) {
+        if (resp && resp.webData) common.responseSetStorage(resp.webData);
+        w.location.hash = '#/QuestBackground';
+      });
+      w.androidCommand.jsCallback('400,false');
+      w.androidCommand.jsCallback('271,' + JSON.stringify({
+        questId,
+        resultUrl: '/magica/index.html#/QuestResult',
+        retireUrl: '/magica/index.html#/MainQuest',
+        questLoop: false,
+      }));
+      return { questId };
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(
+            d &&
+            d.active &&
+            d.stageMode === 'sd' &&
+            d.sdLoadedCount >= 2 &&
+            d.armatureFramesRendered > 0 &&
+            d.renderedDiscCards >= 5
+          );
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'Quest 1011011 mounted in default SD mode with loaded player & enemy armatures'
+    );
+
+    const mountDiag = (await ctx.mainWindow.webContents.executeJavaScript(
+      `window.__MAGIA_BATTLE_STAGE__.getDiagnostics()`
+    )) as {
+      stageMode: string;
+      sdLoadedCount: number;
+      sdFallbackCount: number;
+      armatureFramesRendered: number;
+      renderedEnemyCards: number;
+      renderedPlayerCards: number;
+    };
+    checks.sdMount = {
+      questId: startInfo.questId,
+      stageMode: mountDiag.stageMode,
+      sdLoadedCount: mountDiag.sdLoadedCount,
+      sdFallbackCount: mountDiag.sdFallbackCount,
+      armatureFramesRendered: mountDiag.armatureFramesRendered,
+      renderedEnemyCards: mountDiag.renderedEnemyCards,
+      renderedPlayerCards: mountDiag.renderedPlayerCards,
+    };
+
+    // 2. Select 3 real discs manually & complete Turn 1 (2x speed so frame events & VFX fire naturally)
+    await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      bs.setSpeed(2);
+      bs.selectDiscByIndex(0);
+      bs.selectDiscByIndex(1);
+      bs.selectDiscByIndex(2);
+    })()`);
+
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const d = bs && bs.getDiagnostics();
+          return Boolean(d && d.active && !d.isAnimating && d.totalTurn >= 1);
+        })()`);
+        return Boolean(ok);
+      },
+      15000,
+      'Turn 1 completed with SD frame events & VFX'
+    );
+
+    const turn1Check = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const d = bs.getDiagnostics();
+      const mismatches = [];
+      const allUnits = [
+        ...bs.engine.model.playerCamp.getBodyUnits(),
+        ...bs.engine.model.enemyCamp.getBodyUnits(),
+      ];
+      for (const u of allUnits) {
+        const s = bs.shadowByUid.get(u.uniqueId);
+        if (!s || s.hp !== u.hp || s.mp !== u.mp || s.isDead !== u.isDead) {
+          mismatches.push({
+            uid: u.uniqueId,
+            name: u.name,
+            live: { hp: u.hp, mp: u.mp, isDead: u.isDead },
+            shadow: s ? { hp: s.hp, mp: s.mp, isDead: s.isDead } : null,
+          });
+        }
+      }
+      return {
+        totalTurn: d.totalTurn,
+        frameEventsProcessed: d.frameEventsProcessed,
+        vfxTriggeredCount: d.vfxTriggeredCount,
+        armatureFramesRendered: d.armatureFramesRendered,
+        unitCountChecked: allUnits.length,
+        mismatches,
+      };
+    })()`)) as {
+      totalTurn: number;
+      frameEventsProcessed: number;
+      vfxTriggeredCount: number;
+      armatureFramesRendered: number;
+      unitCountChecked: number;
+      mismatches: unknown[];
+    };
+
+    if (
+      turn1Check.frameEventsProcessed <= 0 ||
+      turn1Check.vfxTriggeredCount <= 0 ||
+      turn1Check.mismatches.length > 0
+    ) {
+      throw new Error(`M5.1 Turn 1 frame-event/VFX/shadow sync failed: ${JSON.stringify(turn1Check)}`);
+    }
+    checks.turn1Sync = turn1Check;
+
+    // 3. Mid-battle view toggle `'sd' -> 'card' -> 'sd'` while keeping 1 selected disc & hand intact
+    const toggleCheck = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      const btn = document.getElementById('battleViewToggleBtn');
+      const sdEl = document.getElementById('battleSdStage');
+      const arenaEl = document.getElementById('battleArenaEl');
+
+      // Select 1 disc first
+      bs.selectDiscByIndex(0);
+      const selBefore = bs.getDiagnostics().selectedCount;
+      const handBefore = bs.getDiagnostics().handCount;
+
+      // Toggle SD -> Card
+      btn.click();
+      const cardState = {
+        stageMode: bs.getDiagnostics().stageMode,
+        sdHidden: sdEl.classList.contains('hidden'),
+        arenaVisible: !arenaEl.classList.contains('hidden'),
+        selectedCount: bs.getDiagnostics().selectedCount,
+        handCount: bs.getDiagnostics().handCount,
+        renderedEnemyCards: bs.getDiagnostics().renderedEnemyCards,
+        renderedPlayerCards: bs.getDiagnostics().renderedPlayerCards,
+      };
+
+      // Toggle Card -> SD
+      btn.click();
+      const sdRestoredState = {
+        stageMode: bs.getDiagnostics().stageMode,
+        sdVisible: !sdEl.classList.contains('hidden'),
+        arenaHidden: arenaEl.classList.contains('hidden'),
+        selectedCount: bs.getDiagnostics().selectedCount,
+        handCount: bs.getDiagnostics().handCount,
+        renderedEnemyCards: bs.getDiagnostics().renderedEnemyCards,
+        renderedPlayerCards: bs.getDiagnostics().renderedPlayerCards,
+      };
+
+      // Cancel the 1 disc and turn on Auto 3x to finish battle
+      bs.cancelLastDisc();
+      bs.setSpeed(3);
+      bs.setAuto(true);
+
+      return { selBefore, handBefore, cardState, sdRestoredState };
+    })()`)) as {
+      selBefore: number;
+      handBefore: number;
+      cardState: {
+        stageMode: string;
+        sdHidden: boolean;
+        arenaVisible: boolean;
+        selectedCount: number;
+        handCount: number;
+      };
+      sdRestoredState: {
+        stageMode: string;
+        sdVisible: boolean;
+        arenaHidden: boolean;
+        selectedCount: number;
+        handCount: number;
+      };
+    };
+
+    if (
+      toggleCheck.selBefore !== 1 ||
+      toggleCheck.cardState.stageMode !== 'card' ||
+      !toggleCheck.cardState.sdHidden ||
+      !toggleCheck.cardState.arenaVisible ||
+      toggleCheck.cardState.selectedCount !== 1 ||
+      toggleCheck.cardState.handCount !== toggleCheck.handBefore ||
+      toggleCheck.sdRestoredState.stageMode !== 'sd' ||
+      !toggleCheck.sdRestoredState.sdVisible ||
+      !toggleCheck.sdRestoredState.arenaHidden ||
+      toggleCheck.sdRestoredState.selectedCount !== 1 ||
+      toggleCheck.sdRestoredState.handCount !== toggleCheck.handBefore
+    ) {
+      throw new Error(`M5.1 mid-battle SD/Card toggle failed: ${JSON.stringify(toggleCheck)}`);
+    }
+    checks.viewToggle = toggleCheck;
+
+    // 4. Finish quest 1011011 into #/QuestResult (3/3 stars)
+    await waitForCondition(
+      async () => {
+        const ok = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+          const f = document.getElementById('gameFrame');
+          const w = f && f.contentWindow;
+          const bs = window.__MAGIA_BATTLE_STAGE__;
+          const hash = w && w.location ? w.location.hash : '';
+          return Boolean(
+            bs && !bs.getDiagnostics().active &&
+            hash.includes('QuestResult') &&
+            !f.classList.contains('webview-hidden')
+          );
+        })()`);
+        return Boolean(ok);
+      },
+      30000,
+      'Quest 1011011 finished into #/QuestResult'
+    );
+
+    const finalCheck = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+      const f = document.getElementById('gameFrame');
+      const w = f.contentWindow;
+      const common = w.require('backboneCommon');
+      const resp = common.questNativeResponse;
+      const row = resp && resp.userQuestBattleResultList && resp.userQuestBattleResultList[0];
+      const qb = (resp && resp.userQuestBattleList || []).find((x) => x.questBattleId === 1011011);
+      const bs = window.__MAGIA_BATTLE_STAGE__;
+      return {
+        hash: w.location.hash,
+        status: row ? row.questBattleStatus : null,
+        cleared: qb ? qb.cleared : null,
+        stars: qb ? [qb.missionStatus1, qb.missionStatus2, qb.missionStatus3].filter((s) => s === 'CLEARED').length : 0,
+        finalDiag: bs ? bs.getDiagnostics() : null,
+      };
+    })()`)) as {
+      hash: string;
+      status: string | null;
+      cleared: boolean | null;
+      stars: number;
+      finalDiag: unknown;
+    };
+
+    if (finalCheck.status !== 'SUCCESSFUL' || finalCheck.stars < 3) {
+      throw new Error(`M5.1 QuestResult check failed: ${JSON.stringify(finalCheck)}`);
+    }
+    checks.questResult = {
+      hash: finalCheck.hash,
+      status: finalCheck.status,
+      cleared: finalCheck.cleared,
+      stars: finalCheck.stars,
+    };
+
+    const ok = ctx.pageErrors.length === 0;
+    console.log(
+      JSON.stringify(
+        {
+          tag: ok ? 'M5A_SMOKE_PASS' : 'M5A_SMOKE_FAIL',
+          wallElapsedMs: Date.now() - t0,
+          checks,
+          consoleErrors: ctx.pageErrors,
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
+    app.exit(ok ? 0 : 1);
+  } catch (err) {
+    let debugState: unknown = null;
+    try {
+      debugState = await ctx.mainWindow.webContents.executeJavaScript(`(() => {
+        const f = document.getElementById('gameFrame');
+        const w = f && f.contentWindow;
+        return {
+          hash: w ? w.location.hash : null,
+          battleDiag: window.__MAGIA_BATTLE_STAGE__ ? window.__MAGIA_BATTLE_STAGE__.getDiagnostics() : null,
+        };
+      })()`);
+    } catch {}
+    console.error(
+      JSON.stringify(
+        {
+          tag: 'M5A_SMOKE_FAIL',
+          error: err instanceof Error ? err.message : String(err),
+          debugState,
+          checks,
+          consoleErrors: ctx.pageErrors,
+          consoleLogs: ctx.consoleLogs.slice(-30),
+        },
+        null,
+        2
+      )
+    );
+    ctx.releaseActiveSession();
     app.exit(1);
   }
 }

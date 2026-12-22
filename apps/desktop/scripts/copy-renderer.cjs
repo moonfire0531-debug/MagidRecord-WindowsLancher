@@ -256,6 +256,101 @@ function buildEventMapEngineBrowserBundle() {
   fs.writeFileSync(path.join(dstDir, 'event-map-engine.bundle.js'), bundleSource, 'utf8');
 }
 
+/**
+ * Zero-dependency CJS-to-browser IIFE wrapper for CocoStudio Armature Core,
+ * FrameEventInterpreter, VFXJ parser, and BattleClock from `@magia/stage-live2d`,
+ * exposing `window.MagiaArmatureCore`, with build-time VM export verification.
+ */
+function buildArmatureCoreBrowserBundle() {
+  const stageDist = path.join(repoRoot, 'packages', 'stage-live2d', 'dist');
+
+  const modules = [
+    { id: './plist-parser', file: path.join(stageDist, 'plist-parser.js') },
+    { id: './armature-core', file: path.join(stageDist, 'armature-core.js') },
+    { id: './frame-event-interpreter', file: path.join(stageDist, 'frame-event-interpreter.js') },
+    { id: './vfxj-parser', file: path.join(stageDist, 'vfxj-parser.js') },
+    { id: './battle-presentation-math', file: path.join(stageDist, 'battle-presentation-math.js') },
+  ];
+
+  const parts = [];
+  parts.push('/* SPDX-License-Identifier: GPL-3.0-only */');
+  parts.push('/* Auto-generated browser IIFE bundle for @magia/stage-live2d Armature Core (zero third-party bundler) */');
+  parts.push('(function (root) {');
+  parts.push('  "use strict";');
+  parts.push('  var __factories = Object.create(null);');
+  parts.push('  var __cache = Object.create(null);');
+  parts.push('  function __require(id) {');
+  parts.push('    if (Object.prototype.hasOwnProperty.call(__cache, id)) return __cache[id].exports;');
+  parts.push('    var factory = __factories[id];');
+  parts.push('    if (!factory) throw new Error("[MagiaArmatureCore] Unknown module: " + id);');
+  parts.push('    var mod = { exports: {} };');
+  parts.push('    __cache[id] = mod;');
+  parts.push('    factory(mod, mod.exports, __require);');
+  parts.push('    return mod.exports;');
+  parts.push('  }');
+
+  for (const mod of modules) {
+    if (!fs.existsSync(mod.file)) {
+      throw new Error(`Missing compiled module for armature-core bundle: ${mod.file}. Run pnpm build from repo root.`);
+    }
+    const raw = fs.readFileSync(mod.file, 'utf8').replace(/^\/\/# sourceMappingURL=.*$/gm, '');
+    parts.push(`  __factories[${JSON.stringify(mod.id)}] = function (module, exports, require) {`);
+    parts.push(raw);
+    parts.push('  };');
+  }
+
+  parts.push('  var api = Object.assign(');
+  parts.push('    {},');
+  parts.push('    __require("./plist-parser"),');
+  parts.push('    __require("./armature-core"),');
+  parts.push('    __require("./frame-event-interpreter"),');
+  parts.push('    __require("./vfxj-parser"),');
+  parts.push('    __require("./battle-presentation-math")');
+  parts.push('  );');
+  parts.push('  root.MagiaArmatureCore = api;');
+  parts.push('})(typeof window !== "undefined" ? window : globalThis);');
+
+  const bundleSource = parts.join('\n');
+
+  const sandbox = {};
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(bundleSource, sandbox, { filename: 'armature-core.bundle.js' });
+  const api = sandbox.MagiaArmatureCore;
+  const requiredExports = [
+    'parseCocosPlist',
+    'evalCocosTween',
+    'parseExportJsonArmature',
+    'resolveArmatureMovement',
+    'ArmatureInstance',
+    'parseFrameEventString',
+    'FrameEventInterpreter',
+    'ALL_FRAME_EVENT_COMMANDS',
+    'parseVfxj',
+    'getVfxEntryForKeyframe',
+    'classifyVfxSemantic',
+    'BattleClock',
+    'FIELD_BASE_LEFT',
+    'FIELD_BASE_RIGHT',
+    'FIELD_UNIT_SCALE',
+    'getGridWorldPos',
+    'getPriority',
+    'worldToCanvas',
+    'canvasToWorld',
+    'posToGridXY',
+    'easeOutPower',
+    'GRID_RANGE_BIAS_TABLE_1',
+    'GRID_RANGE_BIAS_TABLE_2',
+  ];
+  const missing = requiredExports.filter((k) => !api || api[k] === undefined);
+  if (missing.length > 0) {
+    throw new Error(`[buildArmatureCoreBrowserBundle] Missing core exports: ${missing.join(', ')}`);
+  }
+
+  fs.writeFileSync(path.join(dstDir, 'armature-core.bundle.js'), bundleSource, 'utf8');
+}
+
 buildStoryEngineBrowserBundle();
 buildBattleEngineBrowserBundle();
 buildEventMapEngineBrowserBundle();
+buildArmatureCoreBrowserBundle();
