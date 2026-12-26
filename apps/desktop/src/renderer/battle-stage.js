@@ -260,7 +260,7 @@
 
       // Connect drag-and-drop state
       this.connectDrag = null;
-      this._suppressClickUntil = 0;
+      this.pendingHold = null;
       this._lastAttackPlayerUid = 0;
       this.pendingTimers = new Set();
       this.presentationTimers = new Set();
@@ -586,6 +586,7 @@
         const top = overlayLayers.find((layer) => !layer.classList.contains('hidden'));
         if (top) {
           this._cancelConnectDrag();
+          this._cancelHold();
           this._hideTooltip();
         }
         for (const child of this.rootEl.children) {
@@ -600,23 +601,90 @@
       this.rootEl.addEventListener('pointerup', (e) => e.stopPropagation());
     }
 
+    _cancelHold(suppress = true) {
+      const hold = this.pendingHold;
+      if (!hold) return;
+      clearTimeout(hold.timer);
+      if (suppress) hold.suppressClick();
+      this.pendingHold = null;
+    }
+
+    _bindHold(el, onHold) {
+      // Consume only the click from this press, including on boss subcells.
+      let consumed = false;
+      el.addEventListener('click', (e) => {
+        if (consumed && e.detail) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
+        consumed = false;
+      }, true);
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.isPrimary === false || this.connectDrag) return;
+        this._cancelHold();
+        consumed = false;
+        const hold = {
+          pointerId: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          suppressClick: () => { consumed = true; },
+        };
+        this.pendingHold = hold;
+        hold.timer = setTimeout(() => {
+          if (hold !== this.pendingHold) return;
+          this._cancelHold();
+          if (el.isConnected && !el.closest('[inert]')) onHold();
+        }, 420);
+      });
+    }
+
+    _bindUnitDetailGesture(el, unit) {
+      const inspect = () => {
+        if (!this._canChooseAction() || this.connectDrag || unit.isDead) return;
+        this._playSeSafe('1002');
+        this.openUnitDetail(unit.uniqueId);
+      };
+      this._bindHold(el, inspect);
+      el.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        this._cancelHold();
+        inspect();
+      });
+    }
+
     _bindGlobalEvents() {
       // The stage isolates pointer events from the web game. Observe releases
       // in capture phase, including releases outside the logical stage.
+      const checkHoldMovement = (e) => {
+        const hold = this.pendingHold;
+        if (hold?.pointerId === e.pointerId) {
+          const scale = this.rootEl.getBoundingClientRect().width / 1024;
+          if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 9 * scale) this._cancelHold();
+        }
+      };
+      window.addEventListener('pointerrawupdate', checkHoldMovement, true);
       window.addEventListener('pointermove', (e) => {
+        checkHoldMovement(e);
         if (this.connectDrag?.pointerId === e.pointerId) this._updateConnectDrag(e);
       }, true);
       window.addEventListener('pointerup', (e) => {
+        checkHoldMovement(e);
+        if (this.pendingHold?.pointerId === e.pointerId) this._cancelHold(false);
         if (this.connectDrag?.pointerId === e.pointerId) this._finishConnectDrag(e);
       }, true);
-      const cancelDrag = (e) => {
+      const cancelGesture = (e) => {
+        if (this.pendingHold?.pointerId === e.pointerId) this._cancelHold();
         if (this.connectDrag?.pointerId === e.pointerId) this._cancelConnectDrag();
       };
-      window.addEventListener('pointercancel', cancelDrag, true);
-      window.addEventListener('lostpointercapture', cancelDrag, true);
-      window.addEventListener('blur', () => this._cancelConnectDrag());
+      const cancelAll = () => {
+        this._cancelHold();
+        this._cancelConnectDrag();
+      };
+      window.addEventListener('pointercancel', cancelGesture, true);
+      window.addEventListener('lostpointercapture', cancelGesture, true);
+      window.addEventListener('blur', cancelAll);
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) this._cancelConnectDrag();
+        if (document.hidden) cancelAll();
       });
 
       // Battle keyboard shortcuts (only active when battle stage is on top & no story/input active)
@@ -1539,7 +1607,7 @@
 
     _resolveUnitPortraitUrl(unit) {
       if (!unit) return null;
-      const kind = unit.side === 1 ? 'enemy' : 'face';
+      const kind = unit.side === getBattleApi().CampSide.ENEMY ? 'enemy' : 'face';
       const cached = this.unitArtMap.get(this._unitArtKey(unit, kind));
       if (cached) return cached;
       if (unit.cardId) {
@@ -1773,7 +1841,7 @@
       const kind = isDoppel ? 'd' : 'm';
       const ar = ticket.actionResult;
       const unit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
-      const side = unit && unit.side === 1 ? 'l' : 'r';
+      const side = unit && unit.side === getBattleApi().CampSide.ENEMY ? 'l' : 'r';
       const skillName = ticket.artUnitName || (isDoppel ? 'Doppel' : 'Magia');
 
       if (isDoppel) {
@@ -2075,7 +2143,7 @@
         seen.add(key);
 
         const unit = rec.unitUniqueId > 0 ? this._findUnitByUniqueId(rec.unitUniqueId) : null;
-        const side = unit && unit.side === 1 ? 'left' : 'right';
+        const side = unit && unit.side === getBattleApi().CampSide.ENEMY ? 'left' : 'right';
         const meta = INDICATE_TYPE_META[rec.indicateType] || { badge: '被动', cls: 'buff' };
         const slot = side === 'left' ? leftIdx++ : rightIdx++;
         if (slot >= 4) continue;
@@ -2100,7 +2168,7 @@
       const activeConds = Array.isArray(snap.activeConditions) ? snap.activeConditions : [];
       if (
         activeConds.some((c) => c === 'STUN' || c === 'CHARM' || c === 'RESTRAINT') ||
-        (unit.side === 0 && unit.canConnect())
+        (unit.side === getBattleApi().CampSide.PLAYER && unit.canConnect())
       ) {
         return 'stance_con';
       }
@@ -3234,7 +3302,7 @@
       this.activeSkillDirector = null;
       this.lastVoiceNumByUid.clear();
       this._cancelConnectDrag();
-      this._suppressClickUntil = 0;
+      this._cancelHold();
       this._lastAttackPlayerUid = 0;
       this._hideTooltip();
       this._hideTipsOverlay();
@@ -3314,7 +3382,8 @@
     // =========================================================================
 
     _unitArtKey(unit, kind) {
-      return `${unit.cardId || ''}:${unit.charId || ''}:${unit.miniCharId || ''}:${kind}`;
+      const mini = kind === 'doppel' ? unit.raw?.miniDoppelId || unit.raw?.doppelId : unit.miniCharId;
+      return `${unit.cardId || ''}:${unit.charId || ''}:${mini || ''}:${kind}`;
     }
 
     _syncBgImgVisibility() {
@@ -3339,6 +3408,8 @@
         tokens.push(this._unitArtKey(u, 'face'));
         tokens.push(this._unitArtKey(u, 'disc'));
         tokens.push(this._unitArtKey(u, 'bust'));
+        tokens.push(this._unitArtKey(u, 'portrait'));
+        if (u.doppelSkill) tokens.push(this._unitArtKey(u, 'doppel'));
       }
       for (const u of this.engine.model.enemyCamp.getBodyUnits()) {
         tokens.push(this._unitArtKey(u, 'enemy'));
@@ -3553,7 +3624,8 @@
       const skill = !meta && (doppel ? unit?.doppelSkill : unit?.magiaSkill);
       const base = meta ? meta.baseFrame : doppel ? 'doppel_d_01.png' : 'magia_d_01.png';
       const label = meta ? meta.txFrame : doppel ? 'ui_command_tx_06.png' : 'ui_command_tx_05.png';
-      const art = this._discPortrait(unit);
+      const art = (doppel && unit && this.unitArtMap.get(this._unitArtKey(unit, 'doppel'))) ||
+        this._discPortrait(unit);
       const donorArt = this._discPortrait(donor);
       const img = (cls, url) => `<img class="battle-odisc-${cls}" src="${escapeHtml(url)}" alt="" draggable="false" />`;
       const sprite = (cls, frame) => img(cls, tex.uiSpriteUrl(frame));
@@ -3916,8 +3988,7 @@
           }
 
           const onUnitClick = () => {
-            if (performance.now() < this._suppressClickUntil) return;
-            if (!this.engine || this.isAnimating || snap.isDead) return;
+            if (!this._canChooseAction() || this.connectDrag || snap.isDead) return;
             if (side === 'enemy') {
               this.engine.setLockedTarget(body.pos);
               this._playSeSafe('1002');
@@ -3927,18 +3998,12 @@
             }
           };
 
-          const onUnitContextMenu = (ev) => {
-            ev.preventDefault();
-            if (!this.engine || this.isAnimating) return;
-            this.openUnitDetail(body.uniqueId);
-          };
-
           const hitboxEl = wrap.querySelector('.battle-sd-hitbox');
           const plateEl = wrap.querySelector('.battle-sd-bar-plate');
           for (const target of [hitboxEl, plateEl]) {
             if (!target) continue;
             target.addEventListener('click', onUnitClick);
-            target.addEventListener('contextmenu', onUnitContextMenu);
+            this._bindUnitDetailGesture(target, body);
           }
 
           hudLayer.appendChild(wrap);
@@ -4189,10 +4254,9 @@
         card.appendChild(overlay);
       }
 
-      // Click handlers: lock enemy target OR open player active skills
+      this._bindUnitDetailGesture(card, unit);
       card.addEventListener('click', () => {
-        if (performance.now() < this._suppressClickUntil) return;
-        if (!this.engine || this.isAnimating || snap.isDead) return;
+        if (!this._canChooseAction() || this.connectDrag || snap.isDead) return;
         if (opts.side === 'enemy') {
           this.engine.setLockedTarget(unit.pos);
           this._playSeSafe('1002');
@@ -5132,7 +5196,7 @@
             ticket.ticketType === TT.ATTACK_PURSUE
           ) {
             const actorUnit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
-            if (actorUnit && actorUnit.side === 0) {
+            if (actorUnit && actorUnit.side === getBattleApi().CampSide.PLAYER) {
               this._lastAttackPlayerUid = actorUnit.uniqueId;
               const avNum = Number(ar && ar.attackVoice) || 6;
               const atkVoiceType = avNum >= 8 ? 7 : avNum === 7 ? 6 : 3;
@@ -5250,7 +5314,7 @@
           const hit = hits[i];
           if (hit && hit.targetUniqueId > 0 && !hit.isHeal && !hit.isMiss && !hit.isEvade && hit.damage > 0 && !hurtVoicePlayed) {
             const victimUnit = this._findUnitByUniqueId(hit.targetUniqueId);
-            if (victimUnit && victimUnit.side === 0 && victimUnit.isAlive()) {
+            if (victimUnit && victimUnit.side === getBattleApi().CampSide.PLAYER && victimUnit.isAlive()) {
               const heavy = victimUnit.maxHp > 0 && hit.damage / victimUnit.maxHp >= 0.25;
               this._playUnitVoiceType(victimUnit, heavy ? 9 : 8);
               hurtVoicePlayed = true;
@@ -5302,9 +5366,9 @@
             const tAv = this.armatureRenderer.getAvatar(snap.uniqueId);
             if (snap.isDead && !prevDeadSet.has(snap.uniqueId)) {
               const deadUnit = this._findUnitByUniqueId(snap.uniqueId);
-              if (deadUnit && deadUnit.side === 1) {
+              if (deadUnit && deadUnit.side === getBattleApi().CampSide.ENEMY) {
                 this._spawnChestDrop(snap.uniqueId);
-              } else if (deadUnit && deadUnit.side === 0) {
+              } else if (deadUnit && deadUnit.side === getBattleApi().CampSide.PLAYER) {
                 this._playUnitVoiceType(deadUnit, 19);
               }
               if (tAv) {
@@ -5917,21 +5981,20 @@
 
     openUnitDetail(initialUid) {
       if (!this.engine || !this.els.unitDetailOverlay) return;
-      const allUnits = [
-        ...this.engine.model.playerCamp.getBodyUnits(),
-        ...this.engine.model.enemyCamp.getBodyUnits(),
-      ];
-      if (allUnits.length === 0) return;
-      let target = allUnits.find((u) => u.uniqueId === initialUid) || allUnits.find((u) => !u.isDead) || allUnits[0];
+      const allies = this.engine.model.playerCamp.getBodyUnits();
+      const target = (initialUid != null && this._findUnitByUniqueId(initialUid)) ||
+        allies.find((u) => !u.isDead) || allies[0];
+      if (!target) return;
       this._cancelConnectDrag();
       this._hideTooltip();
       this.unitDetailOpen = true;
       this.unitDetailUid = target.uniqueId;
       this._setPresentationPaused(true);
-      this._renderUnitDetailOverlay(allUnits, target);
+      this._renderUnitDetailOverlay(allies, target);
     }
 
     closeUnitDetail() {
+      this._cancelHold();
       this.unitDetailOpen = false;
       this.unitDetailUid = null;
       if (this.els && this.els.unitDetailOverlay) {
@@ -5941,146 +6004,155 @@
       if (!this.pauseModalOpen) this._setPresentationPaused(false);
     }
 
-    _renderUnitDetailOverlay(allUnits, unit) {
-      const overlay = this.els && this.els.unitDetailOverlay;
-      if (!overlay || !unit) return;
+    _renderUnitDetailOverlay(allies, unit) {
+      const overlay = this.els.unitDetailOverlay;
+      const api = getBattleApi();
       const tex = getUiTex();
-      const idx = allUnits.findIndex((u) => u.uniqueId === unit.uniqueId);
       const snap = this.shadowByUid.get(unit.uniqueId) || unit.toShadowSnapshot();
-      const isEnemy = unit.side === 1;
-      const hpPct = snap.maxHp > 0 ? Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100)) : 0;
-      const bustUrl = isEnemy
-        ? this.unitArtMap.get(this._unitArtKey(unit, 'enemy')) || ''
-        : this.unitArtMap.get(this._unitArtKey(unit, 'bust')) ||
-          this.unitArtMap.get(this._unitArtKey(unit, 'face')) ||
-          '';
-      const rank = Math.max(1, Math.min(5, Number(unit.rank || unit.rarity) || 4));
-      const starsHtml = Array.from({ length: rank })
-        .map(() => `<img class="battle-qus-star" src="${tex.uiSpriteUrl('qus_rarity.png')}" alt="★" draggable="false" />`)
-        .join('');
-
-      const discs = Array.isArray(unit.discList) ? unit.discList : [];
-      const discsHtml = discs
-        .slice(0, 5)
-        .map((dt) => `<img class="battle-qus-disc-ico" src="${tex.uiSpriteUrl(discMeta(dt).qusFrame)}" alt="" draggable="false" />`)
-        .join('');
-
-      const cSkill = unit.connectSkill;
-      const mSkill = unit.magiaSkill;
-      const dSkill = unit.doppelSkill;
-      const memorias = [
-        ...(Array.isArray(unit.activeMemorias) ? unit.activeMemorias : []),
-        ...(Array.isArray(unit.passiveMemorias) ? unit.passiveMemorias : []),
-      ];
-      const formationName = this._t(
-        (this.engine.model.rawInput && this.engine.model.rawInput.scenario && this.engine.model.rawInput.scenario.formationName) ||
-          '队伍阵形'
-      );
-      const mTarget = (mSkill && mSkill.arts && mSkill.arts[0] && mSkill.arts[0].target) || 'ALL';
-      const statusIds = this._collectUnitStatusIconIds(unit, snap).slice(0, 8);
-
-      const memSlotsHtml = [0, 1, 2, 3]
-        .map((si) => {
-          const mem = memorias[si];
-          if (!mem) {
-            return (
-              '<div class="battle-qus-card is-locked">' +
-              `  <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_memoria_notrelease.png')}" alt="未解放" draggable="false" />` +
-              '</div>'
-            );
-          }
-          return (
-            '<div class="battle-qus-card">' +
-            `  <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_skill_base.png')}" alt="" draggable="false" />` +
-            '  <div class="battle-qus-card-inner">' +
-            `    <img class="battle-qus-skill-ico" src="${tex.skillIconUrl(mem.icon)}" alt="" draggable="false" />` +
-            `    <div class="battle-qus-card-name">${escapeHtml(this._t(mem.name || '记忆结晶'))}</div>` +
-            '  </div>' +
-            '</div>'
-          );
-        })
-        .join('');
-
-      overlay.innerHTML =
-        `<button id="battleQusBackBtn" type="button" class="battle-qus-back-btn"><img src="${tex.uiSpriteUrl('qus_btn_back.png')}" alt="返回" draggable="false" /></button>` +
-        '<div class="battle-qus-layout">' +
-        '  <div class="battle-qus-left">' +
-        (bustUrl ? `    <img class="battle-qus-portrait" src="${escapeHtml(bustUrl)}" alt="" draggable="false" />` : '') +
-        `    <button id="battleQusPrevBtn" type="button" class="battle-qus-arrow left"><img src="${tex.uiSpriteUrl('qus_chara_arrow_l.png')}" alt="◀" draggable="false" /></button>` +
-        `    <button id="battleQusNextBtn" type="button" class="battle-qus-arrow right"><img src="${tex.uiSpriteUrl('qus_chara_arrow_r.png')}" alt="▶" draggable="false" /></button>` +
-        '    <div class="battle-qus-nameplate">' +
-        `      <img class="battle-qus-base-img" src="${tex.uiSpriteUrl(isEnemy ? 'qus_enemy_base.png' : 'qus_chara_base.png')}" alt="" draggable="false" />` +
-        `      <img class="battle-qus-att-ico" src="${tex.qusAttUrl(snap.align)}" alt="" draggable="false" />` +
-        `      <div class="battle-qus-stars">${isEnemy ? '' : starsHtml}</div>` +
-        `      <div class="battle-qus-lv">Lv ${unit.level || 1}</div>` +
-        `      <div class="battle-qus-name">${escapeHtml(this._t(unit.name || `Unit ${unit.cardId}`))}</div>` +
-        '      <div class="battle-qus-hp-row">' +
-        `        <span class="battle-qus-hp-num">${formatNum(snap.hp)} / ${formatNum(snap.maxHp)}</span>` +
-        '        <div class="battle-qus-hp-track">' +
-        `          <div class="battle-qus-hp-fill" style="width:${hpPct.toFixed(1)}%"></div>` +
-        '        </div>' +
-        '      </div>' +
-        '    </div>' +
-        '  </div>' +
-        '  <div class="battle-qus-right">' +
-        '    <div class="battle-qus-section-hdr">' +
-        `      <img src="${tex.uiSpriteUrl('qus_header_base.png')}" alt="" draggable="false" /><span>行动盘·技能</span>` +
-        '      <span class="battle-qus-stats-inline">' +
-        `ATK ${formatNum(unit.effectiveAttack)} · DEF ${formatNum(unit.effectiveDefense)} · MP ${Math.floor(snap.mp / 10)}/${Math.floor((snap.maxMp || 1000) / 10)}` +
-        '      </span>' +
-        '    </div>' +
-        '    <div class="battle-qus-cards-grid">' +
-        '      <div class="battle-qus-card">' +
-        `        <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_disk_base.png')}" alt="" draggable="false" />` +
-        `        <div class="battle-qus-discs-row">${discsHtml || '<span class="battle-qus-none">敌方行动模式</span>'}</div>` +
-        '      </div>' +
-        '      <div class="battle-qus-card">' +
-        `        <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_connect_base.png')}" alt="" draggable="false" />` +
-        '        <div class="battle-qus-card-inner">' +
-        (cSkill
-          ? `<img class="battle-qus-skill-ico" src="${tex.skillIconUrl(cSkill.icon)}" alt="" draggable="false" /><div class="battle-qus-card-name">${escapeHtml(this._t(cSkill.name || 'Connect'))}</div>`
-          : '<div class="battle-qus-none">无 Connect</div>') +
-        '        </div>' +
-        '      </div>' +
-        '      <div class="battle-qus-card">' +
-        `        <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_magia_base.png')}" alt="" draggable="false" />` +
-        '        <div class="battle-qus-card-inner">' +
-        (mSkill
-          ? `${tex.renderTargetRangeGridHtml(mTarget, 34)}<div class="battle-qus-card-name">${escapeHtml(this._t(mSkill.name || 'Magia'))}${dSkill ? ` / ${escapeHtml(this._t(dSkill.name || 'Doppel'))}` : ''}</div>`
-          : '<div class="battle-qus-none">无 Magia</div>') +
-        '        </div>' +
-        '      </div>' +
-        '      <div class="battle-qus-card">' +
-        `        <img class="battle-qus-card-bg" src="${tex.uiSpriteUrl('qus_formation_base.png')}" alt="" draggable="false" />` +
-        '        <div class="battle-qus-card-inner">' +
-        `          <div class="battle-qus-card-name">${escapeHtml(formationName)} · 格位 #${unit.pos}</div>` +
-        (statusIds.length > 0
-          ? `<div class="battle-qus-status-strip">${statusIds.map((id) => `<img src="${tex.statusIconUrl(id, true)}" alt="" draggable="false" />`).join('')}</div>`
-          : '') +
-        '        </div>' +
-        '      </div>' +
-        memSlotsHtml +
-        '    </div>' +
-        '  </div>' +
-        '</div>';
+      const isEnemy = unit.side === api.CampSide.ENEMY;
+      const idx = allies.indexOf(unit);
+      const pct = snap.maxHp > 0 ? Math.max(0, Math.min(100, snap.hp / snap.maxHp * 100)) : 0;
+      const image = (cls, url, alt = '') =>
+        `<img class="battle-qus-${cls}" src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" draggable="false" />`;
+      const frame = (cls, sprite, alt) => image(cls, tex.uiSpriteUrl('qus_' + sprite + '.png'), alt);
+      const back = `<button id="battleQusBackBtn" class="battle-qus-back-btn" type="button">${frame('back', 'btn_back', '返回')}</button>`;
+      const gauge = '<div class="battle-qus-gauge">' + frame('gauge-base', 'chara_hp_gauge') +
+        `<div class="battle-qus-hp-fill" style="width:${(pct * 1.22).toFixed(1)}px">${frame('fill', 'chara_hp_gauge_base')}</div></div>`;
+      const name = escapeHtml(this._t(unit.name));
+      const att = image('att-ico', tex.qusAttUrl(unit.align));
+      const hp = `<span class="battle-qus-hp-num"><span>${snap.hp}</span><span>${snap.maxHp}</span></span>`;
+      const effects = this._collectUnitStatusIconIds(unit, snap).map((id) =>
+        image('status', tex.statusIconUrl(id, false))).join('');
+      this._cancelHold();
+      this.unitDetailUid = unit.uniqueId;
+      overlay.classList.toggle('enemy-detail', isEnemy);
       overlay.classList.remove('hidden');
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-label', this._t(unit.name));
 
+      if (isEnemy) {
+        overlay.innerHTML = back +
+          '<canvas class="battle-qus-focus" width="1024" height="576"></canvas>' +
+          '<div class="battle-qus-enemy">' + frame('base-img', 'enemy_base') + att +
+          `<div class="battle-qus-name">${name}</div>${hp}${gauge}` +
+          `<div class="battle-qus-effects">${effects}</div></div>`;
+        if (this.stageMode === 'sd') {
+          this.armatureRenderer?.drawFocusedAvatar(overlay.querySelector('canvas'), unit.uniqueId);
+        }
+      } else {
+        const portrait = this.unitArtMap.get(this._unitArtKey(unit, 'portrait')) ||
+          this.unitArtMap.get(this._unitArtKey(unit, 'bust')) || this._discPortrait(unit);
+        const rank = Math.max(1, Math.min(5, Number(unit.rank) || 1));
+        const arrow = (left) => allies.length < 2 ? '' :
+          `<button type="button" id="battleQus${left ? 'Prev' : 'Next'}Btn" class="battle-qus-arrow ${left ? 'left' : 'right'}">` +
+          frame('nav', left ? 'chara_arrow_l' : 'chara_arrow_r', left ? '上一位' : '下一位') + '</button>';
+        overlay.innerHTML = back +
+          (portrait ? image('portrait', portrait) : '') + arrow(true) + arrow(false) +
+          '<div class="battle-qus-nameplate">' + frame('base-img', 'chara_base') + att +
+          `<div class="battle-qus-stars">${frame('star', 'rarity', '★').repeat(rank)}</div>` +
+          `<div class="battle-qus-lv">Lv ${unit.level}</div>` +
+          `<div class="battle-qus-name">${name}</div>${hp}${gauge}</div>` +
+          '<section class="battle-qus-right">' +
+          `<header>${frame('header-img', 'header_base')}<b>行动盘·技能</b><span>※长按技能显示详情</span></header>` +
+          '<div class="battle-qus-cards-grid"></div></section>';
+        const switchTo = (offset) => {
+          this._playSeSafe('1002');
+          this._renderUnitDetailOverlay(allies, allies[(idx + offset + allies.length) % allies.length]);
+        };
+        if (allies.length > 1) {
+          overlay.querySelector('#battleQusPrevBtn').onclick = () => switchTo(-1);
+          overlay.querySelector('#battleQusNextBtn').onclick = () => switchTo(1);
+        }
+        this._renderDetailSkills(overlay, unit, frame, image);
+      }
       overlay.querySelector('#battleQusBackBtn').onclick = () => {
         this._playSeSafe('1003');
         this.closeUnitDetail();
       };
-      overlay.querySelector('#battleQusPrevBtn').onclick = () => {
-        this._playSeSafe('1002');
-        const nextIdx = (idx - 1 + allUnits.length) % allUnits.length;
-        this.unitDetailUid = allUnits[nextIdx].uniqueId;
-        this._renderUnitDetailOverlay(allUnits, allUnits[nextIdx]);
+    }
+
+    _renderDetailSkills(overlay, unit, frame, image) {
+      const { MemoriaDisplayType: display, MemoriaType: type } = getBattleApi();
+      const tex = getUiTex();
+      const grid = overlay.querySelector('.battle-qus-cards-grid');
+      const actives = unit.getActiveMemorias();
+      const card = (bg, content = '', skill = null) => {
+        const el = document.createElement(skill ? 'button' : 'div');
+        el.className = 'battle-qus-card';
+        if (skill) {
+          el.type = 'button';
+          const label = this._t(skill.name || '');
+          const description = this._t(skill.description || skill.name || '');
+          el.setAttribute('aria-label', label + ' ' + description);
+          const show = () => this._showDetailDescription(overlay, el, description);
+          this._bindHold(el, show);
+          el.onclick = show;
+          content += `<span class="battle-qus-card-name">${escapeHtml(label)}</span>`;
+        }
+        el.innerHTML = frame('card-bg', bg) + content;
+        grid.appendChild(el);
       };
-      overlay.querySelector('#battleQusNextBtn').onclick = () => {
-        this._playSeSafe('1002');
-        const nextIdx = (idx + 1) % allUnits.length;
-        this.unitDetailUid = allUnits[nextIdx].uniqueId;
-        this._renderUnitDetailOverlay(allUnits, allUnits[nextIdx]);
+      const skillCard = (bg, skill) => {
+        if (!skill) return;
+        const active = actives.indexOf(skill);
+        let state = '';
+        if (active >= 0 && unit.canCastActiveSkill(active)) state = frame('ready', 'skill_standby');
+        else if (active >= 0 && skill.cooldown > 0) state = `<span class="battle-qus-cd">剩余 ${skill.cooldown} 回合</span>`;
+        card(bg, image('skill-ico', tex.skillIconUrl(skill.icon)) + state, skill);
       };
+      card('disk_base', '<div class="battle-qus-discs-row">' + unit.discs.slice(0, 5)
+        .map((dt) => image('disc-ico', tex.uiSpriteUrl(discMeta(dt).qusFrame), discMeta(dt).label)).join('') + '</div>');
+      if (unit.connectSkill) skillCard('connect_base', unit.connectSkill);
+      else card('connect_base', '<span class="battle-qus-card-name">无</span>');
+      const magia = unit.magiaSkill;
+      if (magia) {
+        card('magia_base', `<span class="battle-qus-magialv">${magia.level}</span>` +
+          `<span class="battle-qus-range">${this._skillRange(magia, 58)}</span>`, magia);
+      } else card('magia_base', '<span class="battle-qus-card-name">未解放</span>');
+      const formation = unit.formationSkills[0];
+      if (unit.doppelSkill) {
+        card('doppel_base', `<span class="battle-qus-doppel">${this._discLayers(unit, { doppel: true })}</span>`, unit.doppelSkill);
+      } else if (formation) skillCard('formation_base', formation);
+      else card('doppel_base_none');
+
+      // Spirit enhancement and extra abilities never occupy equipped slots.
+      const ordinary = unit.memorias.filter((m) => m.memoriaDisplay === display.MEMORIA);
+      const slots = Math.max(ordinary.length, Math.min(4, Number(unit.raw.memoriaMax) || 1));
+      for (let i = 0; i < Math.max(4, ordinary.length); i++) {
+        const m = ordinary[i];
+        if (m) skillCard(m.memoriaType === type.SKILL ? 'skill_base' : 'ability_base', m);
+        else card(i < slots ? 'skill_none' : 'memoria_notrelease');
+      }
+      for (const m of unit.memorias) {
+        if (m.memoriaDisplay === display.EMOTION) {
+          skillCard(m.memoriaType === type.SKILL ? 'emotion_skill_base' : 'emotion_ability_base', m);
+        } else if (m.memoriaDisplay === display.EXTRA) skillCard('ex_ability_base', m);
+      }
+      if (unit.doppelSkill && formation) skillCard('formation_base', formation);
+      grid.addEventListener('scroll', () => {
+        this._cancelHold();
+        overlay.querySelector('.battle-qus-description')?.remove();
+      });
+    }
+
+    _showDetailDescription(overlay, el, text) {
+      const old = overlay.querySelector('.battle-qus-description');
+      old?.remove();
+      if (old?.anchor === el) return;
+      const tip = document.createElement('div');
+      tip.className = 'battle-qus-description';
+      tip.anchor = el;
+      tip.textContent = text;
+      const bounds = el.getBoundingClientRect();
+      const stage = this.rootEl.getBoundingClientRect();
+      const x = (bounds.x + bounds.width / 2 - stage.x) * 1024 / stage.width;
+      const y = (bounds.y - stage.y) * 576 / stage.height;
+      tip.style.left = Math.min(x - 242, 618) + 'px';
+      tip.classList.toggle('below', y < 87);
+      tip.style.top = (y >= 87 ? y - 80 : y + 100) + 'px';
+      if (text.length > 65) tip.classList.add('long');
+      tip.onclick = () => tip.remove();
+      overlay.appendChild(tip);
     }
 
     closePauseModal() {

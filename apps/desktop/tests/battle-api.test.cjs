@@ -90,6 +90,11 @@ test('/_battle/api/{bg,unit-art,ui-sprite,resolve-assets} resolve real 1.8.2 ass
   const bustRes = api.handle('/_battle/api/unit-art', new URLSearchParams('cardId=10015&kind=bust'));
   assert.deepEqual([bustRes.body.readUInt32BE(16), bustRes.body.readUInt32BE(20)], [160, 220]);
 
+  const portrait = api.handle('/_battle/api/unit-art', new URLSearchParams('cardId=10012&kind=portrait'));
+  assert.deepEqual([portrait.body.readUInt32BE(16), portrait.body.readUInt32BE(20)], [512, 512]);
+  const doppel = api.handle('/_battle/api/unit-art', new URLSearchParams('miniCharId=100300&kind=doppel'));
+  assert.deepEqual([doppel.body.readUInt32BE(16), doppel.body.readUInt32BE(20)], [154, 154]);
+
   const cardRes = api.handle('/_battle/api/unit-art', new URLSearchParams('cardId=10011&kind=card'));
   assert.ok(cardRes && cardRes.status === 200);
   assert.equal(cardRes.body.readUInt32BE(0), 0x89504e47);

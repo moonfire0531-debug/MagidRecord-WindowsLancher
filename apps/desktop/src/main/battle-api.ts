@@ -1338,6 +1338,18 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
         );
       }
       if (derivedCharId) candidates.push(`resource/image_native/chara/chara_${derivedCharId}_h.png`);
+    } else if (kind === 'portrait') {
+      // Character detail uses the full, transparent 512px illustration.
+      if (cardId) {
+        candidates.push(
+          `resource/image_native/card/image/card_${cardId}_m.png`,
+          `resource/image_native/card/image/card_${cardId}_s.png`,
+          `resource/image_native/card/image/card_${cardId}_f.png`
+        );
+      }
+      if (derivedCharId) candidates.push(`resource/image_native/chara/chara_${derivedCharId}_h.png`);
+    } else if (kind === 'doppel') {
+      if (derivedMiniId) candidates.push(`resource/image_native/doppel_w/doppel_${derivedMiniId}_s.png`);
     } else if (kind === 'bust') {
       // Transparent upper body used by faceMngr. The _c image is a full card with a background.
       if (cardId) {

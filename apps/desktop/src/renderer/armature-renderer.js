@@ -1180,6 +1180,18 @@
       }
     }
 
+    drawFocusedAvatar(canvas, id) {
+      const av = this.getAvatar(id);
+      if (!av?.lastPose || av.vanished || !av.visible) return;
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.translate(STAGE_W / 2 + this.shake.x, STAGE_H / 2 + this.shake.y);
+      ctx.scale(this.camera.scale, this.camera.scale);
+      ctx.translate(-this.camera.x, this.camera.y);
+      this._drawPoseSprites(ctx, av.lastPose, av.asset.imagesByAtlas);
+      ctx.restore();
+    }
+
     _drawConnectPose(ctx, pose, av, highlight) {
       // Tint the assembled figure as one silhouette. Changing limb opacity
       // separately exposes joints and the scenery through the character.

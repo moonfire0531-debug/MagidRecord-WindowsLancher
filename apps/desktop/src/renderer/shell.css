@@ -4236,7 +4236,7 @@ body.battle-active #desktopBar .controls input {
 
 /* The mini_*_d artwork already has the circular lower edge. Keep the
    transparent headroom and the tips of hair above the gold frame. */
-:is(.is-official-disc, .battle-magia-disc, .battle-sq-layers) > :is(img, span:not(.sr-only)) {
+:is(.is-official-disc, .battle-magia-disc, .battle-sq-layers, .battle-qus-doppel) > :is(img, span:not(.sr-only)) {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -5201,288 +5201,184 @@ body.battle-active #desktopBar .controls input {
   position: absolute;
   inset: 0;
   z-index: 34;
-  background: rgba(14, 10, 24, 0.84);
-  backdrop-filter: blur(2px);
+  background: #0006;
   pointer-events: auto;
-}
-
-.battle-qus-back-btn {
-  position: absolute;
-  left: 10px;
-  top: 8px;
-  z-index: 5;
-  width: 89px;
-  height: 43px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-}
-
-.battle-qus-back-btn img { width: 100%; height: 100%; object-fit: contain; }
-
-.battle-qus-layout {
-  width: 100%;
-  height: 100%;
-  display: grid;
-  grid-template-columns: 356px 1fr;
-  gap: 12px;
-  padding: 16px 20px 12px 12px;
-  box-sizing: border-box;
-}
-
-.battle-qus-left {
-  position: relative;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-}
-
-.battle-qus-portrait {
-  position: absolute;
-  left: 50%;
-  top: 28px;
-  transform: translateX(-50%);
-  width: 320px;
-  height: 430px;
-  object-fit: contain;
-  z-index: 1;
-}
-
-.battle-qus-arrow {
-  position: absolute;
-  top: 210px;
-  width: 58px;
-  height: 66px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  z-index: 4;
-}
-.battle-qus-arrow.left { left: 2px; }
-.battle-qus-arrow.right { right: 2px; }
-.battle-qus-arrow img { width: 100%; height: 100%; object-fit: contain; }
-
-.battle-qus-nameplate {
-  position: relative;
-  z-index: 3;
-  width: 332px;
-  height: 168px;
+  font-size: 17px;
+  font-weight: 600;
+  color: #595854;
   text-align: center;
 }
 
-.battle-qus-base-img {
+.battle-stage-layer:has(.battle-unit-detail-overlay:not(.hidden)) .battle-modal-backdrop { visibility: hidden; }
+.battle-unit-detail-overlay.enemy-detail { background: linear-gradient(to right, #0007 634px, #000b 634px); }
+.battle-unit-detail-overlay button {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.battle-unit-detail-overlay button:hover { background: transparent; filter: brightness(1.04); }
+.battle-qus-back-btn, .battle-qus-arrow { position: absolute; z-index: 3; }
+.battle-qus-back-btn { left: 5px; top: 4px; width: 89px; height: 43px; }
+.battle-qus-back-btn img, .battle-qus-arrow img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.battle-qus-back-btn:active img { content: url("/_battle/api/ui-sprite?frame=qus_btn_back_push.png"); }
+.battle-qus-arrow { top: 247px; width: 72px; height: 82px; }
+.battle-qus-arrow.left { left: 0; }
+.battle-qus-arrow.right { left: 294px; }
+.battle-qus-arrow:active { transform: scale(.95); }
+.battle-qus-portrait {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  left: -73px;
+  bottom: 0;
+  width: 512px;
+  height: 512px;
   object-fit: contain;
+  object-position: bottom;
+  pointer-events: none;
 }
-
-.battle-qus-att-ico {
-  position: absolute;
-  left: 50%;
-  top: 6px;
-  transform: translateX(-50%);
-  width: 42px;
-  height: 42px;
-  z-index: 2;
-}
-
-.battle-qus-stars {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 54px;
-  display: flex;
-  justify-content: center;
-  gap: 2px;
-  z-index: 2;
-}
-
-.battle-qus-star { width: 16px; height: 18px; }
-
-.battle-qus-lv {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 76px;
-  font-size: 13px;
-  font-weight: 800;
-  color: #a64672;
-  z-index: 2;
-}
-
-.battle-qus-name {
-  position: absolute;
-  left: 20px;
-  right: 20px;
-  top: 96px;
-  font-size: 19px;
-  font-weight: 800;
-  color: #4f313b;
-  z-index: 2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.battle-qus-hp-row {
-  position: absolute;
-  left: 28px;
-  right: 28px;
-  bottom: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  z-index: 2;
-}
-
-.battle-qus-hp-num {
-  font-size: 12px;
-  font-weight: 800;
-  color: #5a3c45;
-  font-variant-numeric: tabular-nums;
-}
-
-.battle-qus-hp-track {
-  flex: 1 1 auto;
-  height: 10px;
-  border-radius: 999px;
-  background: #4e3b44;
-  border: 1.5px solid #d4a652;
-  overflow: hidden;
-}
-
-.battle-qus-hp-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #e84b86 0%, #ff82af 100%);
-}
-
-.battle-qus-right {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 20px;
-}
-
-.battle-qus-section-hdr {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 28px;
-}
-
-.battle-qus-section-hdr img {
+.battle-qus-focus, .battle-qus-base-img, .battle-qus-gauge-base,
+.battle-qus-card-bg, .battle-qus-header-img {
   position: absolute;
   left: 0;
   top: 0;
-  height: 26px;
-  width: auto;
+  pointer-events: none;
 }
 
-.battle-qus-section-hdr > span:first-of-type {
-  position: relative;
-  z-index: 2;
-  padding-left: 16px;
-  font-size: 13px;
-  font-weight: 800;
-  color: #fff;
-}
-
-.battle-qus-stats-inline {
-  font-size: 12px;
-  font-weight: 700;
-  color: #ffe9b8;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-}
-
-.battle-qus-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
-}
-
-.battle-qus-card {
-  position: relative;
-  height: 102px;
-}
-
-.battle-qus-card-bg {
+.battle-qus-nameplate, .battle-qus-enemy {
   position: absolute;
-  inset: 0;
+  left: 12px;
+  width: 342px;
+  height: 180px;
+  bottom: 0;
+}
+.battle-qus-att-ico { position: absolute; top: 15px; left: calc(50% - 22px); }
+.battle-qus-stars, .battle-qus-lv, .battle-qus-name {
+  position: absolute;
   width: 100%;
-  height: 100%;
-  object-fit: fill;
-}
-
-.battle-qus-discs-row {
-  position: relative;
-  z-index: 2;
-  height: 100%;
-  padding: 28px 12px 8px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-}
-
-.battle-qus-disc-ico {
-  width: 48px;
-  height: 48px;
-  object-fit: contain;
-}
-
-.battle-qus-card-inner {
-  position: relative;
-  z-index: 2;
-  height: 100%;
-  padding: 22px 14px 8px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  text-align: center;
-}
-
-.battle-qus-skill-ico {
-  width: 42px;
-  height: 42px;
-  object-fit: contain;
-}
-
-.battle-qus-card-name {
-  font-size: 12.5px;
-  font-weight: 800;
-  color: #4f313b;
-  max-width: 100%;
+  top: 63px;
+  line-height: 22px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.battle-qus-none {
-  font-size: 12px;
-  color: #8c7a82;
-}
-
-.battle-qus-status-strip {
+.battle-qus-lv { top: 93px; color: #644074; }
+.battle-qus-name { top: 116px; font-size: 22px; line-height: 27px; }
+.battle-qus-hp-num {
+  position: absolute;
+  top: 153px;
+  left: 53px;
+  width: 119px;
+  line-height: 20px;
+  font-size: 15px;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
+  font-variant-numeric: tabular-nums;
+  gap: 10px;
 }
+.battle-qus-hp-num span { width: 54px; text-align: left; }
+.battle-qus-hp-num span:first-child { text-align: right; }
+.battle-qus-gauge { position: absolute; width: 142px; height: 18px; top: 155px; left: 174px; }
+.battle-qus-hp-fill { position: absolute; top: 4px; left: 10px; max-width: 122px; height: 10px; overflow: hidden; }
+.battle-qus-fill { display: block; width: 122px; }
+.battle-qus-enemy { left: 634px; top: 0; width: 390px; height: 160px; }
+.battle-qus-enemy .battle-qus-att-ico { top: 8px; }
+.battle-qus-enemy .battle-qus-name { top: 60px; }
+.battle-qus-enemy .battle-qus-hp-num { top: 96px; left: 134px; gap: 13px; }
+.battle-qus-enemy .battle-qus-gauge { top: 119px; left: 123px; }
+.battle-qus-effects { position: absolute; top: 167px; left: 24px; display: flex; gap: 4px; flex-wrap: wrap; }
+.battle-qus-status { width: 26px; height: 26px; }
 
-.battle-qus-status-strip img {
-  width: 24px;
-  height: 24px;
+.battle-unit-detail-overlay:not(.enemy-detail)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 367px;
+  background: #0006;
+  pointer-events: none;
+}
+.battle-qus-right {
+  position: absolute;
+  z-index: 1;
+  inset: 36px 0 0 367px;
+  display: flex;
+  flex-direction: column;
+}
+.battle-qus-right header {
+  flex: none;
+  height: 38px;
+  color: white;
+  line-height: 26px;
+}
+.battle-qus-right header b { position: absolute; left: 8px; }
+.battle-qus-right header span { position: absolute; top: 7px; right: 93px; font-size: 15px; }
+.battle-qus-cards-grid {
+  padding: 0 15px 12px 21px;
+  display: grid;
+  grid-template-columns: repeat(2, 300px);
+  gap: 8px 21px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.battle-qus-card { position: relative; width: 300px; height: 104px; text-align: center; }
+.battle-qus-discs-row {
+  position: absolute;
+  top: 37px;
+  left: 8px;
+  width: 284px;
+  display: flex;
+  justify-content: space-around;
+}
+.battle-qus-disc-ico { height: 49px; object-fit: contain; }
+.battle-qus-skill-ico, .battle-qus-range {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+  top: 6px;
+  left: 120px;
+}
+.battle-qus-range .battle-range-grid { border: 4px double #b88a48; padding: 12px; background: #f8d7ca; gap: 1px; }
+.battle-qus-range .battle-range-dot.on { background: white; box-shadow: 0 0 0 1px #bd8265; }
+.battle-qus-magialv { position: absolute; top: 26px; left: 86px; color: #d2483d; }
+.battle-qus-doppel { position: absolute; left: 50%; top: 37px; transform: scale(.54); }
+.battle-qus-ready { position: absolute; right: 0; top: 10px; }
+.battle-qus-cd { position: absolute; right: 10px; top: 13px; font-size: 15px; color: #ad436d; }
+.battle-qus-card-name {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 6px;
+  line-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.battle-qus-description {
+  position: absolute;
+  z-index: 4;
+  width: 400px;
+  height: 84px;
+  padding: 4px 14px 19px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 15px;
+  line-height: 19px;
+  filter: drop-shadow(0 3px 4px #0006);
+}
+.battle-qus-description::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: center / contain no-repeat url("/_battle/api/ui-sprite?frame=qus_skill_detail_base.png");
+}
+.battle-qus-description.below { padding: 19px 14px 4px; }
+.battle-qus-description.below::before { transform: scaleY(-1); }
+.battle-qus-description.long {
+  font-size: 13px;
+  line-height: 15px;
 }
 
 /* Phase 4: Textured Sprite Damage Popups & Official Tips Background */
