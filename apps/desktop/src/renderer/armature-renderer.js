@@ -459,9 +459,9 @@
       }
       const homeWorldX = sumX / posList.length;
       const homeWorldY = sumY / posList.length;
-      const baseScale = spec.isMultiPart
-        ? core.FIELD_UNIT_SCALE * Math.min(1.22, 1.0 + (posList.length - 1) * 0.06)
-        : core.FIELD_UNIT_SCALE;
+      // Boss rigs already encode their size. Extra occupied cells affect
+      // the anchor and damage targets, never the scale of the skeleton.
+      const baseScale = core.FIELD_UNIT_SCALE;
 
       const instance = new core.ArmatureInstance(asset.armature, {
         x: homeWorldX,

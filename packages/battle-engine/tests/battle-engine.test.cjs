@@ -770,6 +770,13 @@ test('Multi-part Boss aggregates damage to body and counts killNum === 1 (not sa
   const bossBody = eng.model.enemyCamp.getUnitByPos(5);
   assert.ok((bossBody.statusFlags & StatusFlag.BOSS_BODY) !== 0);
   assert.equal(bossBody.partUnits.length, 3);
+  assert.equal(eng.getLockedTargetPos(), 1, 'first exposed boss cell gets the initial reticle');
+  eng.setLockedTarget(4);
+  assert.equal(eng.getLockedTargetPos(), 4);
+  eng.selectDisc(eng.getHand()[0].discId);
+  assert.equal(eng.getSelectedCommands()[0].targetPos, 4);
+  eng.setLockedTarget(2);
+  assert.equal(eng.getSelectedCommands()[0].targetPos, 4, 'retargeting only affects later discs');
 
   const res = eng.runAutoBattle(10);
   assert.equal(res.result, 'SUCCESSFUL');

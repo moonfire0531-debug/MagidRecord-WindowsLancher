@@ -2005,7 +2005,23 @@ body.battle-active #desktopBar .controls input {
   pointer-events: none;
 }
 
-.battle-sd-unit-hud.boss-multi { width: 164px; }
+.battle-sd-unit-hud.boss-multi .battle-sd-hitbox {
+  inset: auto auto 0 50%;
+  width: 0;
+  height: 0;
+  transform: scale(var(--gauge-scale, 1));
+}
+
+.battle-sd-unit-hud.boss-multi .battle-sd-fallback-badge {
+  inset: -112px -68px 0;
+}
+
+.battle-sd-boss-cell {
+  position: absolute;
+  width: 134px;
+  height: 55px;
+  transform: translate(-50%, -65%);
+}
 
 .battle-sd-unit-hud.is-dead,
 .battle-sd-unit-hud.is-hidden-avatar { visibility: hidden; }
@@ -3899,59 +3915,16 @@ body.battle-active #desktopBar .controls input {
 /* Large Boss Top Wide HP/MP Gauge (`boss_hp_bg.png`) */
 .battle-boss-hp-bar {
   position: absolute;
-  left: 512px;
-  top: 44px;
-  transform: translateX(-50%);
+  left: 18px;
+  top: 52px;
   z-index: 16;
   pointer-events: none;
-  transition: top 0.16s ease;
-}
-
-.battle-boss-hp-bar.shifted {
-  top: 96px;
-}
-
-.battle-boss-bar-inner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-.battle-boss-name-plate {
-  position: relative;
-  width: 224px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.battle-boss-name-plate img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-}
-
-.battle-boss-name-plate span {
-  position: relative;
-  z-index: 2;
-  font-size: 11px;
-  font-weight: 800;
-  color: #fff6de;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
-  max-width: 196px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .battle-boss-gauge-wrap {
   position: relative;
-  width: 340px;
-  height: 66px;
+  width: 212px;
+  height: 41px;
 }
 
 .battle-boss-bg {
@@ -3959,35 +3932,30 @@ body.battle-active #desktopBar .controls input {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: contain;
 }
 
 .battle-boss-align {
   position: absolute;
-  left: 16px;
-  top: 15px;
-  width: 36px;
-  height: 36px;
-  object-fit: contain;
-  z-index: 3;
+  left: 3px;
+  top: 3px;
+  width: 35px;
+  height: 35px;
 }
 
-.battle-boss-hp-clip {
+.battle-boss-hp-clip,
+.battle-boss-mp-clip {
   position: absolute;
-  left: 68px;
-  top: 16px;
-  width: 252px;
-  height: 14px;
+  left: 42px;
+  top: 13.5px;
+  width: 160px;
+  height: 10px;
   overflow: hidden;
 }
 
 .battle-boss-mp-clip {
-  position: absolute;
-  left: 68px;
-  top: 37px;
-  width: 228px;
-  height: 12px;
-  overflow: hidden;
+  top: 27px;
+  width: 146px;
+  height: 9px;
 }
 
 .battle-boss-bar-fill {
@@ -4000,27 +3968,17 @@ body.battle-active #desktopBar .controls input {
 }
 
 .battle-boss-bar-fill img {
-  width: 252px;
+  width: 160px;
   height: 100%;
-  object-fit: fill;
   display: block;
 }
 
-.battle-boss-hp-txt {
-  position: absolute;
-  right: 26px;
-  top: 15px;
-  z-index: 4;
-  font-size: 10px;
-  font-weight: 800;
-  color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
-  font-variant-numeric: tabular-nums;
-}
+.battle-boss-mp-clip img { width: 146px; }
 
 .battle-boss-status-row {
   display: flex;
   align-items: center;
+  margin-left: 40px;
   gap: 2px;
 }
 
@@ -5323,7 +5281,8 @@ body.battle-active #desktopBar .controls input {
 .battle-qus-enemy { left: 634px; top: 0; width: 390px; height: 160px; }
 .battle-qus-enemy .battle-qus-att-ico { top: 8px; }
 .battle-qus-enemy .battle-qus-name { top: 60px; }
-.battle-qus-enemy .battle-qus-hp-num { top: 96px; left: 134px; gap: 13px; }
+.battle-qus-enemy .battle-qus-hp-num { top: 96px; left: 39px; width: 312px; gap: 14px; }
+.battle-qus-enemy .battle-qus-hp-num span { width: 149px; }
 .battle-qus-enemy .battle-qus-gauge { top: 119px; left: 123px; }
 .battle-qus-effects { position: absolute; top: 167px; left: 24px; display: flex; gap: 4px; flex-wrap: wrap; }
 .battle-qus-status { width: 26px; height: 26px; }
@@ -5338,12 +5297,15 @@ body.battle-active #desktopBar .controls input {
 .battle-qus-right {
   position: absolute;
   z-index: 1;
-  inset: 36px 0 0 367px;
-  display: flex;
-  flex-direction: column;
+  inset: 0 0 0 367px;
+  padding-top: 36px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 .battle-qus-right header {
-  flex: none;
+  position: relative;
   height: 38px;
   color: white;
   line-height: 26px;
@@ -5355,10 +5317,6 @@ body.battle-active #desktopBar .controls input {
   display: grid;
   grid-template-columns: repeat(2, 300px);
   gap: 8px 21px;
-  overflow: hidden auto;
-  scrollbar-width: none;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
 }
 .battle-qus-card { position: relative; width: 300px; height: 104px; text-align: center; }
 .battle-qus-discs-row {
@@ -5397,8 +5355,9 @@ body.battle-active #desktopBar .controls input {
   position: absolute;
   z-index: 4;
   width: 400px;
-  height: 84px;
-  padding: 4px 14px 19px;
+  height: 105px;
+  padding: 4px 17px 19px;
+  pointer-events: none;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -5411,7 +5370,7 @@ body.battle-active #desktopBar .controls input {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: center / contain no-repeat url("/_battle/api/ui-sprite?frame=qus_skill_detail_base.png");
+  background: center / 100% 100% no-repeat url("/_battle/api/ui-sprite?frame=qus_skill_detail_base.png");
 }
 .battle-qus-description.below { padding: 19px 14px 4px; }
 .battle-qus-description.below::before { transform: scaleY(-1); }

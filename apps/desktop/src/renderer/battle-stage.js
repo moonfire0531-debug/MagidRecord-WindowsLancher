@@ -704,6 +704,7 @@
         if (this.connectDrag?.pointerId === e.pointerId) this._cancelConnectDrag();
       };
       const cancelAll = () => {
+        this.els.unitDetailOverlay?.querySelector('.battle-qus-description')?.remove();
         this._cancelHold();
         this._cancelConnectDrag();
       };
@@ -3826,18 +3827,21 @@
       return layer(snap.mp, '02') + (snap.mp > 1000 ? layer(snap.mp - 1000, '03') : '');
     }
 
+    _bossForGauge() {
+      return this._visibleEnemyCamp().getBodyUnits().find((unit) => {
+        if (unit.bossType < 2 && !unit.partUnits?.length) return false;
+        const snap = this.shadowByUid.get(unit.uniqueId) || unit.toShadowSnapshot();
+        return !snap.isDead;
+      });
+    }
+
     _renderBossHpBar() {
       const el = this.els && this.els.bossHpBar;
       if (!el || !this.engine || this.stageMode !== 'sd') {
         if (el) el.classList.add('hidden');
         return;
       }
-      const boss = this._visibleEnemyCamp()
-        .getBodyUnits()
-        .find((u) => {
-          const snap = this.shadowByUid.get(u.uniqueId) || u.toShadowSnapshot();
-          return !snap.isDead && (u.bossType >= 2 || (u.partUnits && u.partUnits.length > 0));
-        });
+      const boss = this._bossForGauge();
       if (!boss) {
         el.classList.add('hidden');
         el.innerHTML = '';
@@ -3852,11 +3856,11 @@
           : 0;
       const hasMp = snap.maxMp > 0 && (boss.magiaSkill || boss.doppelSkill);
       const statusIcons = this._collectUnitStatusIconIds(snap).slice(0, 7);
-      const hasSelected = !this.els.selectedQueue.classList.contains('hidden');
-      el.classList.toggle('shifted', hasSelected);
+      el.setAttribute('role', 'meter');
+      el.setAttribute('aria-label', this._t(boss.name || 'BOSS'));
+      el.setAttribute('aria-valuemax', String(snap.maxHp));
+      el.setAttribute('aria-valuenow', String(snap.hp));
       el.innerHTML =
-        '<div class="battle-boss-bar-inner">' +
-        `  <div class="battle-boss-name-plate"><img src="${tex.uiSpriteUrl('boss_hp_name.png')}" alt="" draggable="false" /><span>${escapeHtml(this._t(boss.name || 'BOSS'))}</span></div>` +
         '  <div class="battle-boss-gauge-wrap">' +
         `    <img class="battle-boss-bg" src="${tex.uiSpriteUrl(hasMp ? 'boss_hp_bg.png' : 'boss_hp_bg_02.png')}" alt="" draggable="false" />` +
         `    <img class="battle-boss-align" src="${tex.alignIconUrl(snap.align)}" alt="" draggable="false" />` +
@@ -3871,12 +3875,10 @@
             this._mpLayers(snap, true) +
             '</div>'
           : '') +
-        `    <span class="battle-boss-hp-txt">${formatNum(snap.hp)} / ${formatNum(snap.maxHp)}</span>` +
         '  </div>' +
         (statusIcons.length > 0
           ? `<div class="battle-boss-status-row">${statusIcons.map((id) => `<img src="${tex.statusIconUrl(id, false)}" alt="" draggable="false" />`).join('')}</div>`
-          : '') +
-        '</div>';
+          : '');
       el.classList.remove('hidden');
     }
 
@@ -3969,6 +3971,7 @@
       let livingPlayer = 0;
       let multiBossCount = 0;
 
+      const bossForGauge = this._bossForGauge();
       const renderCampUnits = (camp, side) => {
         for (const body of camp.getBodyUnits()) {
           const snap = this.shadowByUid.get(body.uniqueId) || body.toShadowSnapshot();
@@ -4084,40 +4087,37 @@
             '<div class="battle-sd-hitbox">' +
             fallbackInner +
             '</div>' +
-            gaugeHtml;
+            (body === bossForGauge ? '' : gaugeHtml);
 
-          // Multi-part Boss sub-cell lock buttons inside SD hitbox
+          // A multi-cell enemy is one rig, but each occupied magic circle is
+          // independently targetable. Use local offsets from the rig anchor
+          // so the hit areas move and scale with the field camera.
           if (side === 'enemy' && isMultiPart) {
             const hitbox = wrap.querySelector('.battle-sd-hitbox');
-            const subOverlay = document.createElement('div');
-            subOverlay.className = 'battle-boss-cells';
-            subOverlay.style.gridTemplateColumns = `repeat(${Math.min(3, posList.length)}, 1fr)`;
-            for (const p of posList) {
+            const cells = posList.map((pos) => core.getGridWorldPos(side, pos));
+            const cx = cells.reduce((sum, cell) => sum + cell.canvasX, 0) / cells.length;
+            const cy = cells.reduce((sum, cell) => sum + cell.canvasY, 0) / cells.length;
+            cells.forEach((cell, index) => {
               const sub = document.createElement('div');
-              sub.className = 'battle-boss-subcell';
-              if (lockedPos === p) sub.classList.add('is-locked-cell');
-              sub.dataset.hitPos = String(p);
-              sub.innerHTML = `<span class="battle-boss-subcell-tag">#${p}</span>`;
-              sub.addEventListener('click', (ev) => {
-                ev.stopPropagation();
-                if (!this.engine || this.isAnimating || snap.isDead) return;
-                this.engine.setLockedTarget(p);
-                this._playSeSafe('1002');
-                this._renderSdHudLayer();
-              });
-              subOverlay.appendChild(sub);
-            }
-            if (hitbox) hitbox.appendChild(subOverlay);
+              const pos = posList[index];
+              sub.className = 'battle-sd-boss-cell';
+              sub.dataset.hitPos = String(pos);
+              sub.setAttribute('aria-label', `${body.name || 'BOSS'} ${pos}`);
+              sub.style.left = `${cell.canvasX - cx}px`;
+              sub.style.top = `${cell.canvasY - cy}px`;
+              hitbox.appendChild(sub);
+            });
           }
 
-          const onUnitClick = () => {
+          const onUnitClick = (event) => {
             if (!this._canChooseAction() || this.connectDrag || snap.isDead) return;
+            this._playSeSafe('1002');
             if (side === 'enemy') {
-              this.engine.setLockedTarget(body.pos);
-              this._playSeSafe('1002');
+              const cell = event.target.closest('[data-hit-pos]');
+              this.engine.setLockedTarget(cell ? Number(cell.dataset.hitPos) : body.pos);
               this._renderSdHudLayer();
-            } else if (body.getActiveMemorias().length > 0) {
-              this.openSkillDrawer(body.pos);
+            } else {
+              this.openUnitDetail(body.uniqueId);
             }
           };
 
@@ -4384,8 +4384,9 @@
           this.engine.setLockedTarget(unit.pos);
           this._playSeSafe('1002');
           this._renderEnemyGrid();
-        } else if (unit.getActiveMemorias().length > 0) {
-          this.openSkillDrawer(unit.pos);
+        } else {
+          this._playSeSafe('1002');
+          this.openUnitDetail(unit.uniqueId);
         }
       });
 
@@ -6283,7 +6284,9 @@
           el.setAttribute('aria-label', label + ' ' + description);
           const show = () => this._showDetailDescription(overlay, el, description);
           this._bindHold(el, show);
-          el.onclick = show;
+          // Pointer hints last through the press. Keyboard activation toggles
+          // the same description for users navigating with Tab and Enter.
+          el.onclick = (event) => { if (event.detail === 0) show(); };
           content += `<span class="battle-qus-card-name">${escapeHtml(label)}</span>`;
         }
         el.innerHTML = frame('card-bg', bg) + content;
@@ -6312,7 +6315,14 @@
       } else if (formation) skillCard('formation_base', formation);
       else card('doppel_base_none');
 
-      // Spirit enhancement and extra abilities never occupy equipped slots.
+      if (unit.doppelSkill && formation) skillCard('formation_base', formation);
+      for (const m of unit.memorias) {
+        if (m.memoriaDisplay === display.EMOTION) {
+          skillCard(m.memoriaType === type.SKILL ? 'emotion_skill_base' : 'emotion_ability_base', m);
+        } else if (m.memoriaDisplay === display.EXTRA) skillCard('ex_ability_base', m);
+      }
+      // Slots follow innate abilities and spirit enhancement in the Android
+      // list. Leaving one empty must not hide the formation or push it down.
       const ordinary = unit.memorias.filter((m) => m.memoriaDisplay === display.MEMORIA);
       const slots = Math.max(ordinary.length, Math.min(4, Number(unit.raw.memoriaMax) || 1));
       for (let i = 0; i < Math.max(4, ordinary.length); i++) {
@@ -6320,16 +6330,39 @@
         if (m) skillCard(m.memoriaType === type.SKILL ? 'skill_base' : 'ability_base', m);
         else card(i < slots ? 'skill_none' : 'memoria_notrelease');
       }
-      for (const m of unit.memorias) {
-        if (m.memoriaDisplay === display.EMOTION) {
-          skillCard(m.memoriaType === type.SKILL ? 'emotion_skill_base' : 'emotion_ability_base', m);
-        } else if (m.memoriaDisplay === display.EXTRA) skillCard('ex_ability_base', m);
-      }
-      if (unit.doppelSkill && formation) skillCard('formation_base', formation);
-      grid.addEventListener('scroll', () => {
+
+      const pane = grid.parentElement;
+      let drag = null;
+      const hide = () => overlay.querySelector('.battle-qus-description')?.remove();
+      pane.addEventListener('scroll', () => {
         this._cancelHold();
-        overlay.querySelector('.battle-qus-description')?.remove();
+        hide();
       });
+      // Touch scrolls natively. For a mouse, drag the list as on a phone
+      // while retaining a stationary long press on the skill underneath.
+      pane.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        hide();
+        if (event.isTrusted) pane.setPointerCapture(event.pointerId);
+        if (event.pointerType !== 'touch') {
+          drag = { y: event.clientY, top: pane.scrollTop, id: event.pointerId };
+        }
+      });
+      pane.addEventListener('pointermove', (event) => {
+        if (drag?.id !== event.pointerId) return;
+        const dy = (event.clientY - drag.y) * 576 / this.rootEl.getBoundingClientRect().height;
+        if (drag.moved || Math.abs(dy) > 9) {
+          drag.moved = true;
+          pane.scrollTop = drag.top - dy;
+        }
+      });
+      const release = () => {
+        drag = null;
+        hide();
+      };
+      pane.addEventListener('pointerup', release);
+      pane.addEventListener('pointercancel', release);
+      pane.addEventListener('lostpointercapture', release);
     }
 
     _showDetailDescription(overlay, el, text) {
@@ -6343,12 +6376,11 @@
       const bounds = el.getBoundingClientRect();
       const stage = this.rootEl.getBoundingClientRect();
       const x = (bounds.x + bounds.width / 2 - stage.x) * 1024 / stage.width;
-      const y = (bounds.y - stage.y) * 576 / stage.height;
+      const y = (bounds.y + bounds.height / 2 - stage.y) * 576 / stage.height;
       tip.style.left = Math.min(x - 242, 618) + 'px';
-      tip.classList.toggle('below', y < 87);
-      tip.style.top = (y >= 87 ? y - 80 : y + 100) + 'px';
+      tip.classList.toggle('below', y < 116);
+      tip.style.top = (y >= 116 ? y - 109 : y + 4) + 'px';
       if (text.length > 65) tip.classList.add('long');
-      tip.onclick = () => tip.remove();
       overlay.appendChild(tip);
     }
 

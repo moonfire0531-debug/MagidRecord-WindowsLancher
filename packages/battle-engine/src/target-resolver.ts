@@ -97,11 +97,13 @@ export class TargetResolver {
         return candidate;
       }
     }
-    const living = opponentCamp.getLivingBodies();
-    if (living.length === 0) return null;
-    // Default lock-on prefers front-most / lowest pos living unit
-    living.sort((a, b) => a.pos - b.pos);
-    return living[0];
+    // The initial reticle and Blast row/column follow the first occupied
+    // cell. A multipart boss can have its body at 5 but a front cell at 1.
+    let first: BattleUnit | null = null;
+    for (const cell of opponentCamp.units) {
+      if (cell.isAlive() && (!first || cell.pos < first.pos)) first = cell;
+    }
+    return first;
   }
 
   /**
