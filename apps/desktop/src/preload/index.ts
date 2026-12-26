@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 import { contextBridge, ipcRenderer } from 'electron';
+import type { BattleStageSettings } from '../main/battle-api';
 
 function syncCall(op: string, payload?: unknown): unknown {
   return ipcRenderer.sendSync('magia:sync', { op, payload });
@@ -116,13 +117,7 @@ const desktopHostApi = {
           syncCall('getBattleStageConfig') ||
             '{"battleStageMode":"sd","skipMagiaInAuto":false,"autoUseMagia":true,"autoUseSkill":true,"autoUseConnect":true}'
         )
-      ) as {
-        battleStageMode: 'sd' | 'card';
-        skipMagiaInAuto: boolean;
-        autoUseMagia: boolean;
-        autoUseSkill: boolean;
-        autoUseConnect: boolean;
-      };
+      ) as BattleStageSettings;
     } catch {
       return {
         battleStageMode: 'sd' as const,
@@ -133,26 +128,14 @@ const desktopHostApi = {
       };
     }
   },
-  setBattleStageConfig: (patch: {
-    battleStageMode?: 'sd' | 'card';
-    skipMagiaInAuto?: boolean;
-    autoUseMagia?: boolean;
-    autoUseSkill?: boolean;
-    autoUseConnect?: boolean;
-  }) => {
+  setBattleStageConfig: (patch: Partial<BattleStageSettings>) => {
     try {
       return JSON.parse(
         String(
           syncCall('setBattleStageConfig', patch) ||
             '{"battleStageMode":"sd","skipMagiaInAuto":false,"autoUseMagia":true,"autoUseSkill":true,"autoUseConnect":true}'
         )
-      ) as {
-        battleStageMode: 'sd' | 'card';
-        skipMagiaInAuto: boolean;
-        autoUseMagia: boolean;
-        autoUseSkill: boolean;
-        autoUseConnect: boolean;
-      };
+      ) as BattleStageSettings;
     } catch {
       return {
         battleStageMode: 'sd' as const,

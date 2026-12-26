@@ -248,15 +248,15 @@
 
   /**
    * Maps quest type strings to official `qb_menu_top_01..06.png` circular quest emblems:
-   * 01=Chara Story, 02=Event Quest, 03=Event Mirrors, 04=Another Story, 05=Main Story, 06=Costume Story
+   * 01=Chara Story, 02=Event Quest, 03=Another Story, 04=Main Story, 05=Event Mirrors, 06=Costume Story
    */
   function questEmblemFrame(questType, isArena) {
-    if (isArena) return 'qb_menu_top_03.png';
     const qt = String(questType || '').toUpperCase();
-    if (qt.includes('CHARA') || qt.includes('DOPPEL')) return 'qb_menu_top_01.png';
-    if (qt.includes('SUB') || qt.includes('ANOTHER')) return 'qb_menu_top_04.png';
+    if (isArena || qt.includes('ARENA')) return 'qb_menu_top_05.png';
     if (qt.includes('COSTUME')) return 'qb_menu_top_06.png';
-    if (qt.includes('MAIN')) return 'qb_menu_top_05.png';
+    if (qt.includes('CHARA') || qt.includes('DOPPEL')) return 'qb_menu_top_01.png';
+    if (qt.includes('SUB') || qt.includes('ANOTHER')) return 'qb_menu_top_03.png';
+    if (qt.includes('MAIN')) return 'qb_menu_top_04.png';
     return 'qb_menu_top_02.png';
   }
 

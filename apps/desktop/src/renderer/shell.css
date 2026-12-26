@@ -1808,6 +1808,11 @@ body.battle-active #desktopBar .controls input {
 }
 
 /* Top Tactical Bar */
+.battle-stage-layer.is-paused > :not(.battle-modal-backdrop, .battle-unit-detail-overlay),
+.battle-stage-layer.is-paused > :not(.battle-modal-backdrop, .battle-unit-detail-overlay) * {
+  animation-play-state: paused;
+}
+
 .battle-stage-layer.modal-only-mode,
 .battle-stage-layer.modal-only-mode .battle-modal-backdrop {
   background: #000;
@@ -5141,257 +5146,238 @@ body.battle-active #desktopBar .controls input {
 }
 
 /* Official 2-Column Pause MENU Modal (`qb_menu_top0.plist`, aligned with v3_056.png) */
+.battle-modal-backdrop:has(.battle-pause-menu-official, .battle-autoset-modal, .battle-help-modal) {
+  background: transparent;
+}
+
+.battle-stage-layer:has(.battle-pause-menu-official, .battle-autoset-modal, .battle-help-modal) .battle-tex-menu-btn img {
+  content: url("/_battle/api/ui-sprite?frame=qb_menu_03.png");
+}
+
 .battle-modal-card.battle-pause-menu-official {
-  width: 824px;
-  height: 492px;
+  width: 892px;
+  height: 494px;
+}
+
+/* Panels with their own headers only need the blank edges of the window. */
+.battle-pause-menu-official::before,
+.battle-help-modal::before {
+  border-image: url("/_battle/api/ui-sprite?frame=popup_bg01.png") 16 / 16px;
+  background: linear-gradient(#fdfdfd, #eee) center / calc(100% - 30px) calc(100% - 30px) no-repeat;
 }
 
 .battle-pause-grid {
   position: relative;
-  z-index: 2;
   width: 100%;
   height: 100%;
-  padding: 20px 30px;
-  box-sizing: border-box;
-  display: grid;
-  grid-template-columns: 280px 1fr;
-  gap: 20px;
 }
 
 .battle-pause-left {
-  position: relative;
-  width: 280px;
-  height: 452px;
-}
-
-.battle-pause-left-bg {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
+  left: 44px;
+  top: -21px;
+  width: 304px;
+  height: 492px;
 }
 
-.battle-pause-emblem {
-  position: absolute;
-  left: 50%;
-  top: 24px;
-  transform: translateX(-50%);
-  width: 82px;
-  height: 82px;
-  object-fit: contain;
-  z-index: 2;
-}
-
-.battle-pause-quest-title {
-  position: absolute;
-  left: 18px;
-  right: 18px;
-  top: 132px;
-  text-align: center;
-  font-size: 14px;
-  font-weight: 800;
-  color: #4f323b;
-  z-index: 2;
-  line-height: 1.35;
-}
-
-.battle-pause-meta-list {
-  position: absolute;
-  left: 50%;
-  top: 174px;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  z-index: 2;
-}
-
-.battle-pause-meta-pill {
-  position: relative;
-  width: 148px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 18px;
-  box-sizing: border-box;
-  font-size: 12px;
-  font-weight: 800;
-  color: #fff6e0;
-}
-
+.battle-pause-left-bg,
+.battle-pause-missions-bg,
 .battle-pause-meta-pill img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: fill;
 }
 
-.battle-pause-meta-pill .lbl,
-.battle-pause-meta-pill .val {
-  position: relative;
-  z-index: 2;
+.battle-pause-emblem {
+  position: absolute;
+  left: 102px;
+  top: 44px;
+  width: 100px;
+  height: 100px;
 }
+
+.battle-pause-quest-title {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 190px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  line-height: 24px;
+  text-align: center;
+  color: #585858;
+  text-wrap: balance;
+  overflow: hidden;
+}
+
+.battle-pause-meta-list {
+  position: absolute;
+  top: 243px;
+  left: 86px;
+  display: grid;
+  gap: 8px;
+}
+
+.battle-pause-meta-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 132px;
+  height: 27px;
+  padding: 0 23px 0 19px;
+  color: white;
+  font-size: 14px;
+}
+
+.battle-pause-meta-pill span { position: relative; }
+.battle-pause-meta-pill .val { font-size: 16px; color: #ffdf98; }
 
 .battle-pause-view-pill {
   position: absolute;
+  top: 164px;
   left: 50%;
-  bottom: 12px;
   transform: translateX(-50%);
-  z-index: 3;
-  height: 24px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: rgba(255, 250, 238, 0.94);
-  border: 1.5px solid #c9974c;
-  color: #6b4032;
-  font-size: 11px;
-  font-weight: 800;
-  cursor: pointer;
-  white-space: nowrap;
+  color: #795330;
+  font-family: inherit;
+  background: #fff8ee;
+  border-radius: 14px;
+  opacity: 0;
 }
 
-.battle-pause-view-pill:hover {
-  background: #fff3cf;
+.battle-pause-view-pill:is(:hover, :focus-visible),
+.mode-card .battle-pause-view-pill {
+  background: #fff8ee;
+  opacity: 1;
 }
 
 .battle-pause-right {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding-top: 6px;
+  position: absolute;
+  top: 24px;
+  left: 388px;
+  width: 466px;
 }
 
 .battle-pause-missions-box {
   position: relative;
-  width: 100%;
-  height: 344px;
-}
-
-.battle-pause-missions-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
+  width: 466px;
+  height: 341px;
 }
 
 .battle-pause-missions-hdr {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 7px;
+  position: relative;
+  font-size: 21px;
+  line-height: 47px;
   text-align: center;
-  font-size: 14px;
-  font-weight: 800;
-  color: #ffffff;
-  letter-spacing: 2px;
-  z-index: 2;
+  color: white;
 }
 
 .battle-pause-missions-rows {
   position: absolute;
-  left: 74px;
-  right: 26px;
-  top: 70px;
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  z-index: 2;
+  top: 68px;
+  left: 16px;
+  right: 16px;
+  display: grid;
+  gap: 16px;
 }
 
 .battle-pause-mission-row {
   position: relative;
-  height: 58px;
+  height: 74px;
+  padding: 0 24px 0 84px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-size: 14px;
-  font-weight: 700;
-  color: #4f353d;
+  color: #585858;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 23px;
+  overflow-wrap: anywhere;
 }
 
-.battle-pause-mission-clear {
-  width: 58px;
-  height: 58px;
-  object-fit: contain;
-  flex: 0 0 58px;
-}
+.battle-pause-mission-row:has(.battle-pause-mission-clear) { padding-right: 70px; }
+.battle-pause-mission-clear { position: absolute; right: 12px; width: 68px; }
 
 .battle-pause-btn-bar {
   display: flex;
   align-items: center;
+  margin-top: 20px;
   justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 4px;
 }
 
 .battle-pause-img-btn {
   padding: 0;
   border: none;
   background: transparent;
-  cursor: pointer;
-  transition: transform 0.08s ease, filter 0.12s ease;
+  transition: transform 0.1s ease;
 }
 
 .battle-pause-img-btn:hover:not(:disabled) { filter: brightness(1.06); }
 .battle-pause-img-btn:active:not(:disabled) { transform: scale(0.95); }
-.battle-pause-img-btn.wide { width: 152px; height: 70px; }
-.battle-pause-img-btn.round { width: 70px; height: 70px; }
+.battle-pause-img-btn.wide { width: 157px; height: 74px; }
+.battle-pause-img-btn.round { width: 76px; height: 76px; }
 .battle-pause-img-btn img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
-/* Official Auto Settings Modal (`qb_auto_settings0.png`) */
 .battle-modal-card.battle-autoset-modal {
-  width: 780px;
-  min-height: 360px;
+  width: 864px;
+  height: 456px;
+}
+
+.battle-autoset-modal::before {
+  border-image-source: url("/_battle/api/ui-sprite?frame=popup_bg02.png");
 }
 
 .battle-autoset-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-top: 8px;
+  margin: 0 auto;
+  width: 738px;
 }
 
 .battle-autoset-row {
+  height: 116px;
   position: relative;
-  width: 100%;
-  height: 52px;
 }
 
 .battle-autoset-bar {
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
   display: block;
+  width: 738px;
 }
 
-.battle-autoset-check {
-  position: absolute;
-  top: 6px;
-  width: 40px;
-  height: 40px;
+.battle-autoset-options {
+  display: grid;
+  grid-template-columns: 208px 229px auto;
+  margin: 10px 0 0 30px;
+}
+
+.battle-autoset-check,
+.battle-autoset-check:hover {
+  position: relative;
   padding: 0;
+  height: 40px;
   border: none;
   background: transparent;
-  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: inherit;
+  font-size: 20px;
+  color: #585858;
 }
 
-.battle-autoset-check.pos-left { left: 238px; }
-.battle-autoset-check.pos-right { right: 16px; }
-.battle-autoset-check .box { width: 100%; height: 100%; object-fit: contain; }
-.battle-autoset-check .tick {
+.battle-autoset-check:hover { color: #d4487b; }
+.battle-autoset-check .box { width: 40px; height: 40px; }
+.battle-autoset-check .tick { position: absolute; left: 6px; top: 9px; }
+.battle-autoset-check[aria-pressed="false"] .tick { visibility: hidden; }
+
+#battleAutoOptMagiaAnim {
   position: absolute;
-  left: 6px;
-  top: 9px;
-  width: 28px;
-  height: 22px;
-  object-fit: contain;
+  left: 450px;
+  top: 7px;
+  width: 275px;
 }
 
-/* Official Skill Confirm Modal (`使用技能`, aligned with v6_08_disc_select.png) */
 .battle-skill-confirm-modal .battle-popup-content {
   height: 360px;
   padding: 28px 47px;
@@ -5464,7 +5450,7 @@ body.battle-active #desktopBar .controls input {
 
 /* Official Battle Help Modal (`qb_help.plist`, 4 upright CN tabs) */
 .battle-modal-card.battle-help-modal {
-  width: 840px;
+  width: 864px;
   height: 454px;
 }
 
@@ -5476,7 +5462,7 @@ body.battle-active #desktopBar .controls input {
   padding: 24px 28px;
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: 186px 1fr;
+  grid-template-columns: 190px 1fr;
   gap: 16px;
   align-items: center;
 }
@@ -5493,8 +5479,8 @@ body.battle-active #desktopBar .controls input {
   border: none;
   background: transparent;
   cursor: pointer;
-  width: 184px;
-  height: 58px;
+  width: 190px;
+  height: 62px;
 }
 
 .battle-help-back-btn {

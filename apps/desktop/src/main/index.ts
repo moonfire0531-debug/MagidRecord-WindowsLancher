@@ -24,7 +24,7 @@ import { createAssetResolver } from '@magia/web-middleware';
 import {
   BattleSaveFileStore,
   normalizeBattleStageSettings,
-  type BattleStageMode,
+  type BattleStageSettings,
 } from './battle-api';
 import {
   DEFAULT_DIAGNOSTIC_SETTINGS,
@@ -152,14 +152,9 @@ async function bootstrap(): Promise<void> {
   const userSettingsPath = isAutomatedSmoke
     ? path.join(userDataDir, 'desktop-settings-smoke.json')
     : path.join(userDataDir, 'desktop-settings.json');
-  interface DesktopUserSettings {
+  interface DesktopUserSettings extends BattleStageSettings {
     downloadConfig: { voice: number; movie: number };
     soundConfig: { bgm: number; se: number; voice: number };
-    battleStageMode: BattleStageMode;
-    skipMagiaInAuto: boolean;
-    autoUseMagia: boolean;
-    autoUseSkill: boolean;
-    autoUseConnect: boolean;
     diagnostics: DiagnosticSettings;
   }
   function loadUserSettings(): DesktopUserSettings {
@@ -1136,17 +1131,12 @@ async function bootstrap(): Promise<void> {
           userSettings.skipMagiaInAuto = p.skipMagiaInAuto;
           changed = true;
         }
-        if (typeof p.autoUseMagia === 'boolean') {
-          userSettings.autoUseMagia = p.autoUseMagia;
-          changed = true;
-        }
-        if (typeof p.autoUseSkill === 'boolean') {
-          userSettings.autoUseSkill = p.autoUseSkill;
-          changed = true;
-        }
-        if (typeof p.autoUseConnect === 'boolean') {
-          userSettings.autoUseConnect = p.autoUseConnect;
-          changed = true;
+        for (const key of ['autoUseMagia', 'autoUseConnect', 'autoUseSkill'] as const) {
+          const value = p[key];
+          if (typeof value === 'boolean' || value === 'boss') {
+            userSettings[key] = value;
+            changed = true;
+          }
         }
         if (changed) {
           saveUserSettings();
@@ -4006,6 +3996,7 @@ async function runM4aBattleSmoke(ctx: {
     await ctx.mainWindow.webContents.executeJavaScript(`(() => {
       document.getElementById('battlePauseBtn').click();
       document.getElementById('battlePauseRetireBtn').click();
+      document.getElementById('battleRetireConfirmBtn').click();
     })()`);
 
     await waitForCondition(

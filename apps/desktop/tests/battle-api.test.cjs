@@ -504,4 +504,13 @@ test('Phase 0 Android battle UI atlases, rotated-frame un-rotation, skill-icon, 
   assert.equal(updated.autoUseConnect, false);
   assert.equal(updated.skipMagiaInAuto, true);
   assert.equal(store.read().autoUseMagia, false);
+  store.update({ autoUseSkill: 'boss', autoUseMagia: 'boss' });
+  store.update({ battleStageMode: 'card' });
+  assert.deepEqual(store.read(), {
+    battleStageMode: 'card',
+    autoUseSkill: 'boss',
+    autoUseMagia: 'boss',
+    autoUseConnect: false,
+    skipMagiaInAuto: true,
+  });
 });

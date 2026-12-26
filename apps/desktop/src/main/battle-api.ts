@@ -19,21 +19,24 @@ import { decodePng, encodeCroppedPng, type DecodedPng } from './story-sprite-atl
 
 export type BattleStageMode = 'sd' | 'card';
 
+/** Existing boolean settings retain their meaning. 'boss' enables the action on boss waves only. */
+export type BattleAutoUse = boolean | 'boss';
+
 export interface BattleStageSettings {
   battleStageMode: BattleStageMode;
   skipMagiaInAuto: boolean;
-  autoUseMagia: boolean;
-  autoUseSkill: boolean;
-  autoUseConnect: boolean;
+  autoUseMagia: BattleAutoUse;
+  autoUseSkill: BattleAutoUse;
+  autoUseConnect: BattleAutoUse;
 }
 
 export function normalizeBattleStageSettings(raw: unknown): BattleStageSettings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const mode = obj.battleStageMode === 'card' ? 'card' : 'sd';
   const skipMagiaInAuto = obj.skipMagiaInAuto === true;
-  const autoUseMagia = obj.autoUseMagia !== false;
-  const autoUseSkill = obj.autoUseSkill !== false;
-  const autoUseConnect = obj.autoUseConnect !== false;
+  const autoUseMagia = obj.autoUseMagia === 'boss' ? 'boss' : obj.autoUseMagia !== false;
+  const autoUseSkill = obj.autoUseSkill === 'boss' ? 'boss' : obj.autoUseSkill !== false;
+  const autoUseConnect = obj.autoUseConnect === 'boss' ? 'boss' : obj.autoUseConnect !== false;
   return { battleStageMode: mode, skipMagiaInAuto, autoUseMagia, autoUseSkill, autoUseConnect };
 }
 
@@ -46,25 +49,11 @@ export class BattleStageSettingsStore {
 
   public read(): BattleStageSettings {
     try {
-      if (!fs.existsSync(this.filePath)) {
-        return {
-          battleStageMode: 'sd',
-          skipMagiaInAuto: false,
-          autoUseMagia: true,
-          autoUseSkill: true,
-          autoUseConnect: true,
-        };
-      }
+      if (!fs.existsSync(this.filePath)) return normalizeBattleStageSettings({});
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Record<string, unknown>;
       return normalizeBattleStageSettings(raw);
     } catch {
-      return {
-        battleStageMode: 'sd',
-        skipMagiaInAuto: false,
-        autoUseMagia: true,
-        autoUseSkill: true,
-        autoUseConnect: true,
-      };
+      return normalizeBattleStageSettings({});
     }
   }
 

@@ -263,6 +263,9 @@
       this._suppressClickUntil = 0;
       this._lastAttackPlayerUid = 0;
       this.pendingTimers = new Set();
+      this.presentationTimers = new Set();
+      this.presentationPaused = false;
+      this.autoLoopSeq = null;
 
       // Native battle CN i18n dictionary (engine_i18n.tsv loaded lazily once per session)
       this.i18nExact = null;
@@ -286,10 +289,10 @@
             };
       this.stageMode = persistedCfg && persistedCfg.battleStageMode === 'card' ? 'card' : 'sd';
       this.skipMagiaInAuto = Boolean(persistedCfg && persistedCfg.skipMagiaInAuto);
-      this.autoUseMagia = persistedCfg ? persistedCfg.autoUseMagia !== false : true;
-      this.autoUseSkill = persistedCfg ? persistedCfg.autoUseSkill !== false : true;
-      this.autoUseConnect = persistedCfg ? persistedCfg.autoUseConnect !== false : true;
-      // Bottom 3-state Android deck mode: 'deck' | 'magia' | 'skill'
+      for (const key of ['autoUseMagia', 'autoUseConnect', 'autoUseSkill']) {
+        this[key] = persistedCfg?.[key] ?? true;
+      }
+
       this.deckMode = 'deck';
       this.subModalKind = null; // null | 'pause' | 'auto' | 'help' | 'skillConfirm' | 'fieldArt'
       this.unitDetailOpen = false;
@@ -629,7 +632,7 @@
             this._cancelConnectDrag();
           } else if (this.unitDetailOpen) {
             this.closeUnitDetail();
-          } else if (this.subModalKind === 'auto' || this.subModalKind === 'help') {
+          } else if (['auto', 'help', 'retire'].includes(this.subModalKind)) {
             this.openPauseModal();
           } else if (this.subModalKind === 'skillConfirm' || this.subModalKind === 'fieldArt') {
             this._closeSubModal();
@@ -1157,9 +1160,18 @@
     _tickStage2A(nowMs) {
       const rawDt = Math.max(0, (nowMs - this._lastTickMs) / 1000);
       this._lastTickMs = nowMs;
-      if (!this.armatureRenderer || !this.active || !this.engine) return;
-
+      if (!this.active || !this.engine || this.presentationPaused) return;
       const scaledDt = this.battleClock ? this.battleClock.step(rawDt) : Math.min(rawDt, 0.1) * this.speedLevel;
+      // Use the same clock for the director and its skeletons. Movie guards
+      // and CSS effect lifetimes are real-time but also stop while paused.
+      for (const timer of this.presentationTimers) {
+        timer.remaining -= (timer.scaled ? scaledDt : rawDt) * 1000;
+        if (timer.remaining <= 0) {
+          this.presentationTimers.delete(timer);
+          timer.callback();
+        }
+      }
+      if (!this.armatureRenderer) return;
       if (scaledDt > 0) {
         this.armatureRenderer.update(scaledDt);
       }
@@ -1216,9 +1228,9 @@
         this.skipMagiaInAuto = patch.skipMagiaInAuto;
         this.diagnostics.skipMagiaInAuto = patch.skipMagiaInAuto;
       }
-      if (typeof patch.autoUseMagia === 'boolean') this.autoUseMagia = patch.autoUseMagia;
-      if (typeof patch.autoUseSkill === 'boolean') this.autoUseSkill = patch.autoUseSkill;
-      if (typeof patch.autoUseConnect === 'boolean') this.autoUseConnect = patch.autoUseConnect;
+      for (const key of ['autoUseMagia', 'autoUseConnect', 'autoUseSkill']) {
+        if (typeof patch[key] === 'boolean' || patch[key] === 'boss') this[key] = patch[key];
+      }
       if (persist && root.MagiaDesktop && typeof root.MagiaDesktop.setBattleStageConfig === 'function') {
         root.MagiaDesktop.setBattleStageConfig({
           skipMagiaInAuto: this.skipMagiaInAuto,
@@ -1631,15 +1643,16 @@
           const finish = (skipped) => {
             if (settled) return;
             settled = true;
-            window.clearTimeout(guardTimer);
+            this.presentationTimers.delete(guardTimer);
             video.onended = null;
             video.onerror = null;
             video.onplaying = null;
             resolve(skipped);
           };
           this.skillMovieState.resolveDone = (skipped) => finish(Boolean(skipped));
-          const guardTimer = window.setTimeout(() => finish(false), maxDurationMs);
+          const guardTimer = this._schedulePresentation(() => finish(false), maxDurationMs);
           video.onplaying = () => {
+            if (this.presentationPaused) video.pause();
             if (freeze) freeze.classList.add('hidden');
           };
           video.onended = () => {
@@ -1884,7 +1897,7 @@
             const finish = () => {
               if (done) return;
               done = true;
-              window.clearTimeout(capTimer);
+              this.presentationTimers.delete(capTimer);
               resolve();
             };
             dir.skipResolve = finish;
@@ -1895,8 +1908,7 @@
                 finish();
               };
             }
-            const scale = this.battleClock ? Math.max(1, this.battleClock.getTimeScale()) : this.speedLevel;
-            const capTimer = window.setTimeout(finish, Math.max(220, Math.round(maxMs / scale)));
+            const capTimer = this._schedulePresentation(finish, Math.max(220, maxMs), true);
           });
 
         if (skillAsset && this.armatureRenderer && skillAsset.armature.movements.has('action_in')) {
@@ -2076,11 +2088,7 @@
         layer.appendChild(el);
         this.diagnostics.indicateCutinCount += 1;
 
-        const tid = window.setTimeout(() => {
-          this.pendingTimers.delete(tid);
-          if (el.parentNode) el.parentNode.removeChild(el);
-        }, 1250);
-        this.pendingTimers.add(tid);
+        this._schedulePresentation(() => el.remove(), 1250);
       }
     }
 
@@ -2218,23 +2226,27 @@
     // Timer & Stage Helper Utilities
     // =========================================================================
 
+    _setPresentationPaused(paused) {
+      if (this.presentationPaused === paused) return;
+      this.presentationPaused = paused;
+      this.rootEl.classList.toggle('is-paused', paused);
+      if (this.battleClock) this.battleClock.setPaused(paused);
+      this._lastTickMs = performance.now();
+      const video = this.els.skillMovieVideo;
+      if (this.skillMovieState.active && video?.src) {
+        if (paused) video.pause();
+        else void video.play().catch(() => this._stopSkillMovie(false));
+      }
+    }
+
+    _schedulePresentation(callback, ms, scaled = false) {
+      const timer = { callback, remaining: ms, scaled };
+      this.presentationTimers.add(timer);
+      return timer;
+    }
+
     _sleep(ms) {
-      const scale =
-        this.battleClock && this.battleClock.getTimeScale() > 0
-          ? this.battleClock.getTimeScale()
-          : this.speedLevel === 3
-            ? 3.0
-            : this.speedLevel === 2
-              ? 2.0
-              : 1.0;
-      const scaled = Math.max(16, Math.round(ms / scale));
-      return new Promise((resolve) => {
-        const id = window.setTimeout(() => {
-          this.pendingTimers.delete(id);
-          resolve();
-        }, scaled);
-        this.pendingTimers.add(id);
-      });
+      return new Promise((resolve) => this._schedulePresentation(resolve, ms, true));
     }
 
     _sleepRaw(ms) {
@@ -2252,6 +2264,7 @@
         window.clearTimeout(id);
       }
       this.pendingTimers.clear();
+      this.presentationTimers.clear();
     }
 
     _setActive(isActive) {
@@ -3212,6 +3225,7 @@
       this._clearPendingTimers();
       this._stopStageLoop();
       this._stopSkillMovie(false);
+      this._setPresentationPaused(false);
       this._hideCutinLayer();
       this._setBgmDucking(false);
       this.activeTicketPlayback = null;
@@ -4947,34 +4961,39 @@
       const waveBefore = this.engine.model.currentWaveIndex;
       const reports = this.engine.commitPlayerActions();
       await this._playTurnReports(reports, waveBefore, seq);
+      if (this.sessionSeq === seq && this.autoEnabled) void this._runAutoLoop();
+    }
+
+    _autoOptionsForWave() {
+      const model = this.engine.model;
+      const boss = Boolean(model.waves[model.currentWaveIndex]?.boss);
+      const enabled = (value) => value === true || (value === 'boss' && boss);
+      return {
+        useMagia: enabled(this.autoUseMagia),
+        useSkill: enabled(this.autoUseSkill),
+        useConnect: enabled(this.autoUseConnect),
+      };
     }
 
     async _runAutoLoop() {
       const seq = this.sessionSeq;
-      while (
-        this.active &&
-        this.autoEnabled &&
-        this.engine &&
-        !this.engine.isFinished() &&
-        !this.isAnimating &&
-        !this.isSettling &&
-        !this.pauseModalOpen &&
-        seq === this.sessionSeq
-      ) {
-        this.closeSkillDrawer();
-        this.isAnimating = true;
-        this.diagnostics.isAnimating = true;
-        const waveBefore = this.engine.model.currentWaveIndex;
-        const reports = this.engine.stepAutoTurn({
-          useMagia: this.autoUseMagia,
-          useSkill: this.autoUseSkill,
-          useConnect: this.autoUseConnect,
-        });
-        await this._playTurnReports(reports, waveBefore, seq);
-        if (seq !== this.sessionSeq || !this.active || !this.engine || this.engine.isFinished()) {
-          break;
+      if (this.autoLoopSeq === seq) return;
+      this.autoLoopSeq = seq;
+      try {
+        while (this.active && this.autoEnabled && this.engine && !this.engine.isFinished() &&
+               !this.isAnimating && !this.isSettling && !this.pauseModalOpen && !this.unitDetailOpen &&
+               !this.subModalKind && seq === this.sessionSeq) {
+          this.closeSkillDrawer();
+          this.isAnimating = true;
+          this.diagnostics.isAnimating = true;
+          const waveBefore = this.engine.model.currentWaveIndex;
+          const reports = this.engine.stepAutoTurn(this._autoOptionsForWave());
+          await this._playTurnReports(reports, waveBefore, seq);
+          if (seq !== this.sessionSeq || !this.active || !this.engine || this.engine.isFinished()) break;
+          await this._sleep(140);
         }
-        await this._sleep(140);
+      } finally {
+        if (this.autoLoopSeq === seq) this.autoLoopSeq = null;
       }
     }
 
@@ -5064,9 +5083,6 @@
 
       if (this.engine.isFinished()) {
         await this._handleBattleFinished(seq);
-      } else if (this.autoEnabled && !this.pauseModalOpen) {
-        // Trigger next auto turn if triggered from manual 3rd disc while auto is toggled
-        void this._runAutoLoop();
       }
     }
 
@@ -5373,11 +5389,7 @@
         `  <div class="battle-action-cutin-label">${escapeHtml(this._t(unit.name || ''))}</div>` +
         '</div>';
       this.rootEl.appendChild(el);
-      const tid = window.setTimeout(() => {
-        this.pendingTimers.delete(tid);
-        if (el.parentNode) el.parentNode.removeChild(el);
-      }, 650);
-      this.pendingTimers.add(tid);
+      this._schedulePresentation(() => el.remove(), 650);
     }
 
     _hideActionCutin() {
@@ -5405,11 +5417,7 @@
         el.style.transform = 'scale(0.55)';
         el.style.opacity = '0.2';
       });
-      const tid = window.setTimeout(() => {
-        this.pendingTimers.delete(tid);
-        if (el.parentNode) el.parentNode.removeChild(el);
-      }, 600);
-      this.pendingTimers.add(tid);
+      this._schedulePresentation(() => el.remove(), 600);
     }
 
     _emitBuffDiffPopups(ticket) {
@@ -5516,11 +5524,7 @@
       el.style.left = `${center.x + (Math.random() * 18 - 9)}px`;
       el.style.top = `${center.y + offsetY}px`;
       this.els.popupsLayer.appendChild(el);
-      const tid = window.setTimeout(() => {
-        this.pendingTimers.delete(tid);
-        if (el.parentNode) el.parentNode.removeChild(el);
-      }, 720);
-      this.pendingTimers.add(tid);
+      this._schedulePresentation(() => el.remove(), 720);
     }
 
     _getUnitCenterLogical(uniqueId) {
@@ -5575,24 +5579,16 @@
       el.style.left = `${center.x + (Math.random() * 16 - 8)}px`;
       el.style.top = `${center.y + offsetY}px`;
       this.els.popupsLayer.appendChild(el);
-      const tid = window.setTimeout(() => {
-        this.pendingTimers.delete(tid);
-        if (el.parentNode) el.parentNode.removeChild(el);
-      }, 720);
-      this.pendingTimers.add(tid);
+      this._schedulePresentation(() => el.remove(), 720);
     }
 
     _showBanner(text, extraCls, durationMs = 680) {
       if (!this.els.banner) return;
       this.els.banner.className = `battle-banner ${extraCls || ''}`;
       this.els.banner.textContent = text;
-      const tid = window.setTimeout(() => {
-        this.pendingTimers.delete(tid);
-        if (this.els && this.els.banner && this.els.banner.textContent === text) {
-          this.els.banner.classList.add('hidden');
-        }
+      this._schedulePresentation(() => {
+        if (this.els.banner.textContent === text) this.els.banner.classList.add('hidden');
       }, durationMs);
-      this.pendingTimers.add(tid);
     }
 
     async _playMidBattleStories(storyIds, seq) {
@@ -5695,7 +5691,7 @@
     // =========================================================================
 
     togglePauseModal() {
-      if (!this.active || !this.engine || this.continueModalOpen || this.resumeModalState) return;
+      if (!this.active || !this.engine || this.continueModalOpen || this.resumeModalState || this.isSettling) return;
       if (this.pauseModalOpen) {
         this.closePauseModal();
       } else {
@@ -5710,7 +5706,7 @@
       this._hideTooltip();
       this.pauseModalOpen = true;
       this.subModalKind = 'pause';
-      if (this.battleClock) this.battleClock.setPaused(true);
+      this._setPresentationPaused(true);
 
       const scenario = this.engine.model.rawInput.scenario || {};
       const missions = Array.isArray(scenario.missionList) ? scenario.missionList : [];
@@ -5784,7 +5780,6 @@
       };
       this.els.modalBackdrop.querySelector('#battlePauseDetailBtn').onclick = () => {
         this._playSeSafe('1002');
-        this.closePauseModal();
         this.openUnitDetail();
       };
       this.els.modalBackdrop.querySelector('#battlePauseAutoSetBtn').onclick = () => {
@@ -5796,81 +5791,86 @@
         this.openHelpModal(0);
       };
       this.els.modalBackdrop.querySelector('#battlePauseRetireBtn').onclick = () => {
-        this.closePauseModal();
         if (this.mode === 'prologue') {
           this.skipPrologueBattle();
         } else if (this.mode === 'replay') {
-          const cb = this.sessionMeta && this.sessionMeta.onCustomFinish;
+          const cb = this.sessionMeta?.onCustomFinish;
+          this._teardownBattle(true);
           if (typeof cb === 'function') cb();
         } else {
-          void this.triggerRetire();
+          this._confirmRetire();
         }
       };
+    }
+
+    _confirmRetire() {
+      const tex = getUiTex();
+      const backdrop = this.els.modalBackdrop;
+      this.subModalKind = 'retire';
+      backdrop.innerHTML =
+        '<div class="battle-modal-card battle-popup-official battle-resume-dialog" role="dialog" aria-modal="true" aria-label="放弃战斗">' +
+        '  <div class="battle-popup-header-title">放弃战斗</div>' +
+        '  <div class="battle-resume-prompt">确定放弃本场战斗吗？<br>退出后无法继续本场战斗。</div>' +
+        '  <div class="battle-modal-actions">' +
+        `    <button id="battleRetireCancelBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn02_01.png')}" alt=""><span class="dark">取消</span></button>` +
+        `    <button id="battleRetireConfirmBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn01_01.png')}" alt=""><span class="light">放弃</span></button>` +
+        '  </div>' +
+        '</div>';
+      backdrop.querySelector('#battleRetireCancelBtn').onclick = () => this.openPauseModal();
+      backdrop.querySelector('#battleRetireConfirmBtn').onclick = () => void this.triggerRetire();
     }
 
     openAutoSettingsModal() {
       if (!this.engine || !this.els.modalBackdrop) return;
       const tex = getUiTex();
       this.subModalKind = 'auto';
-      const renderBox = (checked, id, cls) =>
-        `<button id="${id}" type="button" class="battle-autoset-check ${cls || ''}" aria-pressed="${checked}">` +
-        `  <img class="box" src="${tex.uiSpriteUrl('qb_auto_settings_img04.png')}" alt="" draggable="false" />` +
-        (checked ? `  <img class="tick" src="${tex.uiSpriteUrl('qb_auto_settings_img05.png')}" alt="✓" draggable="false" />` : '') +
-        '</button>';
-
-      this.els.modalBackdrop.innerHTML =
+      const rows = [
+        ['Magia', '使用 Magia', '01'],
+        ['Connect', '使用 Connect', '03'],
+        ['Skill', '使用技能', '02'],
+      ];
+      const choices = [
+        [true, '所有战斗均开启'],
+        ['boss', '仅首领战时开启'],
+        [false, '所有战斗均关闭'],
+      ];
+      const check = (id, label, checked, text = '') =>
+        `<button type="button" id="${id}" class="battle-autoset-check" aria-label="${label}" aria-pressed="${checked}">` +
+        `<img class="box" src="${tex.uiSpriteUrl('qb_auto_settings_img04.png')}" alt="" />` +
+        `<img class="tick" src="${tex.uiSpriteUrl('qb_auto_settings_img05.png')}" alt="" />${text}</button>`;
+      const backdrop = this.els.modalBackdrop;
+      backdrop.innerHTML =
         '<div class="battle-modal-card battle-popup-official battle-autoset-modal">' +
         `  <button id="battleAutoSetCloseBtn" type="button" class="battle-popup-close-x" title="返回菜单"><img src="${tex.uiSpriteUrl('common_window_close_01_01.png')}" alt="×" draggable="false" /></button>` +
         '  <div class="battle-popup-content">' +
         '    <div class="battle-popup-header-title">自动设定</div>' +
         '    <div class="battle-autoset-rows">' +
-        '      <div class="battle-autoset-row">' +
-        `        <img class="battle-autoset-bar" src="${tex.uiSpriteUrl('qb_auto_settings_img01.png')}" alt="使用Magia" draggable="false" />` +
-        renderBox(this.autoUseMagia, 'battleAutoOptMagia', 'pos-left') +
-        renderBox(!this.skipMagiaInAuto, 'battleAutoOptMagiaAnim', 'pos-right') +
-        '      </div>' +
-        '      <div class="battle-autoset-row">' +
-        `        <img class="battle-autoset-bar" src="${tex.uiSpriteUrl('qb_auto_settings_img02.png')}" alt="使用技能" draggable="false" />` +
-        renderBox(this.autoUseSkill, 'battleAutoOptSkill', 'pos-left') +
-        '      </div>' +
-        '      <div class="battle-autoset-row">' +
-        `        <img class="battle-autoset-bar" src="${tex.uiSpriteUrl('qb_auto_settings_img03.png')}" alt="使用Connect" draggable="false" />` +
-        renderBox(this.autoUseConnect, 'battleAutoOptConnect', 'pos-left') +
-        '      </div>' +
-        '    </div>' +
-        '    <div class="battle-modal-actions">' +
-        `      <button id="battleAutoSetOkBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn01_01.png')}" alt="" draggable="false" /><span class="light">确定</span></button>` +
-        '    </div>' +
-        '  </div>' +
-        '</div>';
-      this.els.modalBackdrop.classList.remove('hidden');
-
-      this.els.modalBackdrop.querySelector('#battleAutoOptMagia').onclick = () => {
+        rows.map(([name, title, frame]) => {
+          const selected = this['autoUse' + name];
+          return `<div class="battle-autoset-row" role="group" aria-label="${title}">` +
+            `<img class="battle-autoset-bar" src="${tex.uiSpriteUrl('qb_auto_settings_img' + frame + '.png')}" alt="${title}" />` +
+            (name === 'Magia' ? check('battleAutoOptMagiaAnim', '自动时 Magia 演出', !this.skipMagiaInAuto) : '') +
+            '<div class="battle-autoset-options">' +
+            choices.map(([value, text], i) => check('battleAutoOpt' + name + (i || ''), title + ' ' + text, value === selected, text)).join('') +
+            '</div></div>';
+        }).join('') +
+        '</div></div></div>';
+      backdrop.classList.remove('hidden');
+      const set = (patch) => {
         this._playSeSafe('1002');
-        this.updateAutoSettings({ autoUseMagia: !this.autoUseMagia });
+        this.updateAutoSettings(patch);
         this.openAutoSettingsModal();
       };
-      this.els.modalBackdrop.querySelector('#battleAutoOptMagiaAnim').onclick = () => {
-        this._playSeSafe('1002');
-        this.updateAutoSettings({ skipMagiaInAuto: !this.skipMagiaInAuto });
-        this.openAutoSettingsModal();
-      };
-      this.els.modalBackdrop.querySelector('#battleAutoOptSkill').onclick = () => {
-        this._playSeSafe('1002');
-        this.updateAutoSettings({ autoUseSkill: !this.autoUseSkill });
-        this.openAutoSettingsModal();
-      };
-      this.els.modalBackdrop.querySelector('#battleAutoOptConnect').onclick = () => {
-        this._playSeSafe('1002');
-        this.updateAutoSettings({ autoUseConnect: !this.autoUseConnect });
-        this.openAutoSettingsModal();
-      };
-      const backToPause = () => {
+      for (const [name] of rows) {
+        choices.forEach(([value], i) => {
+          backdrop.querySelector('#battleAutoOpt' + name + (i || '')).onclick = () => set({ ['autoUse' + name]: value });
+        });
+      }
+      backdrop.querySelector('#battleAutoOptMagiaAnim').onclick = () => set({ skipMagiaInAuto: !this.skipMagiaInAuto });
+      backdrop.querySelector('#battleAutoSetCloseBtn').onclick = () => {
         this._playSeSafe('1003');
         this.openPauseModal();
       };
-      this.els.modalBackdrop.querySelector('#battleAutoSetCloseBtn').onclick = backToPause;
-      this.els.modalBackdrop.querySelector('#battleAutoSetOkBtn').onclick = backToPause;
     }
 
     openHelpModal(tabIndex = 0) {
@@ -5957,7 +5957,7 @@
       this._hideTooltip();
       this.unitDetailOpen = true;
       this.unitDetailUid = target.uniqueId;
-      if (this.battleClock) this.battleClock.setPaused(true);
+      this._setPresentationPaused(true);
       this._renderUnitDetailOverlay(allUnits, target);
     }
 
@@ -5968,9 +5968,7 @@
         this.els.unitDetailOverlay.classList.add('hidden');
         this.els.unitDetailOverlay.innerHTML = '';
       }
-      if (!this.pauseModalOpen && this.battleClock) {
-        this.battleClock.setPaused(false);
-      }
+      if (!this.pauseModalOpen) this._setPresentationPaused(false);
     }
 
     _renderUnitDetailOverlay(allUnits, unit) {
@@ -6118,7 +6116,7 @@
     closePauseModal() {
       this.pauseModalOpen = false;
       this.subModalKind = null;
-      if (this.battleClock) this.battleClock.setPaused(false);
+      this._setPresentationPaused(false);
       this.els.modalBackdrop.classList.add('hidden');
       this.els.modalBackdrop.innerHTML = '';
       if (this.autoEnabled && this.active && this.engine && !this.isAnimating && !this.isSettling) {
@@ -6130,8 +6128,14 @@
       if (!this.engine || this.isSettling) return false;
       this.autoEnabled = false;
       this.pauseModalOpen = false;
+      this.subModalKind = null;
       this.els.modalBackdrop.classList.add('hidden');
-      const seq = this.sessionSeq;
+      this._setPresentationPaused(false);
+      const seq = ++this.sessionSeq;
+      this._clearPendingTimers();
+      this._stopSkillMovie(false);
+      this._hideCutinLayer();
+      this._hideActionCutin();
       this.engine.retire();
       await this._handleBattleFinished(seq);
       return true;
