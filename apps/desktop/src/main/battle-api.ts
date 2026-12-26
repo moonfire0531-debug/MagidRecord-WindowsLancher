@@ -1326,23 +1326,18 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
         candidates.push(`resource/image_native/enemy_w/enemy_${derivedCharId}_s.png`);
       }
     } else if (kind === 'disc') {
-      // Official circular command disc portrait: prefer `mini_<miniId>_d.png` (chibi bust), fallback to face
-      if (derivedMiniId) {
-        candidates.push(
-          `resource/image_native/mini/image/mini_${derivedMiniId}_d.png`,
-          `resource/image_native/mini/image/mini_${derivedMiniId}_s.png`
-        );
-      }
+      // Both _d variants have transparent headroom and a pre-shaped lower
+      // edge. A square face or full bust only fits as a last resort.
+      if (derivedMiniId) candidates.push(`resource/image_native/mini/image/mini_${derivedMiniId}_d.png`);
+      if (cardId) candidates.push(`resource/image_native/card/image/card_${cardId}_d.png`);
+      if (derivedMiniId) candidates.push(`resource/image_native/mini/image/mini_${derivedMiniId}_s.png`);
       if (cardId) {
         candidates.push(
           `resource/image_native/card/image/card_${cardId}_f.png`,
-          `resource/image_native/card/image/card_${cardId}_d.png`,
           `resource/image_native/card/image/card_${cardId}_s.png`
         );
       }
-      if (derivedCharId) {
-        candidates.push(`resource/image_native/chara/chara_${derivedCharId}_h.png`);
-      }
+      if (derivedCharId) candidates.push(`resource/image_native/chara/chara_${derivedCharId}_h.png`);
     } else if (kind === 'bust') {
       // Transparent upper body used by faceMngr. The _c image is a full card with a background.
       if (cardId) {

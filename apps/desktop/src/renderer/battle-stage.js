@@ -386,7 +386,7 @@
         '    <span id="battleModePill" class="battle-pill mode hidden"></span>' +
         '  </div>' +
         '  <div class="battle-top-right">' +
-        `    <span id="battleChestPill" class="battle-pill chest battle-tex-chest"><img class="battle-plate-bg" src="${tex.uiSpriteUrl('hd_treasure.png')}" alt="" draggable="false" /><img class="battle-chest-ico" src="${tex.uiSpriteUrl('hd_treasure_box2.png')}" alt="" draggable="false" /><span id="battleChestVal" class="battle-chest-val">0</span></span>` +
+        `    <span id="battleChestPill" class="battle-pill chest battle-tex-chest"><img class="battle-plate-bg" src="${tex.uiSpriteUrl('hd_treasure.png')}" alt="" draggable="false" /><img class="battle-chest-ico" src="${tex.uiSpriteUrl('hd_treasure_box0.png')}" alt="" draggable="false" /><span id="battleChestVal" class="battle-chest-val">0</span></span>` +
         '    <button id="battleSkipPrologueBtn" type="button" class="battle-ctrl-btn danger hidden">跳过序章战斗</button>' +
         '    <button id="battleViewToggleBtn" type="button" class="battle-ctrl-btn battle-desktop-only-btn" title="切换 SD 骨骼 / 精简卡片视图 (V)">SD 骨骼</button>' +
         '    <button id="battleSkipMagiaBtn" type="button" class="battle-ctrl-btn battle-desktop-only-btn" title="切换 Auto 模式下是否使用轻量必杀过场">Auto略必杀</button>' +
@@ -468,6 +468,7 @@
         chargePill: this.rootEl.querySelector('#battleChargePill'),
         chestPill: this.rootEl.querySelector('#battleChestPill'),
         chestVal: this.rootEl.querySelector('#battleChestVal'),
+        chestIcon: this.rootEl.querySelector('.battle-chest-ico'),
         modePill: this.rootEl.querySelector('#battleModePill'),
         selectedQueue: this.rootEl.querySelector('#battleSelectedQueue'),
         bossHpBar: this.rootEl.querySelector('#battleBossHpBar'),
@@ -3414,12 +3415,12 @@
 
       if (this.els.title) this.els.title.textContent = titleText;
       if (this.els.waveVal) {
-        this.els.waveVal.textContent = `${st.waveIndex + 1}/${st.totalWaves}`;
+        this._renderPlateValue(this.els.waveVal, st.waveIndex + 1, st.totalWaves);
       }
       const displayTurn = Math.min(99, st.totalTurn + (this.isAnimating ? 0 : 1));
       const limitTurn = Number(this.engine.model.limitTurn) || 0;
       if (this.els.turnVal) {
-        this.els.turnVal.textContent = limitTurn > 0 ? `${displayTurn}/${limitTurn}` : String(displayTurn);
+        this._renderPlateValue(this.els.turnVal, displayTurn, limitTurn);
       }
       if (this.els.turnBgImg) {
         const turnFrame =
@@ -3433,9 +3434,7 @@
           this.els.turnPill.classList.toggle('is-limit', limitTurn > 0);
         }
       }
-      if (this.els.chestVal) {
-        this.els.chestVal.textContent = String(this.chestDropCount || 0);
-      }
+      this._renderTreasure();
 
       // Official Charge Counter (`UI_CHARGE_POS` right side; shown only when charge > 0 in SD mode)
       this._renderChargeWidget(st.playerChargeCount);
@@ -3459,7 +3458,7 @@
         );
       }
       if (this.els.speedLabel) {
-        this.els.speedLabel.textContent = `x${this.speedLevel}.0`;
+        this.els.speedLabel.textContent = `×${this.speedLevel}.0`;
       }
 
       this.diagnostics.waveIndex = st.waveIndex;
@@ -3478,6 +3477,21 @@
       if (this.skillDrawerOpen || this.deckMode === 'skill') {
         this._renderSkillDrawer();
       }
+    }
+
+    _renderPlateValue(el, value, total) {
+      // Both plates already contain a slash in the native background.
+      if (!total || this.stageMode !== 'sd') {
+        el.textContent = total ? `${value}/${total}` : String(value);
+        return;
+      }
+      el.innerHTML = `<span>${Number(value)}</span><span class="sr-only">/</span><span>${Number(total)}</span>`;
+    }
+
+    _renderTreasure() {
+      if (!this.els?.chestVal) return;
+      this.els.chestVal.textContent = String(this.chestDropCount);
+      this.els.chestIcon.src = getUiTex().uiSpriteUrl(this.chestDropCount ? 'hd_treasure_box2.png' : 'hd_treasure_box0.png');
     }
 
     _renderChargeWidget(chargeCount) {
@@ -3522,104 +3536,99 @@
       return raw.filter(Boolean);
     }
 
+    _discPortrait(unit) {
+      return unit && (this.unitArtMap.get(this._unitArtKey(unit, 'disc')) ||
+        this.unitArtMap.get(this._unitArtKey(unit, 'face')));
+    }
+
+    _skillRange(skill, size) {
+      // The engine stores the numeric ArtTarget enum. The texture helper
+      // expects its symbolic name (otherwise even ONE is drawn as ALL).
+      const target = skill?.arts?.[0]?.target;
+      return getUiTex().renderTargetRangeGridHtml(getBattleApi().ArtTarget[target] || target || 'ALL', size);
+    }
+
+    _discLayers(unit, { meta, doppel = false, cp, donor, ready = false } = {}) {
+      const tex = getUiTex();
+      const skill = !meta && (doppel ? unit?.doppelSkill : unit?.magiaSkill);
+      const base = meta ? meta.baseFrame : doppel ? 'doppel_d_01.png' : 'magia_d_01.png';
+      const label = meta ? meta.txFrame : doppel ? 'ui_command_tx_06.png' : 'ui_command_tx_05.png';
+      const art = this._discPortrait(unit);
+      const donorArt = this._discPortrait(donor);
+      const img = (cls, url) => `<img class="battle-odisc-${cls}" src="${escapeHtml(url)}" alt="" draggable="false" />`;
+      const sprite = (cls, frame) => img(cls, tex.uiSpriteUrl(frame));
+      return (
+        sprite(meta ? 'base' : 'base magia', base) +
+        (art ? img('face', art) : `<span class="battle-odisc-fallback">${escapeHtml(this._t(unit?.name || '').slice(0, 2))}</span>`) +
+        (cp != null ? sprite('cp', `connect_0${cp}.png`) : '') +
+        img('align', tex.alignIconUrl(unit?.align || 0)) +
+        sprite('tx ' + (meta?.kind || 'magia'), label) +
+        (skill ? `<span class="battle-odisc-range">${this._skillRange(skill, 31)}</span>` : '') +
+        (unit?.helper ? sprite('support', 'ui_support_icon.png') : '') +
+        (ready ? sprite('arrow', 'ui_arrow_cm.png') : '') +
+        (donorArt ? `<span class="battle-odisc-donor">${img('donor-face', donorArt)}${img('donor-align', tex.alignIconUrl(donor.align))}</span>` : '')
+      );
+    }
+
     _renderSelectedQueue() {
       const el = this.els && this.els.selectedQueue;
       if (!el || !this.engine) return;
       const selected = this.engine.getSelectedCommands();
-      if (selected.length === 0 || this.stageMode !== 'sd') {
+      if (!selected.length || this.stageMode !== 'sd') {
         el.classList.add('hidden');
         el.innerHTML = '';
         return;
       }
-      const tex = getUiTex();
       const hand = this.engine.getHand();
-      const playerCamp = this.engine.model.playerCamp;
-      const firstCmd = selected[0];
-      let firstKind = '';
-      if (firstCmd && firstCmd.kind === 'DISC') {
-        const d0 = hand.find((d) => d.discId === firstCmd.discId);
-        if (d0) firstKind = discMeta(d0.discType).kind;
-      }
-      let bonusBannerText = '';
-      let bonusTagText = '';
-      let bonusTagCls = '';
-      if (firstKind === 'accele') {
-        bonusBannerText = '所有行动盘Magia获得量提升中';
-        bonusTagText = 'Magia提升';
-        bonusTagCls = 'accele';
-      } else if (firstKind.startsWith('blast')) {
-        bonusBannerText = '所有行动盘伤害提升中';
-        bonusTagText = '伤害提升';
-        bonusTagCls = 'blast';
-      } else if (firstKind === 'charge') {
-        bonusBannerText = '所有行动盘Charge数提升中';
-        bonusTagText = 'Charge+';
-        bonusTagCls = 'charge';
-      }
-
-      const itemsHtml = selected
-        .map((cmd, i) => {
-          let owner = null;
-          let baseFrame = 'ui_command_11.png';
-          let txFrame = 'ui_command_tx_01.png';
-          let badgeHtml = '';
-          if (cmd.kind === 'DISC') {
-            const d = hand.find((x) => x.discId === cmd.discId);
-            if (d) {
-              owner =
-                cmd.connectReceiverPos !== undefined
-                  ? playerCamp.getUnitByPos(cmd.connectReceiverPos)
-                  : playerCamp.getUnitById(d.ownerUniqueId);
-              const meta = discMeta(d.discType);
-              baseFrame = meta.baseFrame;
-              txFrame = meta.txFrame;
-            }
-          } else if (cmd.kind === 'MAGIA' || cmd.kind === 'DOPPEL') {
-            owner = playerCamp.getUnitByPos(cmd.casterPos);
-            baseFrame = cmd.kind === 'DOPPEL' ? 'doppel_d_01.png' : 'magia_d_01.png';
-            txFrame = cmd.kind === 'DOPPEL' ? 'ui_command_tx_06.png' : 'ui_command_tx_05.png';
-          }
-          if (i > 0 && bonusTagText) {
-            badgeHtml = `<span class="battle-sq-bonus-tag ${bonusTagCls}">${bonusTagText}</span>`;
-          }
-          const artUrl = owner
-            ? this.unitArtMap.get(this._unitArtKey(owner, 'disc')) ||
-              this.unitArtMap.get(this._unitArtKey(owner, 'face')) ||
-              ''
-            : '';
-          const arrowHtml =
-            i < selected.length - 1
-              ? `<img class="battle-sq-arrow" src="${tex.uiSpriteUrl('ui_arrow_cm.png')}" alt="" draggable="false" />`
-              : '';
-          return (
-            `<button type="button" class="battle-sq-disc" data-sel-idx="${i}" title="点击取消该行动盘">` +
-            badgeHtml +
-            `  <img class="battle-sq-base" src="${tex.uiSpriteUrl(baseFrame)}" alt="" draggable="false" />` +
-            (artUrl ? `  <img class="battle-sq-face" src="${escapeHtml(artUrl)}" alt="" draggable="false" />` : '') +
-            `  <img class="battle-sq-tx" src="${tex.uiSpriteUrl(txFrame)}" alt="" draggable="false" />` +
-            '</button>' +
-            arrowHtml
-          );
-        })
-        .join('');
-
+      const camp = this.engine.model.playerCamp;
+      const first = selected[0];
+      // Only an Accele opener sets TicketManager.isFirstAccele.
+      const accele = first.kind === 'DISC' &&
+        hand.find((d) => d.discId === first.discId)?.discType === getBattleApi().DiscType.ACCELE;
+      const items = selected.map((cmd, i) => {
+        const disc = cmd.kind === 'DISC' && hand.find((d) => d.discId === cmd.discId);
+        const unit = disc
+          ? cmd.connectReceiverPos != null ? camp.getUnitByPos(cmd.connectReceiverPos) : camp.getUnitById(disc.ownerUniqueId)
+          : camp.getUnitByPos(cmd.casterPos);
+        const layers = this._discLayers(unit, {
+          meta: disc && discMeta(disc.discType),
+          doppel: cmd.kind === 'DOPPEL',
+          donor: cmd.connectDonorPos != null && camp.getUnitByPos(cmd.connectDonorPos),
+        });
+        return (
+          `<button type="button" class="battle-sq-disc" data-sel-idx="${i}" aria-label="取消第 ${i + 1} 个行动盘">` +
+          `<span class="battle-sq-layers">${layers}</span>` +
+          (accele && i ? '<span class="battle-sq-bonus-tag">Magia提升</span>' : '') +
+          (i ? `<img class="battle-sq-arrow" src="${getUiTex().uiSpriteUrl('ui_cm_yaji.png')}" alt="" draggable="false" />` : '') +
+          '</button>'
+        );
+      }).join('');
       el.innerHTML =
-        `<div class="battle-sq-row">${itemsHtml}</div>` +
-        (bonusBannerText
-          ? `<div class="battle-sq-banner ${bonusTagCls}">${escapeHtml(bonusBannerText)}</div>`
-          : '');
+        `<div class="battle-sq-row">${items}</div>` +
+        (accele ? '<div class="battle-sq-banner">所有行动盘Magia获得量提升中</div>' : '');
       el.classList.remove('hidden');
 
       el.querySelectorAll('.battle-sq-disc').forEach((btn) => {
         btn.addEventListener('click', () => {
-          if (this.isAnimating || this.autoEnabled) return;
-          const idx = Number(btn.dataset.selIdx);
-          if (Number.isFinite(idx) && this.engine.cancelDisc(idx)) {
+          if (!this._canChooseAction() || this.connectDrag) return;
+          if (this.engine.cancelDisc(Number(btn.dataset.selIdx))) {
             this._playSeSafe('1003');
             this._renderAll();
           }
         });
       });
+    }
+
+    _mpLayers(snap, boss = false) {
+      const cls = boss ? 'battle-boss-bar-fill' : 'battle-mp-bar-fill';
+      const prefix = boss ? 'boss_hp_bar' : 'hp_bar';
+      const layer = (value, frame) => {
+        const pct = Math.max(0, Math.min(100, value / 10));
+        const url = getUiTex().uiSpriteUrl(prefix + frame + '.png');
+        return `<div class="${cls}" style="width:${pct.toFixed(1)}%"><img src="${url}" alt="" draggable="false" /></div>`;
+      };
+      // The second hundred MP fills over the complete cyan first bar.
+      return layer(snap.mp, '02') + (snap.mp > 1000 ? layer(snap.mp - 1000, '03') : '');
     }
 
     _renderBossHpBar() {
@@ -3646,13 +3655,7 @@
         snap.maxHp > 0 && snap.barrierHp > 0
           ? Math.max(2, Math.min(100, (snap.barrierHp / snap.maxHp) * 100))
           : 0;
-      const hasMp = snap.maxMp > 0;
-      const isDoppelTier = snap.mp >= 1000;
-      const mpPct = hasMp
-        ? isDoppelTier
-          ? Math.min(100, ((snap.mp - 1000) / Math.max(1000, snap.maxMp - 1000)) * 100 || 100)
-          : Math.min(100, (snap.mp / 1000) * 100)
-        : 0;
+      const hasMp = snap.maxMp > 0 && (boss.magiaSkill || boss.doppelSkill);
       const statusIcons = this._collectUnitStatusIconIds(boss, snap).slice(0, 7);
       const hasSelected = this.engine.getSelectedCommands().length > 0;
       el.classList.toggle('shifted', hasSelected);
@@ -3670,7 +3673,7 @@
         '    </div>' +
         (hasMp
           ? '<div class="battle-boss-mp-clip">' +
-            `  <div class="battle-boss-bar-fill" style="width:${mpPct.toFixed(1)}%"><img src="${tex.uiSpriteUrl(isDoppelTier ? 'boss_hp_bar03.png' : 'boss_hp_bar02.png')}" alt="" draggable="false" /></div>` +
+            this._mpLayers(snap, true) +
             '</div>'
           : '') +
         `    <span class="battle-boss-hp-txt">${formatNum(snap.hp)} / ${formatNum(snap.maxHp)}</span>` +
@@ -3818,11 +3821,6 @@
           // Only show an MP track for units that can actually spend it.
           const hasMpBar = snap.maxMp > 0 &&
             (side === 'player' || this.engine.model.isArena() || body.magiaSkill || body.doppelSkill);
-          const mpMax = snap.maxMp > 0 ? snap.maxMp : 1000;
-          const isDoppelTier = snap.mp >= 1000;
-          const mpPct = isDoppelTier
-            ? Math.min(100, ((snap.mp - 1000) / Math.max(1000, mpMax - 1000)) * 100 || 100)
-            : Math.min(100, (snap.mp / 1000) * 100);
           const mpDisplayVal = Math.floor(snap.mp / 10);
 
           const wrap = document.createElement('div');
@@ -3875,13 +3873,13 @@
             '    </div>' +
             (hasMpBar
               ? '    <div class="battle-mp-bar-clip">' +
-                `      <div class="battle-mp-bar-fill" style="width:${mpPct.toFixed(1)}%"><img src="${tex.uiSpriteUrl(isDoppelTier ? 'hp_bar03.png' : 'hp_bar02.png')}" alt="" draggable="false" /></div>` +
+                this._mpLayers(snap) +
                 '    </div>' +
                 (mpDisplayVal > 0
                   ? `    <div class="battle-mp-digits">${tex.renderSpriteDigitsHtml(mpDisplayVal, 'mp_nm', 12)}</div>`
                   : '') +
                 (snap.mp >= 1000
-                  ? `    <img class="battle-mp-jem ${snap.mp >= 1500 ? 'doppel' : ''}" src="${tex.uiSpriteUrl(snap.mp >= (this.engine.model.consumeDoppelMp || 1500) ? 'hp_jem01.png' : 'hp_jem02.png')}" alt="" draggable="false" />`
+                  ? `    <img class="battle-mp-jem ${snap.mp >= this.engine.model.consumeDoppelMp ? 'doppel' : ''}" src="${tex.uiSpriteUrl(snap.mp >= (this.engine.model.consumeDoppelMp || 1500) ? 'hp_jem01.png' : 'hp_jem02.png')}" alt="" draggable="false" />`
                   : '')
               : '') +
             '  </div>' +
@@ -4083,11 +4081,8 @@
         snap.maxHp > 0 && snap.barrierHp > 0
           ? Math.max(4, Math.min(100, (snap.barrierHp / snap.maxHp) * 100))
           : 0;
-      const mpMax = snap.maxMp > 0 ? snap.maxMp : 1000;
-      const isDoppelTier = snap.mp >= 1000;
-      const mpPct = isDoppelTier
-        ? Math.min(100, ((snap.mp - 1000) / Math.max(1000, mpMax - 1000)) * 100 || 100)
-        : Math.min(100, (snap.mp / 1000) * 100);
+      const isDoppelTier = snap.mp > 1000;
+      const mpPct = Math.min(100, (isDoppelTier ? snap.mp - 1000 : snap.mp) / 10);
 
       const card = document.createElement('div');
       card.className = `battle-unit-card side-${opts.side}`;
@@ -4271,15 +4266,8 @@
         );
         const skillObj = canDoppel ? u.doppelSkill : u.magiaSkill;
         const skillName = this._t((skillObj && skillObj.name) || (canDoppel ? '魔女化身' : 'Magia'));
-        const targetCode =
-          (skillObj && skillObj.arts && skillObj.arts[0] && skillObj.arts[0].target) || 'ALL';
-        const discArtUrl =
-          this.unitArtMap.get(this._unitArtKey(u, 'disc')) ||
-          this.unitArtMap.get(this._unitArtKey(u, 'face')) ||
-          '';
-
         const onSelectMagia = () => {
-          if (this.isAnimating || this.autoEnabled) return;
+          if (!this._canChooseAction() || this.connectDrag) return;
           if (isSelected) {
             const idx = selected.findIndex(
               (c) => (c.kind === 'MAGIA' || c.kind === 'DOPPEL') && c.casterPos === u.pos
@@ -4293,7 +4281,6 @@
             : this.engine.selectMagia(u.pos, this.engine.getLockedTargetPos() ?? undefined);
           if (ok) {
             this._playSeSafe('1004');
-            this.deckMode = 'deck';
             this._afterCommandSelected();
           }
         };
@@ -4304,15 +4291,9 @@
           discBtn.type = 'button';
           discBtn.className = `battle-magia-disc ${canDoppel ? 'is-doppel' : 'is-magia'} ${isSelected ? 'is-selected' : ''}`;
           discBtn.title = `${this._t(u.name)} · ${skillName}`;
-          discBtn.innerHTML =
-            `<img class="battle-mdisc-base" src="${tex.uiSpriteUrl(canDoppel ? 'doppel_d_01.png' : 'magia_d_01.png')}" alt="" draggable="false" />` +
-            (discArtUrl ? `<img class="battle-mdisc-face" src="${escapeHtml(discArtUrl)}" alt="" draggable="false" />` : '') +
-            `<img class="battle-mdisc-align" src="${tex.alignIconUrl(u.align)}" alt="" draggable="false" />` +
-            `<img class="battle-mdisc-tx" src="${tex.uiSpriteUrl(canDoppel ? 'ui_command_tx_06.png' : 'ui_command_tx_05.png')}" alt="${canDoppel ? 'Doppel' : 'Magia'}" draggable="false" />` +
-            `<div class="battle-mdisc-range">${tex.renderTargetRangeGridHtml(targetCode, 26)}</div>` +
-            (u.helper
-              ? `<img class="battle-mdisc-support" src="${tex.uiSpriteUrl('ui_support_icon.png')}" alt="Support" draggable="false" />`
-              : '');
+          discBtn.setAttribute('aria-pressed', String(isSelected));
+          discBtn.setAttribute('aria-label', discBtn.title);
+          discBtn.innerHTML = this._discLayers(u, { doppel: canDoppel });
           discBtn.onclick = onSelectMagia;
           strip.appendChild(discBtn);
         }
@@ -4391,42 +4372,21 @@
         if (selIdx >= 0) card.classList.add('is-selected');
         if (canStartConnectDrag && selIdx < 0) card.classList.add('can-connect');
 
-        const discArtUrl = owner
-          ? this.unitArtMap.get(this._unitArtKey(owner, 'disc')) ||
-            this.unitArtMap.get(this._unitArtKey(owner, 'face')) ||
-            null
-          : null;
-        const faceArtUrl = owner ? this.unitArtMap.get(this._unitArtKey(owner, 'face')) || discArtUrl : null;
-        const align = owner ? ALIGN_META[owner.align] || ALIGN_META[0] : ALIGN_META[0];
         const ownerNameLocal = owner ? this._t(owner.name || 'Unknown') : 'Unknown';
-        const shortInitial = ownerNameLocal.slice(0, 2);
-
         if (isSd) {
-          // 8-Layer Official Android Circular Faceted Command Disc
-          const cpVal = owner ? Math.max(0, Math.min(3, Number(owner.cp) || 0)) : 0;
-          const cpFrame = `connect_0${cpVal}.png`;
-          const connectTag =
-            selCmd && selCmd.connectDonorPos !== undefined
-              ? '<div class="battle-disc-connect-ribbon">CONNECT</div>'
-              : '';
+          const cp = Math.max(0, Math.min(3, Math.floor(Number(owner?.cp) || 0)));
+          card.setAttribute('role', 'button');
+          card.setAttribute('aria-pressed', String(selIdx >= 0));
+          card.setAttribute('aria-label', `${idx + 1} ${ownerNameLocal} ${meta.label} ${meta.dir} CP ${cp}/3`);
+          card.setAttribute('aria-keyshortcuts', String(idx + 1));
+          if (!owner?.isEnabledArt()) card.classList.add('is-disabled');
           card.innerHTML =
             `<span class="battle-disc-type-label sr-only">${meta.label}</span>` +
-            `<img class="battle-odisc-base" src="${tex.uiSpriteUrl(meta.baseFrame)}" alt="" draggable="false" />` +
-            '<div class="battle-odisc-face-mask">' +
-            (discArtUrl
-              ? `<img class="battle-odisc-face" src="${escapeHtml(discArtUrl)}" alt="${escapeHtml(ownerNameLocal)}" draggable="false" />`
-              : `<span class="battle-odisc-fallback">${escapeHtml(shortInitial)}</span>`) +
-            '</div>' +
-            `<img class="battle-odisc-cp" src="${tex.uiSpriteUrl(cpFrame)}" alt="CP ${cpVal}/3" draggable="false" />` +
-            `<img class="battle-odisc-align" src="${tex.alignIconUrl(owner ? owner.align : 0)}" alt="${align.label}" draggable="false" />` +
-            `<img class="battle-odisc-tx ${meta.kind}" src="${tex.uiSpriteUrl(meta.txFrame)}" alt="${meta.label}" draggable="false" />` +
-            (owner && owner.helper
-              ? `<img class="battle-odisc-support" src="${tex.uiSpriteUrl('ui_support_icon.png')}" alt="Support" draggable="false" />`
-              : '') +
-            connectTag +
-            (selIdx >= 0 ? `<div class="battle-disc-order-badge">${selIdx + 1}</div>` : '') +
-            `<span class="battle-disc-keyhint">${idx + 1}</span>`;
+            this._discLayers(owner, { meta, cp, ready: canStartConnectDrag && selIdx < 0 });
         } else {
+          const faceArtUrl = owner && (this.unitArtMap.get(this._unitArtKey(owner, 'face')) || this._discPortrait(owner));
+          const align = (owner && ALIGN_META[owner.align]) || ALIGN_META[0];
+          const shortInitial = ownerNameLocal.slice(0, 2);
           // Card Mode compact rectangular disc
           let connectPill = '';
           if (selCmd && selCmd.connectDonorPos !== undefined) {
@@ -4954,7 +4914,7 @@
         );
       }
       if (this.els && this.els.speedLabel) {
-        this.els.speedLabel.textContent = `x${this.speedLevel}.0`;
+        this.els.speedLabel.textContent = `×${this.speedLevel}.0`;
       }
     }
 
@@ -4963,7 +4923,7 @@
     // =========================================================================
 
     async _commitManualTurn() {
-      if (!this.engine || this.isAnimating || this.isSettling) return;
+      if (!this._canChooseAction() || !this.engine.getSelectedCommands().length) return;
       const seq = this.sessionSeq;
       this.closeSkillDrawer();
       this.isAnimating = true;
@@ -5083,6 +5043,7 @@
       this._syncShadowsFromLiveModel();
       this.actingUid = null;
       this.hitUids.clear();
+      this.deckMode = 'deck';
       this.isAnimating = false;
       this.diagnostics.isAnimating = false;
 
@@ -5411,9 +5372,7 @@
 
     _spawnChestDrop(deadUniqueId) {
       this.chestDropCount += 1;
-      if (this.els && this.els.chestVal) {
-        this.els.chestVal.textContent = String(this.chestDropCount);
-      }
+      this._renderTreasure();
       const center = this._getUnitCenterLogical(deadUniqueId);
       if (!center || !this.els || !this.els.popupsLayer) return;
       const el = document.createElement('div');

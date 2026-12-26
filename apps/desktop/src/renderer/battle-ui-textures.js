@@ -293,7 +293,7 @@
       lit = [0, 1, 0, 0, 1, 0, 0, 1, 0];
     } else if (t === 'CROSS' || t === 'CONNECT') {
       lit = [0, 1, 0, 1, 1, 1, 0, 1, 0];
-    } else if (t === 'RANDOM' || t.startsWith('RANDOM')) {
+    } else if (t === 'X' || t.startsWith('RANDOM')) {
       lit = [1, 0, 1, 0, 1, 0, 1, 0, 1];
     }
     const sz = Math.max(18, Number(sizePx) || 24);
