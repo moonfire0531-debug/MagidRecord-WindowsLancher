@@ -95,6 +95,24 @@ test('/_battle/api/{bg,unit-art,ui-sprite,resolve-assets} resolve real 1.8.2 ass
   const doppel = api.handle('/_battle/api/unit-art', new URLSearchParams('miniCharId=100300&kind=doppel'));
   assert.deepEqual([doppel.body.readUInt32BE(16), doppel.body.readUInt32BE(20)], [154, 154]);
 
+  // The same support uses a card disc, a different evolution for the skill
+  // strip and detail, and its own SD portrait if the chosen disc is absent.
+  const artKeys = {
+    'disc:15025': 'card/image/card_15025_d',
+    'bust:15024': 'card/image/card_15024_s',
+    'portrait:15024': 'card/image/card_15024_m',
+    'disc:999999': 'mini/image/mini_150200_d',
+    disc: 'mini/image/mini_150200_d',
+  };
+  const names = Object.keys(artKeys).map((kind) => '15025:1502:150200:' + kind);
+  const { units } = JSON.parse(api.handle('/_battle/api/resolve-assets',
+    new URLSearchParams({ units: names.join(',') })).body.toString('utf8'));
+  for (const [index, path] of Object.values(artKeys).entries()) {
+    const url = new URL(units[names[index]], 'http://localhost/');
+    const image = api.handle(url.pathname, url.searchParams);
+    assert.ok(image.body.equals(resolver.readNativeResource('resource/image_native/' + path + '.png').body), path);
+  }
+
   const cardRes = api.handle('/_battle/api/unit-art', new URLSearchParams('cardId=10011&kind=card'));
   assert.ok(cardRes && cardRes.status === 200);
   assert.equal(cardRes.body.readUInt32BE(0), 0x89504e47);

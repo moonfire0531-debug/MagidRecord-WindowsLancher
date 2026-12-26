@@ -1283,6 +1283,7 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     const explicitCharId = sanitizeId(searchParams.get('charId') || '');
     const explicitMiniId = sanitizeId(searchParams.get('miniCharId') || '');
     const kind = (searchParams.get('kind') || 'face').toLowerCase();
+    const visualId = sanitizeId(searchParams.get('visualId') || '');
 
     const derivedCharId =
       explicitCharId || (cardId && cardId.length >= 4 ? String(Math.floor(Number(cardId) / 10)) : '');
@@ -1291,6 +1292,10 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     if (!cardId && !derivedCharId && !derivedMiniId) return null;
 
     const candidates: string[] = [];
+    if (visualId && visualId !== '0') {
+      const suffix = kind === 'disc' ? 'd' : kind === 'bust' ? 's' : kind === 'portrait' ? 'm' : '';
+      if (suffix) candidates.push(`resource/image_native/card/image/card_${visualId}_${suffix}.png`);
+    }
     if (kind === 'enemy') {
       if (derivedCharId) {
         candidates.push(
@@ -1727,20 +1732,21 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
         ground: groundHit ? `/_battle/api/bg?name=${encodeURIComponent(bgName)}&layer=g&strict=1` : null,
       };
 
-      // units param format: "cardId:charId:miniCharId:kind,..."
+      // units param format: "cardId:charId:miniCharId:kind[:visualId],..."
       const unitsRaw = searchParams.get('units') || '';
       const units: Record<string, string | null> = {};
       if (unitsRaw) {
         for (const token of unitsRaw.split(',')) {
           const trimmed = token.trim();
           if (!trimmed) continue;
-          const [cardId = '', charId = '', miniCharId = '', kind = 'face'] = trimmed.split(':');
-          const key = `${cardId}:${charId}:${miniCharId}:${kind}`;
+          const [cardId = '', charId = '', miniCharId = '', kind = 'face', visualId = ''] = trimmed.split(':');
+          const key = `${cardId}:${charId}:${miniCharId}:${kind}` + (visualId ? `:${visualId}` : '');
           if (Object.prototype.hasOwnProperty.call(units, key)) continue;
           const qp = new URLSearchParams();
           if (cardId) qp.set('cardId', cardId);
           if (charId) qp.set('charId', charId);
           if (miniCharId) qp.set('miniCharId', miniCharId);
+          if (visualId) qp.set('visualId', visualId);
           qp.set('kind', kind || 'face');
           const hit = resolveUnitArt(qp);
           units[key] = hit ? `/_battle/api/unit-art?${qp.toString()}` : null;

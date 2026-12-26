@@ -3480,7 +3480,12 @@
 
     _unitArtKey(unit, kind) {
       const mini = kind === 'doppel' ? unit.raw?.miniDoppelId || unit.raw?.doppelId : unit.miniCharId;
-      return `${unit.cardId || ''}:${unit.charId || ''}:${mini || ''}:${kind}`;
+      // The command portrait is a separate setting. A zero diskId means
+      // SD even if the detail artwork uses a different evolution card.
+      const visual = kind === 'disc' ? unit.raw?.diskId :
+        (kind === 'portrait' || kind === 'bust') ? unit.raw?._offlineDisplayCardId : 0;
+      const key = `${unit.cardId || ''}:${unit.charId || ''}:${mini || ''}:${kind}`;
+      return Number.isSafeInteger(visual) && visual > 0 ? `${key}:${visual}` : key;
     }
 
     _syncBgImgVisibility() {
