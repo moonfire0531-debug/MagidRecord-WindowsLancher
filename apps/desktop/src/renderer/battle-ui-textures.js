@@ -61,9 +61,7 @@
     9: 1009, // MP GAIN UP
     10: 1064, // CHARGE DISC DMG UP
     11: 1066, // MP100+ GAIN UP
-    12: 1005, // DOPPEL UP
-    13: 1052, // BLAST VULN
-    14: 1053, // CHARGE VULN
+    12: 1070, // DOPPEL UP
     21: 1083, // FIRE ATK UP
     22: 1084, // DARK ATK UP
     23: 1085, // LIGHT ATK UP
@@ -81,14 +79,16 @@
     7: 1013, // MAGIA DOWN
     8: 1014, // RESIST DOWN
     9: 1018, // MP GAIN DOWN
-    10: 1073, // CHARGE DMG DOWN
+    10: 1065, // CHARGE DMG DOWN
     13: 1072, // BLAST VULN
     14: 1073, // CHARGE VULN
     15: 1076, // WATER VULN
-    16: 1077, // FIRE VULN
+    16: 1093, // FIRE VULN
     17: 1088, // TIMBER VULN
     18: 1078, // LIGHT VULN
-    19: 1079, // DARK VULN
+    19: 1080, // DARK VULN
+    20: 1076, // VOID VULN
+    26: 1095, // ADDITIONAL DAMAGE
   };
 
   const CONDITION_STATUS_ICON_ID = {
@@ -108,46 +108,77 @@
     MAGIA_SEAL: 1029,
     INVALID_HEAL_HP: 1030,
     INVALID_HEAL_MP: 1031,
+    DAMAGE_UP_BAD_NUM: 1089,
     // Good conditions (gold/green)
-    DAMAGE_UP: 1032,
-    COUNTER: 1033,
+    CRITICAL: 1032,
+    DAMAGE_UP: 1033,
     DAMAGE_DOWN: 1034,
     AVOID: 1035,
-    IGNORE_AVOID: 1036,
     AUTO_HEAL: 1037,
     SKILL_QUICK: 1038,
-    GUARD: 1039,
-    GUTS: 1040,
+    SKILL_QUICK_WEAKED: 1038,
+    DEFENSE_IGNORED: 1039,
+    COUNTER: 1040,
     PURSUE: 1041,
-    MP_REGEN: 1043,
-    SURVIVE: 1044,
+    LINKED_MAGIA: 1043,
+    GUTS: 1044,
     PROVOKE: 1045,
-    CRITICAL: 1046,
-    PROTECT: 1047,
-    DEFENSE_IGNORED: 1050,
-    REFLECT_DEBUFF: 1058,
+    PROTECT: 1046,
+    DAMAGE_UP_BAD: 1047,
+    SURVIVE: 1048,
     C_COMBO_PLUS: 1067,
+    MP_PLUS_BLAST: 1075,
+    MP_PLUS_DAMAGED: 1077,
+    IMITATE_ATTRIBUTE: 1079,
     NO_COST_CHARGE: 1082,
     BARRIER: 1090,
-    MP_PLUS_BLAST: 1052,
-    MP_PLUS_DAMAGED: 1009,
+    REFLECT_DEBUFF: 1094,
+  };
+
+  // QbArtBehaviorIgnore has its own icons. An immunity must never look
+  // like the condition it prevents, e.g. Ignore Critical and Critical.
+  const IGNORE_STATUS_ICON_ID = {
+    DAMAGE_DOWN: 1050, CRITICAL: 1062, AVOID: 1036, COUNTER: 1042,
+    PROVOKE: 1069, DEBUFF: 1068, CONDITION_BAD: 1081,
   };
 
   function resolveStatusIconId(b) {
     if (!b) return 0;
-    // Ignore and enchant skills refer to a condition without inflicting it.
-    if (b.rawCode === 'IGNORE') return b.condition?.name === 'AVOID' ? 1036 : 0;
+    const name = b.condition?.name;
+    if (b.rawCode === 'IGNORE') return IGNORE_STATUS_ICON_ID[name] || 0;
     if (b.rawCode === 'ENCHANT') return 0;
-    if (b.condition && b.condition.name && b.condition.name !== 'NONE') {
-      return CONDITION_STATUS_ICON_ID[b.condition.name] || (b.condition.kind === 1 ? 1024 : 1032);
+    if (b.rawCode === 'BUFF_DYING') return ({ 1: 1091, 2: 1092 })[b.buffObject] || 0;
+    if (name && name !== 'NONE') {
+      if (name === 'AUTO_HEAL' && b.param === 1) return 1049;
+      if (name.startsWith('DAMAGE_DOWN_') && b.condition.id >= 19 && b.condition.id <= 29) {
+        return 1032 + b.condition.id;
+      }
+      return CONDITION_STATUS_ICON_ID[name] || 0;
     }
-    if (b.buffObject > 0) {
-      return BUFF_STATUS_ICON_ID[b.buffObject] || 1001;
-    }
-    if (b.debuffObject > 0) {
-      return DEBUFF_STATUS_ICON_ID[b.debuffObject] || 1010;
-    }
+    if (b.buffObject > 0) return BUFF_STATUS_ICON_ID[b.buffObject] || 0;
+    if (b.debuffObject > 0) return DEBUFF_STATUS_ICON_ID[b.debuffObject] || 0;
     return 0;
+  }
+
+  // QbUtility::correctStatusIcon groups the net buff table (including
+  // passives), positive effects and ailments into independent rotating slots.
+  function statusIconGroups(snap) {
+    const stats = new Set(), good = new Set(), bad = new Set();
+    const bonuses = snap.dyingBuffs || {};
+    for (let i = 1; i <= 26; i++) {
+      const value = (snap.buffs?.[i] || 0) - (bonuses[i] || 0);
+      const id = value > 0 ? BUFF_STATUS_ICON_ID[i] : value < 0 ? DEBUFF_STATUS_ICON_ID[i] : 0;
+      if (id) stats.add(id);
+    }
+    if (bonuses[1]) stats.add(1091);
+    if (bonuses[2]) stats.add(1092);
+    for (const effect of snap.statusEffects || []) {
+      if (effect.buffObject || effect.debuffObject) continue;
+      const id = resolveStatusIconId(effect);
+      if (id) (effect.rawCode === 'CONDITION_BAD' ? bad : good).add(id);
+    }
+    if (snap.barrierHp > 0) good.add(1090);
+    return [[...stats], [...good], [...bad]];
   }
 
   function statusIconUrl(iconId, large) {
@@ -313,6 +344,7 @@
     qusAttUrl,
     statusIconUrl,
     resolveStatusIconId,
+    statusIconGroups,
     getDiscTextureSpec,
     questEmblemFrame,
     renderSpriteDigitsHtml,

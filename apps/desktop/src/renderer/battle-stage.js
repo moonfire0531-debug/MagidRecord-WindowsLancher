@@ -221,7 +221,7 @@
       alignIconUrl: () => '/_battle/api/ui-sprite?frame=icon_void.png',
       qusAttUrl: () => '/_battle/api/ui-sprite?frame=qus_att_void.png',
       statusIconUrl: (id) => `/_battle/api/ui-sprite?frame=icon_status_${id || 1000}.png`,
-      resolveStatusIconId: () => 1001,
+      statusIconGroups: () => [[], [], []],
       getDiscTextureSpec: () => ({
         kind: 'blast_h',
         cls: 'type-blast',
@@ -1282,6 +1282,7 @@
       if (this.stageMode === 'sd') {
         this.armatureRenderer.render();
         this._syncSdHudPositions();
+        this._rotateStatusIcons(rawDt);
         this.diagnostics.armatureFramesRendered = this.armatureRenderer.framesRendered;
       }
       if (this.frameEventInterpreter) {
@@ -3248,6 +3249,7 @@
     async _mountBattleSession({ mode, engine, meta, persistStart, tips }) {
       this._teardownBattle(false);
       const seq = ++this.sessionSeq;
+      this.statusIconTime = 0;
 
       this.mode = mode;
       this.engine = engine;
@@ -3814,13 +3816,14 @@
     _mpLayers(snap, boss = false) {
       const cls = boss ? 'battle-boss-bar-fill' : 'battle-mp-bar-fill';
       const prefix = boss ? 'boss_hp_bar' : 'hp_bar';
-      const layer = (value, frame) => {
-        const pct = Math.max(0, Math.min(100, value / 10));
+      const layer = (value, capacity, frame) => {
+        const pct = Math.max(0, Math.min(100, value * 100 / capacity));
         const url = getUiTex().uiSpriteUrl(prefix + frame + '.png');
         return `<div class="${cls}" style="width:${pct.toFixed(1)}%"><img src="${url}" alt="" draggable="false" /></div>`;
       };
-      // The second hundred MP fills over the complete cyan first bar.
-      return layer(snap.mp, '02') + (snap.mp > 1000 ? layer(snap.mp - 1000, '03') : '');
+      // The purple layer spans the actual overcharge capacity (typically 50 MP).
+      return layer(snap.mp, 1000, '02') +
+        (snap.mp > 1000 ? layer(snap.mp - 1000, Math.max(1, snap.maxMp - 1000), '03') : '');
     }
 
     _bossForGauge() {
@@ -3879,21 +3882,32 @@
     }
 
     _collectUnitStatusIconIds(snap) {
+      return getUiTex().statusIconGroups(snap).flat();
+    }
+
+    _statusSlots(snap) {
       const tex = getUiTex();
-      const ids = [];
-      const seen = new Set();
-      if (snap && snap.barrierHp > 0) {
-        ids.push(1090);
-        seen.add(1090);
+      const page = Math.floor(this.statusIconTime / 2);
+      return tex.statusIconGroups(snap).map((ids, slot) => {
+        if (!ids.length) return '';
+        const icons = ids.map((id, i) =>
+          `<img class="${i === page % ids.length ? 'is-current' : ''}" src="${tex.statusIconUrl(id, false)}" alt="" draggable="false" />`).join('');
+        return `<div class="battle-sd-status-slot" style="left:${34 + 19 * slot}px">${icons}</div>`;
+      }).join('');
+    }
+
+    _rotateStatusIcons(dt) {
+      // Independent pages every 2s. Re-rendering a hand must not restart the cycle.
+      const previous = Math.floor(this.statusIconTime / 2);
+      this.statusIconTime += dt;
+      const page = Math.floor(this.statusIconTime / 2);
+      if (page === previous || !this.els?.sdHudLayer) return;
+      for (const slot of this.els.sdHudLayer.querySelectorAll('.battle-sd-status-slot')) {
+        const icons = slot.children;
+        if (icons.length < 2) continue;
+        icons[previous % icons.length].classList.remove('is-current');
+        icons[page % icons.length].classList.add('is-current');
       }
-      for (const effect of snap.statusEffects) {
-        const id = tex.resolveStatusIconId(effect);
-        if (id > 0 && !seen.has(id)) {
-          seen.add(id);
-          ids.push(id);
-        }
-      }
-      return ids;
     }
 
     _renderBattlefield() {
@@ -4015,7 +4029,9 @@
           // Only show an MP track for units that can actually spend it.
           const hasMpBar = snap.maxMp > 0 &&
             (side === 'player' || this.engine.model.isArena() || body.magiaSkill || body.doppelSkill);
-          const mpDisplayVal = Math.floor(snap.mp / 10);
+          const mpDisplayVal = snap.mp > 0 ? Math.max(1, Math.floor(snap.mp / 10)) : 0;
+          const showJem = body.doppelSkill && snap.mp > 1000 && snap.maxMp === this.engine.model.limitMp;
+          const fullJem = snap.mp >= snap.maxMp;
 
           const wrap = document.createElement('div');
           wrap.className = `battle-sd-unit-hud side-${side}`;
@@ -4035,14 +4051,7 @@
           const artUrl = this.unitArtMap.get(this._unitArtKey(body, artKind)) || null;
           const shortInitial = (body.name || '?').slice(0, 2);
 
-          // Official 18x18 status icon row above the angled HP/MP gauge
-          const statusIds = this._collectUnitStatusIconIds(snap).slice(0, 5);
-          const statusIconsHtml =
-            statusIds.length > 0
-              ? `<div class="battle-sd-status-icons">${statusIds
-                  .map((id) => `<img src="${tex.statusIconUrl(id, false)}" alt="" draggable="false" />`)
-                  .join('')}</div>`
-              : '';
+          const statusIconsHtml = this._statusSlots(snap);
 
           const fallbackInner = isFallback
             ? `<div class="battle-sd-fallback-badge" style="border-color:${align.color};">` +
@@ -4072,8 +4081,8 @@
                 (mpDisplayVal > 0
                   ? `    <div class="battle-mp-digits">${tex.renderSpriteDigitsHtml(mpDisplayVal, 'mp_nm', 12)}</div>`
                   : '') +
-                (snap.mp >= 1000
-                  ? `    <img class="battle-mp-jem ${snap.mp >= this.engine.model.consumeDoppelMp ? 'doppel' : ''}" src="${tex.uiSpriteUrl(snap.mp >= (this.engine.model.consumeDoppelMp || 1500) ? 'hp_jem01.png' : 'hp_jem02.png')}" alt="" draggable="false" />`
+                (showJem
+                  ? `    <img class="battle-mp-jem ${fullJem ? 'doppel' : ''}" src="${tex.uiSpriteUrl(fullJem ? 'hp_jem01.png' : 'hp_jem02.png')}" alt="" draggable="false" />`
                   : '')
               : '') +
             '  </div>' +
@@ -6303,7 +6312,6 @@
         const active = actives.indexOf(skill);
         let state = '';
         if (active >= 0 && this.engine.canCastActiveSkill(unit.pos, active)) state = frame('ready', 'skill_standby');
-        else if (active >= 0 && skill.cooldown > 0) state = `<span class="battle-qus-cd">剩余 ${skill.cooldown} 回合</span>`;
         card(bg, image('skill-ico', tex.skillIconUrl(skill.icon)) + state, skill);
       };
       card('disk_base', '<div class="battle-qus-discs-row">' + unit.discs.slice(0, 5)

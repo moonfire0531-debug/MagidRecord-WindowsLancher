@@ -1056,9 +1056,11 @@ export class BattleUnit {
   public toShadowSnapshot(): UnitShadowSnapshot {
     const b = this.getBody();
     const buffs: Record<number, number> = {};
+    let dyingBuffs: Record<number, number> | undefined;
     for (let i = 1; i < BUFF_OBJECT_COUNT; i++) {
       const total = b.buff[i] + b.dyingBuff[i];
       if (total !== 0) buffs[i] = total;
+      if (b.dyingBuff[i] !== 0) (dyingBuffs ??= {})[i] = b.dyingBuff[i];
     }
     const activeConditions: string[] = [];
     const statusEffects: UnitShadowSnapshot['statusEffects'] = [];
@@ -1072,6 +1074,7 @@ export class BattleUnit {
           instanceId: act.instanceId,
           artId: art.artId,
           rawCode: art.rawCode,
+          param: art.param,
           buffObject: art.buffObject,
           debuffObject: art.debuffObject,
           condition: art.condition,
@@ -1107,6 +1110,7 @@ export class BattleUnit {
       isDead: b.isDead,
       isBody: this.isBody(),
       buffs,
+      dyingBuffs,
       statusEffects,
       activeConditions,
       activeSkills: b.getActiveMemorias().map((m) => ({

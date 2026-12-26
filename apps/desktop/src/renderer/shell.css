@@ -4432,20 +4432,25 @@ body.battle-active #desktopBar .controls input {
 
 .is-playing-turn .battle-sd-unit-hud.is-acting .battle-sd-bar-plate { visibility: hidden; }
 .is-playing-turn .battle-sd-hitbox, .is-playing-turn .battle-sd-bar-plate { pointer-events: none; }
-.battle-sd-status-icons {
+.battle-sd-status-slot {
   position: absolute;
-  left: 32px;
   bottom: 23px;
   z-index: 5;
-  display: flex;
-  gap: 1px;
-}
-
-.battle-sd-status-icons img {
   width: 18px;
   height: 18px;
-  object-fit: contain;
+  pointer-events: none;
 }
+
+.battle-sd-status-slot img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity .25s linear;
+}
+
+.battle-sd-status-slot img.is-current { opacity: 1; }
 
 .battle-hp-frame {
   position: relative;
@@ -5352,7 +5357,6 @@ body.battle-active #desktopBar .controls input {
 .battle-qus-magialv { position: absolute; top: 26px; left: 86px; color: #d2483d; }
 .battle-qus-doppel { position: absolute; left: 50%; top: 37px; transform: scale(.54); }
 .battle-qus-ready { position: absolute; right: 0; top: 10px; }
-.battle-qus-cd { position: absolute; right: 10px; top: 13px; font-size: 15px; color: #ad436d; }
 .battle-qus-card-name {
   position: absolute;
   left: 8px;

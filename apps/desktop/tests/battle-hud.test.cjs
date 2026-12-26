@@ -7,6 +7,50 @@ const vm = require('node:vm');
 
 const rendererDir = path.resolve(__dirname, '../dist/renderer');
 
+function loadBattleHud() {
+  const window = { MagiaBattleEngine: require('@magia/battle-engine') };
+  for (const script of ['battle-ui-textures.js', 'battle-stage.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(rendererDir, script), 'utf8'), { window });
+  }
+  return { tex: window.MagiaBattleUiTextures, stage: Object.create(window.DesktopBattleStage.prototype) };
+}
+
+test('unit indicator rotates net passives, positive effects and ailments in independent slots', () => {
+  const { tex, stage } = loadBattleHud();
+  const snap = {
+    buffs: { 1: 100, 2: 225, 5: 400, 10: -100, 12: 100 },
+    dyingBuffs: { 1: 100 },
+    statusEffects: [
+      { rawCode: 'BUFF', buffObject: 5 },
+      { rawCode: 'IGNORE', condition: { name: 'CRITICAL' } },
+      { rawCode: 'CONDITION_GOOD', condition: { name: 'IMITATE_ATTRIBUTE' } },
+      { rawCode: 'CONDITION_BAD', condition: { name: 'BURN' } },
+      { rawCode: 'CONDITION_BAD', condition: { name: 'BURN' } },
+    ],
+  };
+  assert.deepEqual(Array.from(tex.statusIconGroups(snap), (ids) => Array.from(ids)),
+    [[1002, 1008, 1065, 1070, 1091], [1062, 1079], [1023]]);
+  assert.equal(tex.resolveStatusIconId({ rawCode: 'IGNORE', condition: { name: 'BURN' } }), 0);
+  assert.equal(tex.resolveStatusIconId({ rawCode: 'CONDITION_GOOD', condition: { name: 'CRITICAL' } }), 1032);
+  stage.statusIconTime = 2.1;
+  const html = stage._statusSlots(snap);
+  assert.equal((html.match(/class="is-current"/g) || []).length, 3);
+  for (const icon of [1008, 1079, 1023]) {
+    assert.match(html, new RegExp('is-current" src="[^"]+icon_status_' + icon));
+  }
+});
+
+test('purple overcharge fills the full track at either 150 or 200 MP', () => {
+  const { stage } = loadBattleHud();
+  for (const maxMp of [1500, 2000]) {
+    const widths = (mp) => Array.from(stage._mpLayers({ mp, maxMp }).matchAll(/width:([\d.]+)%/g), (m) => Number(m[1]));
+    assert.deepEqual(widths(500), [50]);
+    assert.deepEqual(widths(1000), [100]);
+    assert.deepEqual(widths((maxMp + 1000) / 2), [100, 50]);
+    assert.deepEqual(widths(maxMp), [100, 100]);
+  }
+});
+
 test('a slow background from a previous battle cannot replace the current field or carry a wave scroll', async () => {
   const pending = new Map();
   class TestImage {

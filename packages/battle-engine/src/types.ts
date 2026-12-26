@@ -358,6 +358,7 @@ export interface UnitStatusEffect {
   instanceId: number;
   artId: number;
   rawCode: string;
+  param: number;
   buffObject: BuffObject;
   debuffObject: BuffObject;
   condition: ConditionDef;
@@ -385,6 +386,8 @@ export interface UnitShadowSnapshot {
   isDead: boolean;
   isBody: boolean;
   buffs: Record<number, number>;
+  /** Low-HP bonuses, also included in buffs, use distinct indicator icons. */
+  dyingBuffs?: Record<number, number>;
   statusEffects: UnitStatusEffect[];
   activeConditions: string[];
   activeSkills: Array<{
