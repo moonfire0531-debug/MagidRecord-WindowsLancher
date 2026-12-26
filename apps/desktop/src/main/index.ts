@@ -5629,6 +5629,10 @@ async function runM5aBattleSdSmoke(ctx: {
       i18nLoaded: mountDiag.i18nLoaded,
     };
 
+    // Exercise real input hit testing, overlays and the localized HUD before turn playback.
+    const hudCheck = path.resolve(__dirname, '..', '..', 'tests', 'battle-hud.smoke.js');
+    checks.battleHud = await ctx.mainWindow.webContents.executeJavaScript(fs.readFileSync(hudCheck, 'utf8'));
+
     // 2. Select 3 real discs manually & complete Turn 1 (2x speed so frame events & VFX fire naturally)
     await ctx.mainWindow.webContents.executeJavaScript(`(() => {
       const bs = window.__MAGIA_BATTLE_STAGE__;
@@ -6035,8 +6039,10 @@ async function runM5bPresentationSmoke(ctx: {
         })()`);
         return Boolean(ok);
       },
-      20000,
-      'Magia pure skeleton director completed'
+      // isAnimating includes both remaining player discs and the enemy phase.
+      // With intact attack_in/out clips this seven-ticket turn takes ~21s at 2x.
+      40000,
+      'Magia turn completed including enemy actions'
     );
 
     const magiaCheck = (await ctx.mainWindow.webContents.executeJavaScript(`(() => {
@@ -6147,8 +6153,8 @@ async function runM5bPresentationSmoke(ctx: {
         })()`);
         return Boolean(ok);
       },
-      20000,
-      'Doppel director completed'
+      40000,
+      'Doppel turn completed including enemy actions'
     );
 
     // Auto skipMagiaInAuto=true (mini_skip_*) check
@@ -6237,7 +6243,7 @@ async function runM5bPresentationSmoke(ctx: {
         })()`);
         return Boolean(ok);
       },
-      15000,
+      30000,
       'Connect + Combo turn completed'
     );
 
