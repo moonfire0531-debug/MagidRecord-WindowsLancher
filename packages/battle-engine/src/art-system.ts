@@ -970,40 +970,32 @@ export class ArtSystem {
    * Never removes passive/formation or field/unremovable (flags & 0x1000000).
    * BAD/GOOD compare revokeArt.param (rank) >= targetArt.param (rank).
    */
+  public canRevoke(act: ActiveArtAct, art: ParsedArtBase): boolean {
+    const tArt = act.artBase;
+    if (act.isInvalid || act.isRemoved || (tArt.flags & ArtFlag.FIELD_UNREMOVABLE) !== 0) return false;
+    switch (art.revokeObject) {
+      case RevokeObject.BUFF:
+        return tArt.buffObject >= BuffObject.ATTACK;
+      case RevokeObject.DEBUFF:
+        return tArt.debuffObject >= BuffObject.ATTACK;
+      case RevokeObject.BAD:
+        return tArt.code === SkillCode.CONDITION_BAD &&
+          tArt.condition.kind === ConditionKind.BAD && art.param >= tArt.param;
+      case RevokeObject.GOOD:
+        return tArt.code === SkillCode.CONDITION_GOOD &&
+          tArt.condition.kind === ConditionKind.GOOD && art.param >= tArt.param;
+      default:
+        return false;
+    }
+  }
+
   public applyRevoke(target: BattleUnit, art: ParsedArtBase): BattleHitRecord[] {
     const b = target.getBody();
     if (!b.isAlive()) return [];
     let removedAny = false;
     for (const act of b.artActs) {
-      if (act.isInvalid || act.isRemoved) continue;
-      if ((act.artBase.flags & ArtFlag.FIELD_UNREMOVABLE) !== 0) continue;
       const tArt = act.artBase;
-
-      let match = false;
-      switch (art.revokeObject) {
-        case RevokeObject.BUFF:
-          match = tArt.buffObject >= BuffObject.ATTACK;
-          break;
-        case RevokeObject.DEBUFF:
-          match = tArt.debuffObject >= BuffObject.ATTACK;
-          break;
-        case RevokeObject.BAD:
-          match =
-            tArt.code === SkillCode.CONDITION_BAD &&
-            tArt.condition.kind === ConditionKind.BAD &&
-            art.param >= tArt.param;
-          break;
-        case RevokeObject.GOOD:
-          match =
-            tArt.code === SkillCode.CONDITION_GOOD &&
-            tArt.condition.kind === ConditionKind.GOOD &&
-            art.param >= tArt.param;
-          break;
-        default:
-          break;
-      }
-
-      if (match) {
+      if (this.canRevoke(act, art)) {
         act.isInvalid = true;
         act.isRemoved = true;
         if (tArt.code === SkillCode.CONDITION_GOOD && tArt.condition.id === ConditionGoodId.BARRIER) {

@@ -803,6 +803,73 @@ test('Multi-part Boss aggregates damage to body and counts killNum === 1 (not sa
   assert.equal(res.killNum, 1, 'Multi-part Boss with 3 satellite cells must count exactly killNum === 1');
 });
 
+test('A ready cleanse needs a removable ailment and never takes its target from the enemy lock', () => {
+  const data = makeMinimalBattle();
+  data.playerList.push({ ...data.playerList[0], leader: false, pos: 7 });
+  data.playerList[0].memoriaList = [20, 21, 22, 23];
+  data.artList.push(
+    { artId: 20, code: 'REVOKE', sub: 'BAD', target: 'ONE', param: 1 },
+    { artId: 21, code: 'REVOKE', sub: 'BAD', target: 'SELF', param: 1 },
+    { artId: 22, code: 'BUFF', sub: 'ATTACK', target: 'SELF', effect: 100, turn: 1 },
+    { artId: 23, code: 'REVOKE', sub: 'BAD', target: 'ALL', param: 0 },
+    { artId: 24, code: 'CONDITION_BAD', sub: 'BURN', target: 'ONE', rate: 1000, param: 1, turn: 2 }
+  );
+  data.memoriaList = [[20], [21], [21, 22], [23]].map((artList, i) =>
+    ({ memoriaId: 20 + i, type: 'SKILL', cost: 5, artList }));
+  const eng = new BattleEngine(data, { seed: 77 });
+  const [caster, ally] = eng.model.playerCamp.getBodyUnits();
+  const skill = caster.getActiveMemorias()[0];
+  eng.selectDisc(eng.getHand()[0].discId);
+  const before = eng.getSelectedCommands();
+  assert.equal(caster.canCastActiveSkill(0), true, 'skill slot still ready');
+  assert.equal(eng.canCastActiveSkill(5, 0), false);
+  assert.equal(eng.canCastActiveSkill(5, 2), true, 'a secondary buff is useful independently');
+  assert.deepEqual(eng.castActiveSkill(5, 0), []);
+  assert.equal(skill.cooldown, 0);
+  assert.equal(eng.model.stats.skillNum, 0);
+  assert.deepEqual(eng.getSelectedCommands(), before);
+
+  const enemy = eng.model.enemyCamp.units[0];
+  eng.artSystem.applyArtActOpposeDirect(enemy, ally, skill, eng.model.artBaseMap.get(24), true);
+  assert.ok(ally.isCurrentConditionBad());
+  assert.equal(eng.canCastActiveSkill(5, 0), true);
+  assert.equal(eng.canCastActiveSkill(5, 1), false, 'SELF cannot reach the ally');
+  assert.equal(eng.canCastActiveSkill(5, 3), false, 'rank too low');
+  assert.deepEqual(eng.castActiveSkill(5, 0, 5), [], 'explicit healthy target is rejected');
+  assert.equal(eng.getLockedTargetPos(), 5);
+  assert.equal(eng.castActiveSkill(5, 0).length, 1);
+  assert.equal(ally.isCurrentConditionBad(), false);
+  assert.equal(eng.getLockedTargetPos(), 5);
+  assert.deepEqual(eng.getSelectedCommands(), before);
+  assert.equal(eng.model.stats.skillNum, 1);
+  assert.equal(skill.cooldown, 5);
+
+  data.playerList[0].memoriaList = [20];
+  const auto = new BattleEngine(data, { seed: 77 });
+  const friend = auto.model.playerCamp.getUnitByPos(7);
+  auto.artSystem.applyArtActOpposeDirect(auto.model.enemyCamp.units[0], friend,
+    auto.model.playerCamp.getUnitByPos(5).getActiveMemorias()[0], auto.model.artBaseMap.get(24), true);
+  assert.equal(auto.prepareAutoTurn().length, 1);
+  assert.equal(friend.isCurrentConditionBad(), false);
+});
+
+test('Revive stays unavailable until a teammate falls, without consuming a charge', () => {
+  const data = makeMinimalBattle();
+  data.playerList.push({ ...data.playerList[0], leader: false, pos: 7 });
+  data.playerList[0].memoriaList = [31];
+  data.artList.push({ artId: 31, code: 'RESURRECT', target: 'ONE', effect: 500 });
+  data.memoriaList = [{ memoriaId: 31, type: 'SKILL', cost: 10, artList: [31] }];
+  const eng = new BattleEngine(data, { seed: 22 });
+  assert.deepEqual(eng.castActiveSkill(5, 0), []);
+  const ally = eng.model.playerCamp.getUnitByPos(7);
+  ally.hp = 0;
+  assert.equal(eng.canCastActiveSkill(5, 0), true);
+  assert.equal(eng.canCastActiveSkill(5, 0, 5), false);
+  assert.equal(eng.castActiveSkill(5, 0).length, 1);
+  assert.equal(ally.hp, ally.maxHp / 2);
+  assert.equal(eng.model.stats.skillNum, 1);
+});
+
 test('Lock-on follows the next living target but preserves explicit unlock', () => {
   const data = makeMinimalBattle();
   const first = data.waveList[0].enemyList[0];

@@ -4944,7 +4944,7 @@
         grp.innerHTML = `<div class="battle-skill-unit-title">${escapeHtml(this._t(u.name))} (格位 #${u.pos})</div>`;
 
         actives.forEach((sk, idx) => {
-          const canCast = u.canCastActiveSkill(idx);
+          const canCast = this.engine.canCastActiveSkill(u.pos, idx);
           const item = document.createElement('div');
           item.className = 'battle-skill-item';
           item.innerHTML =
@@ -4957,7 +4957,7 @@
           btn.type = 'button';
           btn.className = `battle-ctrl-btn ${canCast ? 'active' : ''}`;
           btn.disabled = !canCast || this.isAnimating;
-          btn.textContent = canCast ? '发动' : `CD ${sk.cooldown}`;
+          btn.textContent = canCast ? '发动' : sk.cooldown > 0 ? `CD ${sk.cooldown}` : '不可使用';
           btn.onclick = () => void this.castSkillByPos(u.pos, idx);
           item.appendChild(btn);
           grp.appendChild(item);
@@ -4975,10 +4975,9 @@
       if (!this.engine || !this.els.modalBackdrop) return;
       const tex = getUiTex();
       if (!this._canChooseAction()) return;
-      const canCast = unit.canCastActiveSkill(skillIndex);
-      const cdTotal = Math.max(0, Number(skill.cost || skill.cooldown || 0));
-      const cdRemain = Math.max(0, Number(skill.cooldown) || 0);
-      const cdLabel = cdRemain > 0 ? `${cdTotal}（剩余 ${cdRemain} 回合）` : String(cdTotal);
+      const canCast = this.engine.canCastActiveSkill(unit.pos, skillIndex);
+      // The drawer badge shows remaining turns. The confirmation shows the skill's base cooldown.
+      const cdLabel = String(Math.max(0, Number(skill.cost || skill.cooldown || 0)));
 
       this.subModalKind = 'skillConfirm';
       this.els.modalBackdrop.innerHTML =
@@ -5031,11 +5030,7 @@
       const seq = this.sessionSeq;
       const keepSkillsOpen = this.stageMode === 'sd' && this.skillDrawerOpen;
       const before = this._captureTurnView();
-      const tickets = this.engine.castActiveSkill(
-        casterPos,
-        skillIndex,
-        this.engine.getLockedTargetPos() ?? undefined
-      );
+      const tickets = this.engine.castActiveSkill(casterPos, skillIndex);
       if (!tickets || tickets.length === 0) return [];
 
       this.hudEffects?.clear();
@@ -6307,7 +6302,7 @@
         if (!skill) return;
         const active = actives.indexOf(skill);
         let state = '';
-        if (active >= 0 && unit.canCastActiveSkill(active)) state = frame('ready', 'skill_standby');
+        if (active >= 0 && this.engine.canCastActiveSkill(unit.pos, active)) state = frame('ready', 'skill_standby');
         else if (active >= 0 && skill.cooldown > 0) state = `<span class="battle-qus-cd">剩余 ${skill.cooldown} 回合</span>`;
         card(bg, image('skill-ico', tex.skillIconUrl(skill.icon)) + state, skill);
       };

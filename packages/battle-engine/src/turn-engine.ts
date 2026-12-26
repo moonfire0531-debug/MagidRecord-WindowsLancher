@@ -22,6 +22,7 @@ import {
 } from './art-system';
 import {
   ACCELE_COMBO_PARTY_MP,
+  ArtTarget,
   ArtUnitType,
   CampSide,
   ConditionGoodId,
@@ -45,7 +46,7 @@ import { DiscPool } from './disc-pool';
 import { BattleCamp, BattleModel, BattleUnit, clampInt } from './model';
 import { Mulberry32Prng, type Prng } from './prng';
 import { serializeBattleResult } from './result-serializer';
-import { TargetResolver } from './target-resolver';
+import { isFriendlyArtCode, TargetResolver } from './target-resolver';
 import { TicketManager, type QueuedTicket, type TicketExecutionOutcome } from './ticket-manager';
 import type {
   ActiveArtAct,
@@ -290,6 +291,44 @@ export class BattleEngine {
   // Interactive Player Command Selection & Mid-Selection Skill Interrupt
   // -------------------------------------------------------------------------
 
+  /** A ready skill can still have no valid ally to cleanse or revive. */
+  public canCastActiveSkill(casterPos: number, skillIndex: number, targetPos?: number): boolean {
+    return this.planActiveSkill(casterPos, skillIndex, targetPos) !== null;
+  }
+
+  private planActiveSkill(casterPos: number, skillIndex: number, targetPos?: number) {
+    if (this.battleFinished) return null;
+    const camp = this.model.playerCamp;
+    const caster = camp.getUnitByPos(casterPos)?.getBody();
+    if (!caster?.canCastActiveSkill(skillIndex)) return null;
+    const skill = caster.getActiveMemorias()[skillIndex];
+    if (!skill) return null;
+
+    // Skills with other effects (e.g. cleanse + attack buff) remain usable.
+    if (!skill.arts.length || !skill.arts.every((art) =>
+      art.code === SkillCode.RESURRECT ||
+      (art.code === SkillCode.REVOKE && isFriendlyArtCode(art.code, art))
+    )) return { caster, skill, targetPos };
+
+    // A locked enemy slot is unrelated to an ally slot. Keep UI queries deterministic,
+    // without sampling the battle RNG or modifying either the lock or the ticket queue.
+    const anchors = targetPos === undefined ? camp.getBodyUnits() : [camp.getUnitByPos(targetPos)];
+    for (const anchor of anchors) {
+      if (!anchor) continue;
+      for (const art of skill.arts) {
+        const revive = art.code === SkillCode.RESURRECT;
+        if (revive ? anchor.isAlive() : !anchor.isAlive()) continue;
+        const targets = art.target === ArtTarget.RANDOM
+          ? [anchor]
+          : this.targetResolver.resolveArtTargets(caster, art, anchor.pos, null, null);
+        if (targets.some((u) => revive ? !u.isAlive() : u.artActs.some((act) => this.artSystem.canRevoke(act, art)))) {
+          return { caster, skill, targetPos: anchor.pos };
+        }
+      }
+    }
+    return null;
+  }
+
   /**
    * Casts an active memoria skill immediately using pushQueue()/popQueue() so any 0..2
    * already-selected discs remain preserved unless the skill executes a DRAW redraw.
@@ -299,12 +338,9 @@ export class BattleEngine {
     skillIndex: number,
     targetPos?: number
   ): BattleTicketRecord[] {
-    if (this.battleFinished) return [];
-    const caster = this.model.playerCamp.getUnitByPos(casterPos)?.getBody();
-    if (!caster || !caster.canCastActiveSkill(skillIndex)) return [];
-
-    const skill = caster.getActiveMemorias()[skillIndex];
-    if (!skill) return [];
+    const plan = this.planActiveSkill(casterPos, skillIndex, targetPos);
+    if (!plan) return [];
+    const { caster, skill } = plan;
 
     // Suspend existing 0..2 selected command tickets on the backup stack!
     this.ticketManager.pushQueue();
@@ -321,7 +357,7 @@ export class BattleEngine {
       category: TicketCategory.SKILL,
       flags: 0,
       actor: caster,
-      targetPos: targetPos ?? this.getLockedTargetPos(),
+      targetPos: plan.targetPos ?? this.getLockedTargetPos(),
       artUnit: skill,
     });
     this.ticketManager.enqueue(skillTicket);
@@ -835,7 +871,8 @@ export class BattleEngine {
     // 1. Cast planned active skills when enabled (if battle ends mid-skill, return immediately)
     if (useSkill) {
       for (const sk of plan.skills) {
-        const records = this.castActiveSkill(sk.caster.pos, sk.skillIndex, sk.targetPos ?? undefined);
+        const friendly = sk.skill.arts.every((art) => isFriendlyArtCode(art.code, art));
+        const records = this.castActiveSkill(sk.caster.pos, sk.skillIndex, friendly ? undefined : sk.targetPos ?? undefined);
         skills.push(...records);
         if (this.battleFinished || this.model.currentWaveIndex !== waveIndex) return skills;
         if (records.length && this.drewNewHandFlag) redrawn = true;
