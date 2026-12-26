@@ -408,6 +408,7 @@ const SCENE_ARMATURE_LRU_LIMIT = 32;
 const ALLOWED_MINI_TEXTURE_PREFIXES = [
   'resource/image_native/mini/',
   'resource/image_native/scene/quest/',
+  'resource/image_native/bg/quest/bg_quest_',
   'resource/image_native/art/',
   'package/quest/',
   'package/window/',
@@ -418,6 +419,7 @@ const ALLOWED_MINI_TEXTURE_PREFIXES = [
 const ALLOWED_SCENE_ARMATURE_PREFIXES = [
   'package/quest/',
   'resource/image_native/scene/quest/',
+  'resource/image_native/bg/quest/bg_quest_',
   'package/evolution/',
   'package/memoria/',
   'resource/image_native/scene/gacha_v2/',
@@ -1713,7 +1715,11 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       const farHit = bgName ? resolveQuestBg(bgName, 'f', true) : null;
       const nearHit = bgName ? resolveQuestBg(bgName, 'n', true) : null;
       const groundHit = bgName ? resolveQuestBg(bgName, 'g', true) : null;
+      const field = /^(?:bg_quest_)?(\d+)$/.exec(bgName)?.[1];
+      const effect = field ? `resource/image_native/bg/quest/bg_quest_${field}_effect.ExportJson` : '';
       const bgLayers = {
+        effect: effect && (resolver.hasNativeResource(`${effect}.gz`) || resolver.hasNativeResource(effect))
+          ? effect : null,
         far: farHit
           ? `/_battle/api/bg?name=${encodeURIComponent(bgName)}&layer=f&strict=1`
           : bgUrl,

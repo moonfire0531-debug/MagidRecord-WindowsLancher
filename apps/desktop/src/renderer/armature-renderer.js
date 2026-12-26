@@ -47,6 +47,7 @@
       // 3-layer parallax labyrinth background (`_f` far sky, `_n` near props, `_g` ground floor)
       this.bgLayers = { far: null, near: null, ground: null };
       this.backgroundVersion = 0;
+      this.fieldEffects = null;
       this.bgScrollX = 0;
       this.bgScrollTween = null;
       this.effectFrame = 0;
@@ -167,12 +168,36 @@
     async setBackgroundLayers(layers) {
       const version = ++this.backgroundVersion;
       const l = layers || {};
-      const [far, near, ground] = await Promise.all([
+      const [far, near, ground, effects] = await Promise.all([
         this._loadImageCached(l.far || null),
         this._loadImageCached(l.near || null),
         this._loadImageCached(l.ground || null),
+        this._loadFieldEffects(l.effect),
       ]);
-      if (version === this.backgroundVersion) this.bgLayers = { far, near, ground };
+      if (version !== this.backgroundVersion) return;
+      this.bgLayers = { far, near, ground };
+      this.fieldEffects = effects;
+    }
+
+    async _loadFieldEffects(path) {
+      if (!path) return null;
+      if (this.fieldEffects?.asset.path === path) return this.fieldEffects;
+      const asset = await this.loadSceneAsset(path);
+      // Field armatures can contain several MB of keyframes. Keep just the
+      // current one alive across waves, not every field visited this session.
+      this.sceneAssetCache.delete(path);
+      if (!asset) return null;
+      const clips = new Map();
+      for (const movement of asset.armature.movementNames) {
+        const match = /^(all|fix)_([fng])(?:_([bf]))?$/.exec(movement);
+        if (!match && movement !== 'all_top') continue;
+        const layer = match ? match[2] + (match[3] || 'f') : 'top';
+        const instance = new root.MagiaArmatureCore.ArmatureInstance(asset.armature, {
+          movement, loop: true, onlyTrackedBones: true,
+        });
+        clips.set(movement, { instance, layer, tiled: match?.[1] === 'fix' });
+      }
+      return { asset, clips };
     }
 
     resetBattlefield() {
@@ -180,6 +205,7 @@
       // from a previous scene even when a new scene uses the same field.
       this.backgroundVersion += 1;
       this.bgLayers = { far: null, near: null, ground: null };
+      this.fieldEffects = null;
       this.bgScrollX = 0;
       this.bgScrollTween = null;
       this.effectFrame = 0;
@@ -400,6 +426,7 @@
         movement: clipName,
         loop: Boolean(o.loop),
         skinOverrides: o.skinOverrides || null,
+        onlyTrackedBones: true,
       });
       const overlay = {
         id: `skill_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
@@ -469,6 +496,9 @@
         scale: baseScale,
         mirrorX: asset.mirrorX,
         movement: spec.initialClip || 'wait',
+        // One atlas contains multiple outfits, projectiles and doppel parts.
+        // Unkeyed bones in this movement must not draw their setup sprites.
+        onlyTrackedBones: true,
       });
 
       const entry = {
@@ -560,6 +590,7 @@
         scale: o.scale || av.baseScale,
         mirrorX: o.mirrorX !== undefined ? o.mirrorX : av.asset.mirrorX,
         movement: clipName,
+        onlyTrackedBones: true,
         loop: false,
       });
       this.subEffects.push({
@@ -727,6 +758,9 @@
       const core = root.MagiaArmatureCore;
 
       this.effectFrame += dtSec * 60;
+      if (this.fieldEffects) {
+        for (const clip of this.fieldEffects.clips.values()) clip.instance.advance(dtSec);
+      }
       if (this.formationAlpha > 0 && this.formationAlpha < 1) {
         this.formationAlpha = Math.min(1, this.formationAlpha + dtSec / .55);
       }
@@ -1008,6 +1042,8 @@
         ctx.restore();
       }
 
+      this._drawFieldEffects(ctx, 'top', 0, 0, STAGE_W, 0);
+
       // 5b. Camera-space skill overlays (e.g. target-side action_out)
       for (const ov of this.skillOverlays) {
         if (!ov.useCamera) continue;
@@ -1040,42 +1076,67 @@
       this.framesRendered += 1;
     }
 
-    _drawTiledParallaxStrip(ctx, img, yTop, drawH, offsetX, alpha) {
-      if (!img || !img.naturalWidth || !img.naturalHeight) return;
-      const scale = drawH / img.naturalHeight;
-      const tileW = Math.max(256, Math.round(img.naturalWidth * scale));
-      let startX = -((offsetX % tileW) + tileW) % tileW;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      for (let x = startX - tileW; x < STAGE_W + tileW; x += tileW) {
-        ctx.drawImage(img, Math.floor(x), Math.floor(yTop), tileW + 1, Math.ceil(drawH));
+    _drawFieldEffects(ctx, layer, x, y, width, halfView) {
+      if (!this.fieldEffects) return;
+      const { asset, clips } = this.fieldEffects;
+      for (const clip of clips.values()) {
+        if (clip.layer !== layer) continue;
+        const pose = clip.instance.evaluatePose();
+        // "fix" scenery is repeated with its parent tile. "all" timelines
+        // animate their own copies of sprites across the entire field.
+        const first = clip.tiled ? Math.ceil((-halfView - x) / width - .5) : 0;
+        const last = clip.tiled ? Math.floor((halfView - x) / width + .5) : 0;
+        for (let tile = first; tile <= last; tile++) {
+          ctx.save();
+          ctx.translate(x + tile * width, y);
+          this._drawPoseSprites(ctx, pose, asset.imagesByAtlas);
+          ctx.restore();
+        }
       }
-      ctx.restore();
     }
 
     _drawParallaxBackground(ctx) {
       const { far, near, ground } = this.bgLayers;
       if (!far && !near && !ground) return;
-      const camDx = (this.camera.x - this.defaultCamX) + this.bgScrollX;
-      const camDy = this.camera.y - this.defaultCamY;
+      // The 2048-wide strips are already in field units. At 1x a 1024x576
+      // viewport sees their middle half, with the floor beginning at y=178.
+      const scale = Math.max(.55, this.camera.scale);
+      const halfView = STAGE_W / (2 * scale);
+      const camX = this.camera.x - this.defaultCamX + this.bgScrollX;
+      const camY = this.camera.y - this.defaultCamY;
+      const floorY = Math.max(camY - 110, STAGE_H / (2 * scale) - (ground?.naturalHeight || STAGE_H));
       ctx.save();
-      ctx.translate(this.shake.x * 0.45, this.shake.y * 0.45);
-      // All three strips use the same world scale. The near sheet can be
-      // cropped vertically (e.g. field 47103) so align its bottom edge to
-      // the horizon. A black far sheet in Mirrors is intentional.
-      const scale = Math.max(0.55, 1 + (this.camera.scale - 1) * 0.5);
-      const horizon = Math.round(238 + camDy * 0.45);
-      if (far) {
-        const h = Math.max(horizon + 8, far.naturalHeight * 0.55 * scale, ground ? 0 : STAGE_H + 16);
-        this._drawTiledParallaxStrip(ctx, far, Math.min(-8, horizon + 31 - h), h, camDx * 0.5, 1);
-      }
-      if (near) {
-        const h = near.naturalHeight * 0.55 * scale;
-        this._drawTiledParallaxStrip(ctx, near, horizon + 51 - h, h, camDx * 0.72, 1);
-      }
-      if (ground) {
-        const h = Math.max(STAGE_H - horizon + 8, ground.naturalHeight * 0.55 * scale);
-        this._drawTiledParallaxStrip(ctx, ground, horizon, h, camDx, 1);
+      ctx.translate(STAGE_W / 2 + this.shake.x, STAGE_H / 2 + this.shake.y);
+      ctx.scale(scale, scale);
+
+      const draw = (img, layer, y, rate) => {
+        if (!img?.naturalWidth || !img.naturalHeight) return;
+        const width = img.naturalWidth;
+        const centerX = -camX * rate;
+        const first = Math.floor((-halfView - centerX) / width + .5);
+        const last = Math.ceil((halfView - centerX) / width - .5);
+        this._drawFieldEffects(ctx, layer + 'b', centerX, floorY, width, halfView);
+        for (let tile = first; tile <= last; tile++) {
+          const x = centerX + (tile - .5) * width;
+          ctx.drawImage(img, x, y, width + .5, img.naturalHeight);
+        }
+        if (layer !== 'n') this._drawFieldEffects(ctx, layer + 'f', centerX,
+          layer === 'f' ? floorY + 31 : floorY, width, halfView);
+      };
+
+      // A standalone backdrop has no separate floor. Anchor it to the
+      // viewport, not to the top half of a three-layer field.
+      if (far && !near && !ground) {
+        const fit = Math.max(STAGE_W / far.naturalWidth, STAGE_H / far.naturalHeight);
+        const w = far.naturalWidth * fit;
+        const h = far.naturalHeight * fit;
+        ctx.drawImage(far, -w / 2, -h / 2, w, h);
+      } else {
+        if (far) draw(far, 'f', floorY + 31 - far.naturalHeight, .5);
+        if (near) draw(near, 'n', floorY + 51 - near.naturalHeight, 1);
+        if (ground) draw(ground, 'g', floorY, 1);
+        // Near foreground sprites extend over the top edge of the floor.
+        if (near) this._drawFieldEffects(ctx, 'nf', -camX, floorY + 51, near.naturalWidth, halfView);
       }
       ctx.restore();
     }
@@ -1279,8 +1340,10 @@
         ctx.globalCompositeOperation = item.additive ? 'lighter' : 'source-over';
         ctx.transform(w.a, -w.b, -w.c, w.d, w.tx, -w.ty);
 
-        const ox = frame.offsetX || 0;
-        const oy = -(frame.offsetY || 0);
+        // TexturePacker offsets refer to the untrimmed centre. CocosStudio
+        // pivots are on the original canvas, measured up from its lower edge.
+        const ox = (frame.offsetX || 0) + (.5 - (item.pivotX ?? .5)) * (frame.sourceW || frame.w);
+        const oy = -(frame.offsetY || 0) + ((item.pivotY ?? .5) - .5) * (frame.sourceH || frame.h);
         const srcW = frame.rotated ? frame.h : frame.w;
         const srcH = frame.rotated ? frame.w : frame.h;
 

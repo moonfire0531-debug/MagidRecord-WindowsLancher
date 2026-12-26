@@ -407,6 +407,17 @@ test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/
   );
   assert.equal(resolvedBg.ok, true);
   assert.ok(resolvedBg.bgLayers && resolvedBg.bgLayers.far && resolvedBg.bgLayers.near && resolvedBg.bgLayers.ground);
+  const field = (id) => JSON.parse(api.handle('/_battle/api/resolve-assets',
+    new URLSearchParams('bg=' + id)).body.toString('utf8')).bgLayers;
+  const effect = field(18024).effect;
+  assert.equal(effect, 'resource/image_native/bg/quest/bg_quest_18024_effect.ExportJson');
+  const scene = JSON.parse(api.handle('/_battle/api/scene-armature',
+    new URLSearchParams({ path: effect })).body.toString('utf8'));
+  assert.equal(scene.ok, true);
+  assert.ok(scene.exportJson.animation_data[0].mov_data.some((m) => m.name === 'all_n_f'));
+  const backgroundTexture = new URL(scene.atlases[0].textureUrl, 'http://localhost/');
+  assert.equal(api.handle(backgroundTexture.pathname, backgroundTexture.searchParams).status, 200);
+  assert.equal(field(47103).effect, null);
   for (const suffix of ['f', 'n', 'g']) {
     const layerRes = api.handle('/_battle/api/bg', new URLSearchParams(`name=11024&layer=${suffix}&strict=1`));
     assert.equal(layerRes.status, 200, `bg_quest_11024 layer=${suffix} must return 200`);
