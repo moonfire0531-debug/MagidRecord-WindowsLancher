@@ -20,8 +20,8 @@
   };
 
   const BUFF_LABEL_MAP = {
-    1: '攻击',
-    2: '防御',
+    1: '攻击力',
+    2: '防御力',
     3: '伤害',
     4: 'Accele',
     5: 'Blast',
@@ -40,11 +40,11 @@
     18: '光易伤',
     19: '暗易伤',
     20: '无易伤',
-    21: '火攻击',
-    22: '暗攻击',
-    23: '光攻击',
-    24: '水攻击',
-    25: '木攻击',
+    21: '火属性攻击力',
+    22: '暗属性攻击力',
+    23: '光属性攻击力',
+    24: '水属性攻击力',
+    25: '木属性攻击力',
     26: '固定伤害',
   };
 
@@ -79,8 +79,30 @@
     NO_COST_CHARGE: 'Charge不耗',
     MP_PLUS_BLAST: 'Blast回蓝',
     MP_PLUS_DAMAGED: '受击回蓝',
-    C_COMBO_PLUS: 'Charge+层',
+    C_COMBO_PLUS: 'Charge连击加成',
+    LINKED_MAGIA: 'Magia联动',
+    SKILL_QUICK: '技能快速冷却',
+    SKILL_QUICK_WEAKED: '受克制时冷却加速',
+    MP_PLUS_WEAKED: '受克制时MP获得',
+    DAMAGED_SKILL_CHARGE: '受伤时技能冷却',
+    DAMAGE_UP_BAD: '异常状态伤害UP',
+    IMITATE_ATTRIBUTE: '属性模仿',
   };
+
+  function describeEffect(effect) {
+    const { condition, buffObject, debuffObject } = effect;
+    if (buffObject || debuffObject) {
+      const name = BUFF_LABEL_MAP[buffObject || debuffObject] || '能力';
+      return debuffObject
+        ? { name: name + ' DOWN↓', cls: 'debuff' }
+        : { name: name + ' UP↑', cls: 'buff' };
+    }
+    if (!condition || condition.name === 'NONE') return null;
+    const name = CONDITION_LABEL_MAP[condition.name] || condition.name;
+    if (effect.rawCode === 'IGNORE') return { name: '无视' + name, cls: 'buff' };
+    if (effect.rawCode === 'ENCHANT') return { name: '赋予' + name, cls: 'buff' };
+    return { name, cls: condition.kind === 1 ? 'bad' : 'buff' };
+  }
 
   // Exact SeNumberTable mapping for battle presentation spec §6.3 SE indices
   const BATTLE_SE_BY_INDEX = {
@@ -2070,7 +2092,9 @@
       this.diagnostics.connectCutinCount += 1;
       const ar = ticket.actionResult;
       const donorUnit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
-      const firstTarget = ar && Array.isArray(ar.results) && ar.results[0] ? ar.results[0].targetUniqueId : 0;
+      // Some Connect effects target the donor or the whole party before
+      // the receiver. The engine records the selected receiver separately.
+      const firstTarget = ar?.targetUniqueId || ar?.results?.[0]?.targetUniqueId || 0;
       const recvUnit = firstTarget > 0 ? this._findUnitByUniqueId(firstTarget) : null;
       const recvAv = this.armatureRenderer && firstTarget > 0 ? this.armatureRenderer.getAvatar(firstTarget) : null;
 
@@ -3382,7 +3406,7 @@
       this._hideActionCutin();
       if (this.rootEl) {
         this.rootEl.classList.remove('modal-only-mode', 'is-connect-dragging', 'is-playing-turn', 'is-confirming-picks',
-          'is-start-banner', 'is-entering-wave');
+          'is-start-banner', 'is-entering-wave', 'is-casting-skill');
       }
       this.mirrorState = null;
       this.autoEnabled = false;
@@ -3827,7 +3851,7 @@
           ? Math.max(2, Math.min(100, (snap.barrierHp / snap.maxHp) * 100))
           : 0;
       const hasMp = snap.maxMp > 0 && (boss.magiaSkill || boss.doppelSkill);
-      const statusIcons = this._collectUnitStatusIconIds(boss, snap).slice(0, 7);
+      const statusIcons = this._collectUnitStatusIconIds(snap).slice(0, 7);
       const hasSelected = !this.els.selectedQueue.classList.contains('hidden');
       el.classList.toggle('shifted', hasSelected);
       el.innerHTML =
@@ -3856,7 +3880,7 @@
       el.classList.remove('hidden');
     }
 
-    _collectUnitStatusIconIds(unit, snap) {
+    _collectUnitStatusIconIds(snap) {
       const tex = getUiTex();
       const ids = [];
       const seen = new Set();
@@ -3864,9 +3888,8 @@
         ids.push(1090);
         seen.add(1090);
       }
-      for (const act of (unit && unit.artActs) || []) {
-        if (act.isRemoved || act.isInvalid) continue;
-        const id = tex.resolveStatusIconId(act);
+      for (const effect of snap.statusEffects) {
+        const id = tex.resolveStatusIconId(effect);
         if (id > 0 && !seen.has(id)) {
           seen.add(id);
           ids.push(id);
@@ -4014,7 +4037,7 @@
           const shortInitial = (body.name || '?').slice(0, 2);
 
           // Official 18x18 status icon row above the angled HP/MP gauge
-          const statusIds = this._collectUnitStatusIconIds(body, snap).slice(0, 5);
+          const statusIds = this._collectUnitStatusIconIds(snap).slice(0, 5);
           const statusIconsHtml =
             statusIds.length > 0
               ? `<div class="battle-sd-status-icons">${statusIds
@@ -4275,7 +4298,7 @@
       }
 
       // Collect status badges from active ArtActs / barrier / buffs
-      const chips = this._buildUnitStatusChips(unit, snap);
+      const chips = this._buildUnitStatusChips(snap);
 
       const cpHtml =
         opts.side === 'player'
@@ -4374,34 +4397,22 @@
       return card;
     }
 
-    _buildUnitStatusChips(unit, snap) {
+    _buildUnitStatusChips(snap) {
       const chips = [];
       if (snap.barrierHp > 0) {
         chips.push(`<span class="battle-status-chip barrier">盾${formatNum(snap.barrierHp)}</span>`);
       }
       const seen = new Set();
-      for (const act of unit.artActs || []) {
-        if (act.isRemoved || act.isInvalid) continue;
-        const b = act.artBase;
-        let label = '';
-        let cls = 'buff';
-        if (b.condition && b.condition.name && b.condition.name !== 'NONE') {
-          label = CONDITION_LABEL_MAP[b.condition.name] || b.condition.name;
-          cls = b.condition.kind === 1 ? 'bad' : 'buff';
-        } else if (b.buffObject > 0) {
-          label = `${BUFF_LABEL_MAP[b.buffObject] || 'Buff'}↑`;
-          cls = 'buff';
-        } else if (b.debuffObject > 0) {
-          label = `${BUFF_LABEL_MAP[b.debuffObject] || 'Debuff'}↓`;
-          cls = 'debuff';
-        }
-        if (!label || seen.has(`${cls}:${label}`)) continue;
-        seen.add(`${cls}:${label}`);
-        chips.push(`<span class="battle-status-chip ${cls}">${escapeHtml(label)}</span>`);
-        if (chips.length >= 4) break;
+      for (const effect of snap.statusEffects) {
+        const label = describeEffect(effect);
+        if (!label || seen.has(label.name) || effect.condition.name === 'BARRIER') continue;
+        seen.add(label.name);
+        chips.push(`<span class="battle-status-chip ${label.cls}">${escapeHtml(label.name)}</span>`);
       }
-      if (seen.size > 4) {
-        chips.push(`<span class="battle-status-chip buff">+${seen.size - 4}</span>`);
+      if (chips.length > 4) {
+        const extra = chips.length - 3;
+        chips.length = 3;
+        chips.push(`<span class="battle-status-chip buff">+${extra}</span>`);
       }
       return chips;
     }
@@ -5034,7 +5045,7 @@
       if (!tickets || tickets.length === 0) return [];
 
       this.hudEffects?.clear();
-      this._beginPlayback(before);
+      this._beginPlayback(before, keepSkillsOpen);
       this._playSeSafe('1004');
       await this._playTickets(tickets, seq);
       if (seq !== this.sessionSeq) return tickets;
@@ -5103,11 +5114,12 @@
       };
     }
 
-    _beginPlayback(view) {
+    _beginPlayback(view, keepSkillsOpen = false) {
       this._cancelHold();
       this._cancelConnectDrag();
       this.turnView = view;
-      this.closeSkillDrawer();
+      if (keepSkillsOpen) this.rootEl.classList.add('is-casting-skill');
+      else this.closeSkillDrawer();
       this.isAnimating = true;
       this.diagnostics.isAnimating = true;
       this.rootEl.classList.add('is-playing-turn');
@@ -5259,6 +5271,10 @@
       const nextWave = this.engine.model.currentWaveIndex;
       const waveChanged = nextWave !== this.turnView.state.waveIndex;
       const newTurn = this.engine.model.totalTurn > this.turnView.state.totalTurn;
+      this.rootEl.classList.remove('is-casting-skill');
+      if (this.skillDrawerOpen && (waveChanged || this.autoEnabled || this.engine.isFinished())) {
+        this.closeSkillDrawer();
+      }
       this.actingUid = null;
       this.hitUids.clear();
       this.turnView = null;
@@ -5374,11 +5390,8 @@
           if (ticket.ticketType === TT.SKILL && ticket.artUnitName) {
             this._playSeSafe(actorAv && actorAv.side === 'enemy' ? BATTLE_SE_BY_INDEX[76] : BATTLE_SE_BY_INDEX[68]);
             const actorUnit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
-            const skill = actorUnit?.memorias.find((m) => m.id === ticket.artUnitId);
             const name = this._t(ticket.artUnitName);
-            skillDuration = this._playHud('skill', 'action', {
-              name, description: this._t(skill?.description || ''), speed: 1.36,
-            });
+            skillDuration = this._playHud('skill', 'action', { name });
             if (!skillDuration) this._showBanner('SKILL · ' + name, 'combo-ACCELE', 440);
             this._playUnitVoiceType(actorUnit, 4);
             if (actorAv && this.vfxPlayer) {
@@ -5662,46 +5675,32 @@
     }
 
     _emitBuffDiffPopups(ticket) {
-      if (!ticket || !Array.isArray(ticket.beforeSnapshots) || !Array.isArray(ticket.afterSnapshots)) return;
-      const api = getBattleApi();
-      const TT = api.TicketType;
-      if (
-        ticket.ticketType !== TT.SKILL &&
-        ticket.ticketType !== TT.CONNECT &&
-        ticket.ticketType !== TT.MAGIA &&
-        ticket.ticketType !== TT.DOPPEL
-      ) {
-        return;
-      }
-      const beforeMap = new Map();
-      for (const s of ticket.beforeSnapshots) {
-        if (s && s.isBody) beforeMap.set(s.uniqueId, s);
-      }
+      const TT = getBattleApi().TicketType;
+      if (![TT.SKILL, TT.CONNECT, TT.MAGIA, TT.DOPPEL].includes(ticket.ticketType)) return;
+      const beforeMap = new Map(ticket.beforeSnapshots.map((snap) => [snap.uniqueId, snap]));
       for (const after of ticket.afterSnapshots) {
-        if (!after || !after.isBody || after.isDead) continue;
+        if (!after.isBody || after.isDead) continue;
         const before = beforeMap.get(after.uniqueId);
         if (!before) continue;
-        const labels = [];
-        if (after.barrierHp > before.barrierHp) {
-          labels.push({ text: '护盾 UP↑', cls: 'buff-up' });
+        const existing = new Set(before.statusEffects.map((effect) => effect.instanceId));
+        const labels = new Map();
+        if (after.barrierHp > before.barrierHp) labels.set('护盾 UP↑', 'buff-up');
+        for (const effect of after.statusEffects) {
+          if (existing.has(effect.instanceId) || effect.condition.name === 'BARRIER') continue;
+          const label = describeEffect(effect);
+          if (label) labels.set(label.name, label.cls === 'buff' ? 'buff-up' : 'debuff-down');
         }
-        const prevConds = new Set(Array.isArray(before.activeConditions) ? before.activeConditions : []);
-        for (const c of Array.isArray(after.activeConditions) ? after.activeConditions : []) {
-          if (!prevConds.has(c)) {
-            const cn = CONDITION_LABEL_MAP[c] || this._t(c);
-            const isBad = c === 'POISON' || c === 'BURN' || c === 'CURSE' || c === 'STUN' || c === 'CHARM' || c === 'RESTRAINT' || c === 'DARKNESS' || c === 'FOG' || c === 'SKILL_SEAL' || c === 'MAGIA_SEAL';
-            labels.push({ text: isBad ? `${cn}!` : `${cn} UP↑`, cls: isBad ? 'debuff-down' : 'buff-up' });
-          }
+        if (before.statusEffects.some((b) => b.rawCode === 'CONDITION_BAD' &&
+            !after.activeConditions.includes(b.condition.name))) {
+          labels.set('异常解除', 'buff-up');
         }
-        if (after.buffCount > before.buffCount && labels.length === 0) {
-          labels.push({ text: '能力 UP↑', cls: 'buff-up' });
+        let delay = 0;
+        for (const [text, cls] of labels) {
+          const show = () => this._spawnUnitPopup(after.uniqueId, text, cls, -16);
+          if (delay) this._schedulePresentation(show, delay, true);
+          else show();
+          delay += 650;
         }
-        if (after.debuffCount > before.debuffCount && labels.length === 0) {
-          labels.push({ text: '能力 DOWN↓', cls: 'debuff-down' });
-        }
-        labels.slice(0, 2).forEach((item, idx) => {
-          this._spawnUnitPopup(after.uniqueId, item.text, item.cls, -24 - idx * 18);
-        });
       }
     }
 
@@ -5817,10 +5816,10 @@
       const el = document.createElement('div');
       el.className = `battle-float-text ${cls || 'dmg'}`;
       el.textContent = text;
-      el.style.left = `${center.x + (Math.random() * 16 - 8)}px`;
+      el.style.left = `${Math.min(955, Math.max(69, center.x))}px`;
       el.style.top = `${center.y + offsetY}px`;
       this.els.popupsLayer.appendChild(el);
-      this._schedulePresentation(() => el.remove(), 720);
+      this._schedulePresentation(() => el.remove(), 930);
     }
 
     _showBanner(text, extraCls, durationMs = 680) {
@@ -5865,20 +5864,11 @@
       const tip = this.els.tooltip;
       if (!tip) return;
       const align = ALIGN_META[snap.align] || ALIGN_META[0];
-      const activeArts = (unit.artActs || []).filter((a) => !a.isRemoved && !a.isInvalid);
-      const artRows = activeArts.map((a) => {
-        const b = a.artBase;
-        let name = b.rawCode;
-        if (b.condition && b.condition.name && b.condition.name !== 'NONE') {
-          name = CONDITION_LABEL_MAP[b.condition.name] || b.condition.name;
-        } else if (b.buffObject > 0) {
-          name = `${BUFF_LABEL_MAP[b.buffObject] || b.rawSub} UP`;
-        } else if (b.debuffObject > 0) {
-          name = `${BUFF_LABEL_MAP[b.debuffObject] || b.rawSub} DOWN`;
-        }
+      const artRows = snap.statusEffects.map((b) => {
+        const name = describeEffect(b)?.name || b.rawCode;
         const valStr = b.effect ? `${(b.effect / 10).toFixed(1)}%` : '';
-        const remTurn = b.turn > 0 ? `${Math.max(0, b.turn - a.elapsedTurn)}T` : '常驻';
-        const usesStr = a.useCount > 0 ? ` (${a.useCount}次)` : '';
+        const remTurn = b.turnsLeft === null ? '常驻' : `${b.turnsLeft}T`;
+        const usesStr = b.useCount > 0 ? ` (${b.useCount}次)` : '';
         return (
           '<div class="battle-tooltip-art-row">' +
           `  <span>${escapeHtml(name)}</span>` +
@@ -6228,7 +6218,7 @@
       const name = escapeHtml(this._t(unit.name));
       const att = image('att-ico', tex.qusAttUrl(unit.align));
       const hp = `<span class="battle-qus-hp-num"><span>${snap.hp}</span><span>${snap.maxHp}</span></span>`;
-      const effects = this._collectUnitStatusIconIds(unit, snap).map((id) =>
+      const effects = this._collectUnitStatusIconIds(snap).map((id) =>
         image('status', tex.statusIconUrl(id, false))).join('');
       this._cancelHold();
       this.unitDetailUid = unit.uniqueId;

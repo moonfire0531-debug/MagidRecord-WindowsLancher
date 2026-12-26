@@ -124,10 +124,8 @@
           ctx.textBaseline = 'middle';
           ctx.shadowBlur = 5;
           ctx.shadowColor = '#5b233f';
-          ctx.font = 'bold 22px "Microsoft YaHei UI", sans-serif';
+          ctx.font = 'bold 27px "Microsoft YaHei UI", sans-serif';
           ctx.fillText(options.name || '', title.world.tx, -title.world.ty, 470);
-          ctx.font = 'bold 16px "Microsoft YaHei UI", sans-serif';
-          ctx.fillText(options.description || '', title.world.tx, -title.world.ty + 40, 438);
         }
       } else if (clip.startsWith('command_charge')) {
         const plus = pose.drawList.find((item) => item.displayName === 'sp_cm_dummy.png');

@@ -2951,15 +2951,17 @@ body.battle-active #desktopBar .controls input {
   100% { transform: translate(var(--chest-x), var(--chest-y)) scale(.3); opacity: .35; }
 }
 
-.battle-float-text.buff-up {
-  color: #7dffb0;
-  font-size: 14px;
+.battle-float-text:is(.buff-up, .debuff-down) {
+  color: white;
+  font-size: 18px;
+  -webkit-text-stroke: 3px var(--status-color);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 4px var(--status-color), 0 2px 10px var(--status-color);
+  animation-duration: .9s;
 }
 
-.battle-float-text.debuff-down {
-  color: #e4a3ff;
-  font-size: 14px;
-}
+.battle-float-text.buff-up { --status-color: #ed5373; }
+.battle-float-text.debuff-down { --status-color: #7545c5; }
 
 .battle-banner.victory-clear {
   background: linear-gradient(90deg, rgba(24, 12, 42, 0) 0%, rgba(196, 56, 124, 0.94) 20%, rgba(235, 168, 56, 0.96) 50%, rgba(196, 56, 124, 0.94) 80%, rgba(24, 12, 42, 0) 100%);
@@ -3880,8 +3882,9 @@ body.battle-active #desktopBar .controls input {
 .is-playing-turn .battle-bottom-deck,
 .is-playing-turn .battle-selected-queue { pointer-events: none; }
 .is-playing-turn .battle-bottom-deck * { pointer-events: none !important; }
-.is-playing-turn:not(.is-confirming-picks) .battle-bottom-deck,
-.is-playing-turn .battle-skill-drawer {
+.is-casting-skill .battle-skill-drawer * { pointer-events: none !important; }
+.is-playing-turn:not(.is-confirming-picks, .is-casting-skill) .battle-bottom-deck,
+.is-playing-turn:not(.is-casting-skill) .battle-skill-drawer {
   visibility: hidden;
 }
 
@@ -4312,6 +4315,12 @@ body.battle-active #desktopBar .controls input {
 .battle-odisc-donor-face { position: absolute; left: -6px; bottom: -8px; width: 59px; }
 .battle-odisc-donor-align { position: absolute; left: -8px; bottom: 0; width: 20px; }
 .is-connect-dragging .battle-odisc-arrow { display: none; }
+
+/* The strip stays under the full-width native skill banner during a cast. */
+.battle-stage-layer.mode-sd.is-casting-skill .battle-skill-drawer,
+.battle-stage-layer.mode-sd.is-casting-skill .battle-bottom-deck {
+  z-index: 18;
+}
 
 /* Official Bottom-Anchored Android Skill Strip (`v6_14_attack_cutin.png`) */
 .battle-stage-layer.mode-sd .battle-skill-drawer {

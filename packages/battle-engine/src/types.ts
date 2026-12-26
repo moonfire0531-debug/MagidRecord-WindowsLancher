@@ -353,6 +353,19 @@ export interface BattleStatusSnapshot {
   goodIcons: string[];
 }
 
+/** Per-instance effects at this point in a ticket, excluding passive stats. */
+export interface UnitStatusEffect {
+  instanceId: number;
+  artId: number;
+  rawCode: string;
+  buffObject: BuffObject;
+  debuffObject: BuffObject;
+  condition: ConditionDef;
+  effect: number;
+  turnsLeft: number | null;
+  useCount: number;
+}
+
 export interface UnitShadowSnapshot {
   uniqueId: number;
   side: CampSide;
@@ -372,6 +385,7 @@ export interface UnitShadowSnapshot {
   isDead: boolean;
   isBody: boolean;
   buffs: Record<number, number>;
+  statusEffects: UnitStatusEffect[];
   activeConditions: string[];
   activeSkills: Array<{
     memoriaId: number;

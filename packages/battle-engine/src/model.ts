@@ -1055,8 +1055,25 @@ export class BattleUnit {
       if (total !== 0) buffs[i] = total;
     }
     const activeConditions: string[] = [];
+    const statusEffects: UnitShadowSnapshot['statusEffects'] = [];
     for (const act of b.artActs) {
       if (act.isInvalid || act.isRemoved || !act.artUnit.enabled) continue;
+      // A turn is fully resolved before the first ticket is shown. Do not
+      // expose live ArtAct objects that later expire or change their timers.
+      if (act.isViewIcon) {
+        const art = act.artBase;
+        statusEffects.push({
+          instanceId: act.instanceId,
+          artId: art.artId,
+          rawCode: art.rawCode,
+          buffObject: art.buffObject,
+          debuffObject: art.debuffObject,
+          condition: art.condition,
+          effect: art.effect,
+          turnsLeft: art.turn > 0 ? Math.max(0, art.turn - act.elapsedTurn) : null,
+          useCount: act.useCount,
+        });
+      }
       if (
         (act.artBase.code === SkillCode.CONDITION_BAD || act.artBase.code === SkillCode.CONDITION_GOOD) &&
         act.artBase.condition.name !== 'NONE' &&
@@ -1084,6 +1101,7 @@ export class BattleUnit {
       isDead: b.isDead,
       isBody: this.isBody(),
       buffs,
+      statusEffects,
       activeConditions,
       activeSkills: b.getActiveMemorias().map((m) => ({
         memoriaId: m.id,

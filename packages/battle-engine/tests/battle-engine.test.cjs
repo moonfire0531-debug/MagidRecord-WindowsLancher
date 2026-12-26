@@ -888,7 +888,13 @@ test('Mid-selection active skill uses pushQueue/popQueue to preserve selected di
   // Cast non-DRAW active skill mid-selection -> selected 2 discs MUST remain preserved!
   const skillRecords = eng.castActiveSkill(5, 0);
   assert.equal(skillRecords.length, 1);
-  assert.equal(eng.model.playerCamp.units[0].buff[BuffObject.ATTACK], 500);
+  const caster = eng.model.playerCamp.units[0];
+  const beforeCast = skillRecords[0].beforeSnapshots.find((s) => s.uniqueId === caster.uniqueId);
+  const afterCast = skillRecords[0].afterSnapshots.find((s) => s.uniqueId === caster.uniqueId);
+  assert.deepEqual(beforeCast.statusEffects, []);
+  assert.equal(afterCast.statusEffects[0].buffObject, BuffObject.ATTACK);
+  assert.equal(afterCast.statusEffects[0].turnsLeft, 2);
+  assert.equal(caster.buff[BuffObject.ATTACK], 500);
   assert.equal(eng.getSelectedCommands().length, 2, 'Selected discs must be preserved via pushQueue/popQueue');
   assert.equal(eng.ticketManager.getQueueLength(), 2, 'Ticket queue must be restored losslessly');
 
@@ -899,6 +905,9 @@ test('Mid-selection active skill uses pushQueue/popQueue to preserve selected di
   const redrawnHand = eng.getHand();
   assert.equal(redrawnHand.length, 5);
   assert.ok(redrawnHand.every((d) => d.discType === DiscType.ACCELE), 'DRAW:ACCEL must deal 5 ACCELE discs');
+  caster.artActs[0].elapsedTurn++;
+  assert.equal(caster.toShadowSnapshot().statusEffects[0].turnsLeft, 1);
+  assert.equal(afterCast.statusEffects[0].turnsLeft, 2, 'later timers cannot change an earlier HUD frame');
 });
 
 // ---------------------------------------------------------------------------

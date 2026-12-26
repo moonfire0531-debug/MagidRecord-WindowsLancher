@@ -133,9 +133,11 @@
     MP_PLUS_DAMAGED: 1009,
   };
 
-  function resolveStatusIconId(act) {
-    if (!act || !act.artBase) return 0;
-    const b = act.artBase;
+  function resolveStatusIconId(b) {
+    if (!b) return 0;
+    // Ignore and enchant skills refer to a condition without inflicting it.
+    if (b.rawCode === 'IGNORE') return b.condition?.name === 'AVOID' ? 1036 : 0;
+    if (b.rawCode === 'ENCHANT') return 0;
     if (b.condition && b.condition.name && b.condition.name !== 'NONE') {
       return CONDITION_STATUS_ICON_ID[b.condition.name] || (b.condition.kind === 1 ? 1024 : 1032);
     }
