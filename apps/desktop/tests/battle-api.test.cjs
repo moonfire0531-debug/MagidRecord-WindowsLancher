@@ -359,6 +359,30 @@ test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/
   assert.equal(gachaScene.ok, true);
   assert.ok(gachaScene.atlases.length >= 1);
 
+  // Use the same localized command/skill sheets and motion names as the HUD.
+  const { parseExportJsonArmature } = require('@magia/stage-live2d');
+  const hudScenes = [
+    ['resource/image_native/scene/quest', 'ef_battle00', [
+      'command_accele1', 'command_blast2', 'command_charge3', 'command_magia', 'command_doppel',
+      'turn_start', 'cut_wave', 'final_wave',
+    ]],
+    ['resource/image_native/scene/quest', 'qb_ef_sp_combo', [
+      'chara_combo', 'sp_accele_combo', 'sp_blast_combo', 'sp_charge_combo',
+    ]],
+    ['resource/image_native/scene/quest', 'ef_skill_01', ['action']],
+    ['package/quest', 'battle_start_clear', ['battle_start', 'battle_clear_in', 'battle_a_win_in']],
+    ['package/quest', 'ef_qb_mpup', ['ef_qb_mpup01']],
+  ];
+  for (const [base, key, clips] of hudScenes) {
+    const query = new URLSearchParams({ path: `${base}/${key}/${key}.ExportJson` });
+    const data = JSON.parse(api.handle('/_battle/api/scene-armature', query).body.toString('utf8'));
+    assert.equal(data.ok, true, key);
+    const frames = Object.fromEntries(data.atlases.map((atlas) => [atlas.plist, atlas.frames]));
+    assert.ok(data.atlases.length > 0, key);
+    const armature = parseExportJsonArmature(data.exportJson, frames);
+    for (const clip of clips) assert.ok(armature.movements.get(clip)?.durationFrames > 0, clip);
+  }
+
   const blockedScene = api.handle(
     '/_battle/api/scene-armature',
     new URLSearchParams('path=resource/image_native/bg/web/web_0015.ExportJson')

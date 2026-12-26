@@ -35,6 +35,7 @@
       this.vfxPlayer = options.vfxPlayer || new root.ProceduralBattleVfxPlayer();
       this.onFrameEvent = options.onFrameEvent || (() => {});
       this.showGridPads = options.showGridPads !== false;
+      this.formationAlpha = 1;
       this.defaultCamX = Number.isFinite(options.defaultCamX) ? options.defaultCamX : DEFAULT_CAM_X;
       this.defaultCamY = Number.isFinite(options.defaultCamY) ? options.defaultCamY : DEFAULT_CAM_Y;
 
@@ -495,6 +496,7 @@
 
     clearAvatars() {
       this.avatars.clear();
+      this.formationAlpha = 1;
       this.subEffects.length = 0;
       this.skillOverlays.length = 0;
       this.connectOrb = null;
@@ -607,9 +609,9 @@
       const dur = Math.max(0, Number(durationSec) || 0);
       const scale = Math.max(0.65, Math.min(2.2, Number(targetScale) || 1.0));
       if (dur <= 0.001) {
-        this.camera.x = targetX;
-        this.camera.y = targetY;
-        this.camera.scale = scale;
+        this.camera.x = this.camera.toX = targetX;
+        this.camera.y = this.camera.toY = targetY;
+        this.camera.scale = this.camera.toScale = scale;
         this.camera.duration = 0;
         return;
       }
@@ -622,6 +624,14 @@
       this.camera.elapsed = 0;
       this.camera.duration = dur;
       this.camera.easeOff = Boolean(easeOff);
+    }
+
+    focusEnemyFormation() {
+      const enemies = Array.from(this.avatars.values()).filter((av) => av.side === 'enemy' && !av.dead);
+      if (!enemies.length) return;
+      const x = enemies.reduce((sum, av) => sum + av.worldX, 0) / enemies.length;
+      const y = enemies.reduce((sum, av) => sum + av.worldY, 0) / enemies.length;
+      this.moveCamera(x, y + 60, 1.46, 0);
     }
 
     shiftCamera(dx, dy, durationSec) {
@@ -677,7 +687,7 @@
       const anchor = anchors?.point_bar?.found ? anchors.point_bar : anchors?.point_top;
       const height = anchor ? anchor.y - av.worldY : 252 * av.baseScale;
       const offset = (height >= 90 ? height : 252 * av.baseScale) * this.camera.scale;
-      return { x: feet.x, y: feet.y, barOffset: Math.min(Math.max(0, feet.y - 64), offset) };
+      return { x: feet.x, y: feet.y, barOffset: offset, scale: this.camera.scale };
     }
 
     getAvatarScreenPoint(avatarId, anchorName) {
@@ -697,6 +707,10 @@
     update(dtSec) {
       if (!Number.isFinite(dtSec) || dtSec <= 0) return;
       const core = root.MagiaArmatureCore;
+
+      if (this.formationAlpha > 0 && this.formationAlpha < 1) {
+        this.formationAlpha = Math.min(1, this.formationAlpha + dtSec / .55);
+      }
 
       // 1. Update LayerShake (0.03s discrete corner cycle matching CommonFrameEvent::shakeNode)
       if (this.shake.active) {
@@ -878,8 +892,13 @@
 
       // 0. 3-Layer Parallax Labyrinth Background (`_f` sky + `_n` midground + `_g` perspective ground)
       this._drawParallaxBackground(ctx);
+      if (this.formationAlpha <= 0) {
+        this.framesRendered += 1;
+        return;
+      }
 
       ctx.save();
+      ctx.globalAlpha = this.formationAlpha;
 
       // Orthogonal LayerShake -> LayerField transform
       ctx.translate(STAGE_W / 2 + this.shake.x, STAGE_H / 2 + this.shake.y);
@@ -887,7 +906,7 @@
       ctx.translate(-this.camera.x, this.camera.y);
 
       // 1. Subtle 3x3 parallelogram battlefield magic-circle ground pads
-      if (this.showGridPads) {
+      if (this.showGridPads && this.formationAlpha >= 1) {
         this._drawParallelogramGridPads(ctx, core);
       }
 
@@ -1178,6 +1197,10 @@
           }
         }
       }
+    }
+
+    drawScenePose(ctx, pose, asset) {
+      this._drawPoseSprites(ctx, pose, asset.imagesByAtlas);
     }
 
     drawFocusedAvatar(canvas, id) {
