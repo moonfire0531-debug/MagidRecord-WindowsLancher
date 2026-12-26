@@ -219,6 +219,11 @@ test('/_battle/armature-core.bundle.js, /_battle/api/mini-armature & mini-textur
   assert.equal(mirrorJson.resolvedStem, 'mini_100100_r');
 
   // 5. Missing mini armature returns HTTP 200 { ok: false } (zero 404 console noise)
+  const terminated = api.handle('/_battle/api/mini-armature', new URLSearchParams('miniId=300800&side=l'));
+  const patched = JSON.parse(terminated.body);
+  assert.equal(patched.ok, true, 'NUL-terminated Mirrors opponent must have an animated avatar');
+  assert.ok(patched.atlases.length > 0);
+
   const missRes = api.handle('/_battle/api/mini-armature', new URLSearchParams('miniId=999999&side=l'));
   assert.ok(missRes && missRes.status === 200);
   const missJson = JSON.parse(missRes.body.toString('utf8'));

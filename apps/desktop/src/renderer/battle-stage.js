@@ -1177,6 +1177,7 @@
       }
       if (this.stageMode === 'sd') {
         this.armatureRenderer.render();
+        this._syncSdHudPositions();
         this.diagnostics.armatureFramesRendered = this.armatureRenderer.framesRendered;
       }
       if (this.frameEventInterpreter) {
@@ -3710,6 +3711,26 @@
       }
     }
 
+    _syncSdHudPositions() {
+      if (!this.armatureRenderer || !this.els.sdHudLayer) return;
+      for (const wrap of this.els.sdHudLayer.children) {
+        const av = this.armatureRenderer.getAvatar(wrap.dataset.uid);
+        if (!av) continue;
+        const pt = this.armatureRenderer.getHudPlacement(av);
+        const key = [pt.x.toFixed(1), pt.y.toFixed(1), pt.barOffset.toFixed(1)].join(',');
+        if (wrap.dataset.placement !== key) this._positionSdUnit(wrap, pt, key);
+        wrap.classList.toggle('is-hidden-avatar', !av.visible || av.vanished);
+      }
+    }
+
+    _positionSdUnit(wrap, pt, key) {
+      wrap.dataset.placement = key || '';
+      wrap.style.left = `${pt.x.toFixed(1)}px`;
+      wrap.style.top = `${pt.y.toFixed(1)}px`;
+      wrap.style.setProperty('--bar-offset', `${(pt.barOffset ?? 139).toFixed(1)}px`);
+      wrap.style.zIndex = String(10 + Math.round(pt.y));
+    }
+
     _renderSdHudLayer() {
       const hudLayer = this.els && this.els.sdHudLayer;
       const core = root.MagiaArmatureCore;
@@ -3766,11 +3787,9 @@
 
           const av = this.armatureRenderer && this.armatureRenderer.getAvatar(body.uniqueId);
           let screenPt = null;
-          let barPt = null;
           if (av) {
             av.cp = snap.cp || 0;
-            screenPt = this.armatureRenderer.worldToScreen(av.homeWorldX, av.homeWorldY);
-            barPt = this.armatureRenderer.getAvatarScreenPoint(body.uniqueId, 'point_bar');
+            screenPt = this.armatureRenderer.getHudPlacement(av);
             if (!this.isAnimating) {
               this._restoreAvatarIdle(body.uniqueId);
             }
@@ -3795,7 +3814,10 @@
             snap.maxHp > 0 && snap.barrierHp > 0
               ? Math.max(4, Math.min(100, (snap.barrierHp / snap.maxHp) * 100))
               : 0;
-          const hasMpBar = side === 'player' || snap.maxMp > 0;
+          // Non-playable familiars also get a default maxMp from the engine.
+          // Only show an MP track for units that can actually spend it.
+          const hasMpBar = snap.maxMp > 0 &&
+            (side === 'player' || this.engine.model.isArena() || body.magiaSkill || body.doppelSkill);
           const mpMax = snap.maxMp > 0 ? snap.maxMp : 1000;
           const isDoppelTier = snap.mp >= 1000;
           const mpPct = isDoppelTier
@@ -3815,9 +3837,7 @@
           if (this.actingUid === body.uniqueId) wrap.classList.add('is-acting');
           if (this.hitUids.has(body.uniqueId)) wrap.classList.add('is-hit');
 
-          wrap.style.left = `${screenPt.x.toFixed(1)}px`;
-          wrap.style.top = `${(screenPt.y + 8).toFixed(1)}px`;
-          wrap.style.zIndex = String(10 + Math.round(screenPt.y));
+          this._positionSdUnit(wrap, screenPt);
 
           const artKind = side === 'enemy' ? 'enemy' : 'face';
           const artUrl = this.unitArtMap.get(this._unitArtKey(body, artKind)) || null;
@@ -3838,14 +3858,8 @@
               '</div>'
             : '';
 
-          // Compute relative offset so the official gauge sits cleanly above the head without clipping top HUD
-          const headTopOffset = barPt
-            ? Math.max(-150, Math.min(-72, barPt.y - screenPt.y - 16))
-            : -102;
-
-          // Official Android angled HP/MP gauge (`hp_bg01/02` + `hp_bar01/01_ex/02/03` + `hp_sp_mark` + `hp_jem01/02`)
           const gaugeHtml =
-            `<div class="battle-sd-bar-plate battle-official-hp-plate ${hasMpBar ? 'has-mp' : 'hp-only'}" style="transform:translateY(${(headTopOffset + 102).toFixed(1)}px)">` +
+            `<div class="battle-sd-bar-plate ${hasMpBar ? 'has-mp' : 'hp-only'}">` +
             statusIconsHtml +
             '  <div class="battle-hp-frame">' +
             (side === 'player' && body.helper
@@ -3867,7 +3881,7 @@
                   ? `    <div class="battle-mp-digits">${tex.renderSpriteDigitsHtml(mpDisplayVal, 'mp_nm', 12)}</div>`
                   : '') +
                 (snap.mp >= 1000
-                  ? `    <img class="battle-mp-jem ${snap.mp >= 1500 ? 'doppel' : ''}" src="${tex.uiSpriteUrl(snap.mp >= 1500 ? 'hp_jem01.png' : 'hp_jem02.png')}" alt="" draggable="false" />`
+                  ? `    <img class="battle-mp-jem ${snap.mp >= 1500 ? 'doppel' : ''}" src="${tex.uiSpriteUrl(snap.mp >= (this.engine.model.consumeDoppelMp || 1500) ? 'hp_jem01.png' : 'hp_jem02.png')}" alt="" draggable="false" />`
                   : '')
               : '') +
             '  </div>' +
@@ -3927,9 +3941,6 @@
             if (!target) continue;
             target.addEventListener('click', onUnitClick);
             target.addEventListener('contextmenu', onUnitContextMenu);
-            target.addEventListener('mouseenter', (e) => this._showUnitTooltip(body, snap, e));
-            target.addEventListener('mousemove', (e) => this._positionTooltip(e));
-            target.addEventListener('mouseleave', () => this._hideTooltip());
           }
 
           hudLayer.appendChild(wrap);

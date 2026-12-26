@@ -2000,58 +2000,22 @@ body.battle-active #desktopBar .controls input {
 .battle-sd-unit-hud {
   position: absolute;
   transform: translate(-50%, -100%);
-  width: 122px;
+  width: 96px;
+  height: 123px;
   pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
 }
 
-.battle-sd-unit-hud.boss-multi {
-  width: 168px;
-}
+.battle-sd-unit-hud.boss-multi { width: 164px; }
 
-.battle-sd-unit-hud.is-dead {
-  opacity: 0.16;
-  filter: grayscale(1);
-}
+.battle-sd-unit-hud.is-dead,
+.battle-sd-unit-hud.is-hidden-avatar { visibility: hidden; }
 
 .battle-sd-hitbox {
-  position: relative;
-  width: 92px;
-  height: 108px;
-  border-radius: 14px;
+  position: absolute;
+  inset: 0;
   pointer-events: auto;
   cursor: pointer;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  transition: box-shadow 0.12s ease, background-color 0.12s ease;
-}
-
-.battle-sd-unit-hud.boss-multi .battle-sd-hitbox {
-  width: 158px;
-  height: 126px;
-}
-
-.battle-sd-unit-hud.is-locked .battle-sd-hitbox {
-  box-shadow: inset 0 0 0 2px rgba(255, 77, 109, 0.85), 0 0 14px rgba(255, 77, 109, 0.45);
-  background: rgba(255, 77, 109, 0.08);
-}
-
-.battle-sd-unit-hud.is-acting .battle-sd-hitbox {
-  box-shadow: inset 0 0 0 2px rgba(255, 226, 122, 0.85), 0 0 14px rgba(255, 226, 122, 0.45);
-}
-
-.battle-sd-unit-hud.connect-drop-ready .battle-sd-hitbox {
-  box-shadow: inset 0 0 0 2px #ffdd66, 0 0 16px rgba(255, 221, 102, 0.72);
-  background: rgba(255, 221, 102, 0.12);
-}
-
-.battle-sd-unit-hud.connect-drop-hover .battle-sd-hitbox {
-  box-shadow: inset 0 0 0 2.5px #7df9ff, 0 0 22px rgba(125, 249, 255, 0.9);
-  background: rgba(125, 249, 255, 0.18);
+  touch-action: none;
 }
 
 .battle-sd-fallback-badge {
@@ -2073,71 +2037,6 @@ body.battle-active #desktopBar .controls input {
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-.battle-sd-bar-plate {
-  width: 100%;
-  padding: 3px 5px 4px;
-  border-radius: 6px;
-  border: 1px solid rgba(232, 200, 134, 0.36);
-  background: rgba(16, 10, 28, 0.86);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
-  pointer-events: auto;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.battle-sd-unit-hud.side-enemy .battle-sd-bar-plate {
-  border-color: rgba(255, 118, 138, 0.45);
-}
-
-.battle-sd-unit-hud.side-player .battle-sd-bar-plate {
-  border-color: rgba(114, 186, 255, 0.48);
-}
-
-.battle-sd-unit-hud.is-locked .battle-sd-bar-plate {
-  border-color: #ff4d6d;
-  box-shadow: 0 0 10px rgba(255, 77, 109, 0.55);
-}
-
-.battle-sd-plate-head {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-
-.battle-sd-align-dot {
-  flex: 0 0 14px;
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  color: #fff;
-}
-
-.battle-sd-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 10px;
-  font-weight: 700;
-  color: #fff7e8;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.battle-sd-bar-val {
-  flex: 0 0 auto;
-  font-size: 8.5px;
-  font-weight: 700;
-  color: #e9dff4;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Main Tactical Arena (Left Enemy 3x3 + Center Divider + Right Player 3x3) */
@@ -2930,47 +2829,6 @@ body.battle-active #desktopBar .controls input {
   height: 34px;
   border-radius: 50%;
   flex: 0 0 34px;
-}
-
-/* Slim Head-Anchored SD Unit Bar Plate (Official point_bar Style) */
-.battle-stage-layer.mode-sd .battle-sd-unit-hud {
-  width: 108px;
-  flex-direction: column-reverse;
-  gap: 0;
-}
-
-.battle-stage-layer.mode-sd .battle-sd-bar-plate {
-  width: 102px;
-  padding: 2px 4px;
-  border-radius: 5px;
-  background: rgba(14, 9, 26, 0.72);
-  border: 1px solid rgba(235, 204, 140, 0.42);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
-  margin-bottom: -10px;
-  position: relative;
-  z-index: 3;
-}
-
-.battle-stage-layer.mode-sd .battle-sd-hitbox {
-  width: 96px;
-  height: 104px;
-}
-
-.battle-stage-layer.mode-sd .battle-sd-name {
-  font-size: 9.5px;
-  max-width: 58px;
-}
-
-.battle-stage-layer.mode-sd .battle-sd-bar-val {
-  font-size: 8.5px;
-}
-
-.battle-stage-layer.mode-sd .battle-cp-pips {
-  display: none;
-}
-
-.battle-stage-layer.mode-sd .battle-skill-drawer {
-  bottom: 132px;
 }
 
 /* Pre-battle Tips Loading Overlay */
@@ -4815,44 +4673,35 @@ body.battle-active #desktopBar .controls input {
 }
 
 /* ---------------- Phase 2: Official On-Field Unit Angled HP/MP Gauge ---------------- */
-.battle-stage-layer.mode-sd .battle-sd-bar-plate.battle-official-hp-plate {
-  width: 122px;
-  padding: 0;
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  border-radius: 0;
-  margin-bottom: -16px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.battle-sd-bar-plate {
+  position: absolute;
+  left: 50%;
+  bottom: var(--bar-offset, 139px);
+  transform: translate(-50%, 50%);
+  cursor: pointer;
   pointer-events: auto;
+  touch-action: none;
 }
 
 .battle-sd-status-icons {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 2px;
-  width: 84px;
-  margin-left: 24px;
-  margin-bottom: -6px;
-  position: relative;
+  position: absolute;
+  left: 32px;
+  bottom: 23px;
   z-index: 5;
-  min-height: 17px;
+  display: flex;
+  gap: 1px;
 }
 
 .battle-sd-status-icons img {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   object-fit: contain;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85));
 }
 
 .battle-hp-frame {
   position: relative;
-  width: 122px;
-  height: 42px;
+  width: 88px;
+  height: 30.5px;
 }
 
 .battle-hp-bg-img {
@@ -4860,49 +4709,34 @@ body.battle-active #desktopBar .controls input {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  z-index: 1;
 }
 
 .battle-hp-align-orb {
   position: absolute;
-  left: 9px;
-  top: 9px;
-  width: 24px;
-  height: 24px;
-  object-fit: contain;
-  z-index: 3;
+  left: 2.5px;
+  top: 2px;
+  width: 26px;
+  height: 26px;
 }
 
 .battle-hp-sp-mark {
   position: absolute;
-  left: 3px;
-  top: -8px;
-  width: 36px;
-  height: 18px;
-  object-fit: contain;
-  z-index: 6;
+  left: 2px;
+  top: -11px;
+  width: 26px;
+  height: 13px;
 }
 
-.battle-hp-bar-clip {
-  position: absolute;
-  left: 38px;
-  top: 12px;
-  width: 72px;
-  height: 9px;
-  overflow: hidden;
-  z-index: 2;
-}
-
+.battle-hp-bar-clip,
 .battle-mp-bar-clip {
   position: absolute;
-  left: 38px;
-  top: 23px;
-  width: 57px;
-  height: 8px;
+  left: 31px;
+  height: 7px;
   overflow: hidden;
-  z-index: 2;
 }
+
+.battle-hp-bar-clip { top: 10px; width: 50px; }
+.battle-mp-bar-clip { top: 20px; width: 39.5px; }
 
 .battle-hp-bar-fill,
 .battle-mp-bar-fill {
@@ -4911,40 +4745,25 @@ body.battle-active #desktopBar .controls input {
   top: 0;
   height: 100%;
   overflow: hidden;
-  transition: width 0.2s ease;
 }
 
-.battle-hp-bar-fill img {
-  width: 72px;
-  height: 100%;
-  object-fit: fill;
-  display: block;
-}
-
-.battle-mp-bar-fill img {
-  width: 57px;
-  height: 100%;
-  object-fit: fill;
-  display: block;
-}
+.battle-hp-bar-fill img { display: block; width: 50px; }
+.battle-mp-bar-fill img { display: block; width: 39.5px; }
 
 .battle-mp-digits {
   position: absolute;
-  right: 2px;
-  top: 22px;
-  z-index: 5;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.95));
+  left: 72px;
+  top: 20px;
+  line-height: 12px;
 }
 
 .battle-mp-jem {
   position: absolute;
-  right: -6px;
-  top: 2px;
-  width: 17px;
-  height: 26px;
-  object-fit: contain;
-  z-index: 6;
-  filter: drop-shadow(0 0 6px rgba(214, 112, 255, 0.9));
+  left: 86px;
+  top: -1px;
+  width: 12px;
+  height: 19px;
+  filter: drop-shadow(0 0 5px #ce72ff);
 }
 
 /* Official Connect Drag Info Card (`windowConnectInfo` at center (203, 346)) */

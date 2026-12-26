@@ -435,16 +435,22 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     sheet: null as DecodedPng | null,
   }));
 
+  // A few patched CocoStudio files (including mini_300800_r) retain the
+  // native C-string terminator, both in the direct and gzipped versions.
+  function decodeNativeText(data: Buffer): string {
+    return data.toString('utf8').replace(/^\uFEFF/, '').replace(/\0+$/, '');
+  }
+
   function readNativeTextMaybeGz(relPath: string): { path: string; text: string } | null {
     const direct = resolver.readNativeResource(relPath);
     if (direct) {
-      return { path: relPath, text: direct.body.toString('utf8').replace(/^\uFEFF/, '') };
+      return { path: relPath, text: decodeNativeText(direct.body) };
     }
     const gz = resolver.readNativeResource(`${relPath}.gz`);
     if (gz) {
       try {
         const inflated = zlib.gunzipSync(gz.body);
-        return { path: `${relPath}.gz`, text: inflated.toString('utf8').replace(/^\uFEFF/, '') };
+        return { path: `${relPath}.gz`, text: decodeNativeText(inflated) };
       } catch {
         return null;
       }

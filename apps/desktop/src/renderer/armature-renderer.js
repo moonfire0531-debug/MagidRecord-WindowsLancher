@@ -16,7 +16,7 @@
   const STAGE_H = 576;
   // Balanced framing for floating transparent bottom deck so all 3 rows sit cleanly inside the labyrinth
   const DEFAULT_CAM_X = 0;
-  const DEFAULT_CAM_Y = -28;
+  const DEFAULT_CAM_Y = 0;
   const DEFAULT_CAM_SCALE = 1.0;
 
   function loadImage(url) {
@@ -49,6 +49,7 @@
       this.bgScrollTween = null;
       // Official `magicsqbase.png` formation floor decal & `unit_marker0.plist` (red/blue/green reticles)
       this.magicSqImg = null;
+      this.magicSqCells = new Map();
       this.markerImgs = {
         blueRing: null,
         blueGlow: null,
@@ -137,6 +138,11 @@
       void this._loadImageCached('/_battle/api/ui-sprite?frame=magicsqbase.png').then((img) => {
         if (img) this.magicSqImg = img;
       });
+      for (let pos = 1; pos <= 9; pos++) {
+        void this._loadImageCached(`/_battle/api/ui-sprite?frame=magicsqunit${pos}.png`).then((img) => {
+          if (img) this.magicSqCells.set(pos, img);
+        });
+      }
       const markerMap = [
         ['blueRing', 'ef_battle_mark00.png'],
         ['blueGlow', 'ef_battle_mark02.png'],
@@ -662,6 +668,18 @@
       return { x: sx, y: sy };
     }
 
+    // Project both the body and its HUD with the active camera. Many minis
+    // omit point_bar entirely. Their point_top fallback is 252×0.55px above
+    // the feet, whereas the missing point_bar fallback is below the feet.
+    getHudPlacement(av) {
+      const feet = this.worldToScreen(av.worldX, av.worldY);
+      const anchors = av.lastPose?.anchors;
+      const anchor = anchors?.point_bar?.found ? anchors.point_bar : anchors?.point_top;
+      const height = anchor ? anchor.y - av.worldY : 252 * av.baseScale;
+      const offset = (height >= 90 ? height : 252 * av.baseScale) * this.camera.scale;
+      return { x: feet.x, y: feet.y, barOffset: Math.min(Math.max(0, feet.y - 64), offset) };
+    }
+
     getAvatarScreenPoint(avatarId, anchorName) {
       const av = this.avatars.get(String(avatarId));
       if (!av) return null;
@@ -911,7 +929,11 @@
         const rear = pose.anchors.vfx_rear;
         const front = pose.anchors.vfx_front;
         this.vfxPlayer.renderLayer(ctx, av.id, 'rear', rear.x, -rear.y);
-        this._drawPoseSprites(ctx, pose, av.asset.imagesByAtlas);
+        if (this.connectHoverPos != null && av.side === 'player') {
+          this._drawConnectPose(ctx, pose, av, av.pos === this.connectHoverPos);
+        } else {
+          this._drawPoseSprites(ctx, pose, av.asset.imagesByAtlas);
+        }
         this.vfxPlayer.renderLayer(ctx, av.id, 'front', front.x, -front.y);
       }
 
@@ -1000,27 +1022,23 @@
       const camDy = this.camera.y - this.defaultCamY;
       ctx.save();
       ctx.translate(this.shake.x * 0.45, this.shake.y * 0.45);
-      // 1. Far sky/horizon (`_f`, parallax 0.38)
+      // All three strips use the same world scale. The near sheet can be
+      // cropped vertically (e.g. field 47103) so align its bottom edge to
+      // the horizon. A black far sheet in Mirrors is intentional.
+      const scale = Math.max(0.55, 1 + (this.camera.scale - 1) * 0.5);
+      const horizon = Math.round(238 + camDy * 0.45);
       if (far) {
-        const farH = near || ground ? 340 : STAGE_H;
-        this._drawTiledParallaxStrip(ctx, far, -12 + camDy * 0.25, farH, camDx * 0.38, 0.96);
+        const h = Math.max(horizon + 8, far.naturalHeight * 0.55 * scale, ground ? 0 : STAGE_H + 16);
+        this._drawTiledParallaxStrip(ctx, far, Math.min(-8, horizon + 31 - h), h, camDx * 0.5, 1);
       }
-      // 2. Near midground architecture/labyrinth props (`_n`, parallax 0.72)
       if (near) {
-        this._drawTiledParallaxStrip(ctx, near, 72 + camDy * 0.55, 290, camDx * 0.72, 0.96);
+        const h = near.naturalHeight * 0.55 * scale;
+        this._drawTiledParallaxStrip(ctx, near, horizon + 51 - h, h, camDx * 0.72, 1);
       }
-      // 3. Perspective ground floor (`_g`, parallax 1.0)
       if (ground) {
-        this._drawTiledParallaxStrip(ctx, ground, 266 + camDy * 0.9, 326, camDx * 1.0, 0.98);
+        const h = Math.max(STAGE_H - horizon + 8, ground.naturalHeight * 0.55 * scale);
+        this._drawTiledParallaxStrip(ctx, ground, horizon, h, camDx, 1);
       }
-      // Subtle atmospheric vignette keeping top/bottom HUD legible without darkening the labyrinth
-      const vig = ctx.createLinearGradient(0, 0, 0, STAGE_H);
-      vig.addColorStop(0, 'rgba(10, 6, 20, 0.32)');
-      vig.addColorStop(0.18, 'rgba(10, 6, 20, 0.0)');
-      vig.addColorStop(0.76, 'rgba(10, 6, 20, 0.04)');
-      vig.addColorStop(1, 'rgba(8, 5, 16, 0.42)');
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, STAGE_W, STAGE_H);
       ctx.restore();
     }
 
@@ -1028,7 +1046,7 @@
       const pulse = 1.0 + Math.sin(this.framesRendered * 0.12) * pulseAmp;
       const angle = this.framesRendered * rotSpeed;
       ctx.save();
-      ctx.translate(worldX, -worldY + 4);
+      ctx.translate(worldX, -worldY);
       ctx.scale(1, 0.42);
       if (glowImg && glowImg.naturalWidth > 0) {
         ctx.save();
@@ -1041,8 +1059,7 @@
       if (ringImg && ringImg.naturalWidth > 0) {
         ctx.save();
         ctx.rotate(angle);
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.94;
+        ctx.globalAlpha = 0.96;
         const rSize = radius * 2.15 * pulse;
         ctx.drawImage(ringImg, -rSize / 2, -rSize / 2, rSize, rSize);
         ctx.restore();
@@ -1065,13 +1082,26 @@
         ];
         for (const c of camps) {
           ctx.save();
-          ctx.translate(c.center.worldX, -c.center.worldY + 8);
+          ctx.translate(c.center.worldX, -c.center.worldY);
           ctx.scale(c.mirrorX, 1);
-          ctx.globalAlpha = 0.8;
-          const w = 446;
-          const h = 198;
-          ctx.drawImage(this.magicSqImg, -w / 2, -h / 2, w, h);
+          // The nine stars in the native 536×250 frame already have exactly
+          // the grid's 136×55 spacing and 40px row skew.
+          ctx.drawImage(this.magicSqImg, -268, -125);
           ctx.restore();
+          for (const av of this.avatars.values()) {
+            if (av.side !== c.side || av.dead || av.vanished || !av.visible) continue;
+            for (const pos of av.posList) {
+              const img = this.magicSqCells.get(pos);
+              if (!img) continue;
+              const gp = core.getGridWorldPos(c.side, pos);
+              ctx.save();
+              ctx.translate(gp.worldX, -gp.worldY);
+              ctx.scale(c.mirrorX, 1);
+              ctx.globalAlpha = 0.9;
+              ctx.drawImage(img, -80, -28);
+              ctx.restore();
+            }
+          }
         }
       }
 
@@ -1084,7 +1114,7 @@
           gp.worldY,
           this.markerImgs.redRing,
           this.markerImgs.redGlow,
-          62,
+          74,
           0.05,
           0.025,
           'rgba(255, 88, 138, 0.95)'
@@ -1102,7 +1132,7 @@
             gp.worldY,
             this.markerImgs.greenRing,
             this.markerImgs.greenGlow,
-            isHover ? 74 : 60,
+            isHover ? 84 : 72,
             isHover ? 0.08 : 0.04,
             isHover ? 0.045 : 0.022,
             'rgba(96, 255, 136, 0.95)'
@@ -1150,6 +1180,36 @@
       }
     }
 
+    _drawConnectPose(ctx, pose, av, highlight) {
+      // Tint the assembled figure as one silhouette. Changing limb opacity
+      // separately exposes joints and the scenery through the character.
+      if (!this._connectLayer) {
+        const canvas = document.createElement('canvas');
+        canvas.width = STAGE_W;
+        canvas.height = STAGE_H;
+        this._connectLayer = canvas.getContext('2d');
+      }
+      const layer = this._connectLayer;
+      layer.clearRect(0, 0, STAGE_W, STAGE_H);
+      layer.save();
+      layer.setTransform(ctx.getTransform());
+      this._drawPoseSprites(layer, pose, av.asset.imagesByAtlas);
+      layer.restore();
+      layer.save();
+      layer.globalCompositeOperation = 'source-atop';
+      layer.fillStyle = highlight ? 'rgba(217,193,255,0.4)' : 'rgba(0,0,0,0.55)';
+      layer.fillRect(0, 0, STAGE_W, STAGE_H);
+      layer.restore();
+      ctx.save();
+      ctx.resetTransform();
+      if (highlight) {
+        ctx.shadowBlur = 18;
+        ctx.shadowColor = '#8b93ff';
+      }
+      ctx.drawImage(layer.canvas, 0, 0);
+      ctx.restore();
+    }
+
     _drawPoseSprites(ctx, pose, imagesByAtlas) {
       for (const item of pose.drawList) {
         if (!item.sprite) continue;
@@ -1161,7 +1221,7 @@
           item.color && (item.color.r < 250 || item.color.g < 250 || item.color.b < 250);
 
         ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, item.alpha));
+        ctx.globalAlpha *= Math.max(0, Math.min(1, item.alpha));
         ctx.globalCompositeOperation = item.additive ? 'lighter' : 'source-over';
         ctx.transform(w.a, -w.b, -w.c, w.d, w.tx, -w.ty);
 
