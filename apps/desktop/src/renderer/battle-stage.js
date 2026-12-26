@@ -3617,15 +3617,7 @@
       this._renderBossHpBar();
 
       // Official AUTO & Rapid Speed button states
-      this.els.autoBtn.classList.toggle('active', this.autoEnabled);
-      if (this.els.autoImg) {
-        this.els.autoImg.src = tex.uiSpriteUrl(
-          this.autoEnabled ? 'hd_menu_auto_on.png' : 'hd_menu_auto_off.png'
-        );
-      }
-      if (this.els.autoBanner) {
-        this.els.autoBanner.classList.toggle('hidden', !(this.autoEnabled && this.stageMode === 'sd'));
-      }
+      this._syncAutoControls();
       if (this.els.speedImg) {
         this.els.speedImg.src = tex.uiSpriteUrl(
           this.speedLevel > 1 ? 'rapid_button_02.png' : 'rapid_button_01.png'
@@ -5055,26 +5047,35 @@
       return tickets;
     }
 
+    _autoAllowed() {
+      // Only quest data describes availability of the manual AUTO switch.
+      // Replays drive the simulation themselves regardless of the source quest.
+      return this.mode !== 'quest' || this.engine?.model.rawInput.scenario?.auto !== false;
+    }
+
+    _syncAutoControls() {
+      const allowed = this._autoAllowed();
+      if (this.els?.autoBtn) {
+        this.els.autoBtn.disabled = !allowed;
+        this.els.autoBtn.classList.toggle('active', this.autoEnabled);
+      }
+      if (this.els?.autoImg) {
+        const frame = !allowed ? 'disable' : this.autoEnabled ? 'on' : 'off';
+        this.els.autoImg.src = getUiTex().uiSpriteUrl(`hd_menu_auto_${frame}.png`);
+      }
+      this.els?.autoBanner?.classList.toggle('hidden', !(this.autoEnabled && this.stageMode === 'sd'));
+    }
+
     toggleAuto() {
       this.setAuto(!this.autoEnabled);
     }
 
     setAuto(enabled) {
-      const tex = getUiTex();
+      if (enabled && !this._autoAllowed()) return;
       if (enabled) this._cancelConnectDrag();
       this.autoEnabled = Boolean(enabled);
       this.diagnostics.autoEnabled = this.autoEnabled;
-      if (this.els && this.els.autoBtn) {
-        this.els.autoBtn.classList.toggle('active', this.autoEnabled);
-      }
-      if (this.els && this.els.autoImg) {
-        this.els.autoImg.src = tex.uiSpriteUrl(
-          this.autoEnabled ? 'hd_menu_auto_on.png' : 'hd_menu_auto_off.png'
-        );
-      }
-      if (this.els && this.els.autoBanner) {
-        this.els.autoBanner.classList.toggle('hidden', !(this.autoEnabled && this.stageMode === 'sd'));
-      }
+      this._syncAutoControls();
       if (this.autoEnabled && this.active && this.engine && !this.isAnimating && !this.isSettling && !this.pauseModalOpen) {
         void this._runAutoLoop();
       }
@@ -5931,6 +5932,18 @@
       }
     }
 
+    _battleResumeButton(id) {
+      const src = getUiTex().uiSpriteUrl('common_window_close_01_01.png');
+      return `<button id="${id}" type="button" class="battle-popup-close-x" aria-label="继续战斗"><img src="${src}" alt="" draggable="false" /></button>`;
+    }
+
+    _bindBattleResumeButton() {
+      this.els.modalBackdrop.querySelector('.battle-popup-close-x').onclick = () => {
+        this._playSeSafe('1003');
+        this.closePauseModal();
+      };
+    }
+
     openPauseModal() {
       if (!this.engine) return;
       const tex = getUiTex();
@@ -5944,7 +5957,9 @@
       const missions = Array.isArray(scenario.missionList) ? scenario.missionList : [];
       const isArena = Boolean(this.sessionMeta && this.sessionMeta.isArena);
       const emblemFrame = tex.questEmblemFrame(scenario.questType, isArena);
-      const questTitle = this._t(scenario.title || (isArena ? '镜层对战' : '战斗任务'));
+      const title = scenario.title || (isArena ? '镜层对战' : '战斗任务');
+      const questTitle = [scenario.titleExtend, title]
+        .filter(Boolean).map((line) => `<span>${escapeHtml(this._t(line))}</span>`).join('');
       const diffVal = scenario.difficulty != null ? String(scenario.difficulty) : '-';
       const apVal = scenario.cost != null ? String(scenario.cost) : '-';
 
@@ -5972,12 +5987,12 @@
 
       this.els.modalBackdrop.innerHTML =
         '<div class="battle-modal-card battle-popup-official battle-pause-menu-official">' +
-        `  <button id="battlePauseResumeBtn" type="button" class="battle-popup-close-x" title="继续战斗 (Esc)"><img src="${tex.uiSpriteUrl('common_window_close_01_01.png')}" alt="×" draggable="false" /></button>` +
+        this._battleResumeButton('battlePauseResumeBtn') +
         '  <div class="battle-pause-grid">' +
         '    <div class="battle-pause-left">' +
         `      <img class="battle-pause-left-bg" src="${tex.uiSpriteUrl('qb_menu_top_13.png')}" alt="" draggable="false" />` +
         `      <img class="battle-pause-emblem" src="${tex.uiSpriteUrl(emblemFrame)}" alt="" draggable="false" />` +
-        `      <div class="battle-pause-quest-title">${escapeHtml(questTitle)}</div>` +
+        `      <div class="battle-pause-quest-title">${questTitle}</div>` +
         '      <div class="battle-pause-meta-list">' +
         `        <div class="battle-pause-meta-pill"><img src="${tex.uiSpriteUrl('qb_menu_top_08.png')}" alt="" draggable="false" /><span class="lbl">难度</span><span class="val">${escapeHtml(diffVal)}</span></div>` +
         `        <div class="battle-pause-meta-pill"><img src="${tex.uiSpriteUrl('qb_menu_top_08.png')}" alt="" draggable="false" /><span class="lbl">消耗AP</span><span class="val">${escapeHtml(apVal)}</span></div>` +
@@ -6006,10 +6021,7 @@
         const btn = this.els.modalBackdrop.querySelector('#battlePauseViewToggleBtn');
         if (btn) btn.textContent = this.stageMode === 'sd' ? '视图：SD 骨骼 (V)' : '视图：精简卡片 (V)';
       };
-      this.els.modalBackdrop.querySelector('#battlePauseResumeBtn').onclick = () => {
-        this._playSeSafe('1003');
-        this.closePauseModal();
-      };
+      this._bindBattleResumeButton();
       this.els.modalBackdrop.querySelector('#battlePauseDetailBtn').onclick = () => {
         this._playSeSafe('1002');
         this.openUnitDetail();
@@ -6040,14 +6052,18 @@
       const backdrop = this.els.modalBackdrop;
       this.subModalKind = 'retire';
       backdrop.innerHTML =
-        '<div class="battle-modal-card battle-popup-official battle-resume-dialog" role="dialog" aria-modal="true" aria-label="放弃战斗">' +
-        '  <div class="battle-popup-header-title">放弃战斗</div>' +
-        '  <div class="battle-resume-prompt">确定放弃本场战斗吗？<br>退出后无法继续本场战斗。</div>' +
+        '<div class="battle-modal-card battle-popup-official battle-retire-dialog" role="dialog" aria-modal="true" aria-label="确认要放弃吗？">' +
+        this._battleResumeButton('battleRetireCloseBtn') +
+        '  <div class="battle-popup-header-title">确认要放弃吗？</div>' +
+        '  <div class="battle-retire-prompt">' +
+        (this.engine.model.isArena() ? '放弃战斗将视为败北。' : '得到的EXP·诅咒晶片（CC）·宝箱将<br>无法获取。') +
+        '</div>' +
         '  <div class="battle-modal-actions">' +
-        `    <button id="battleRetireCancelBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn02_01.png')}" alt=""><span class="dark">取消</span></button>` +
+        `    <button id="battleRetireCancelBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn02_01.png')}" alt=""><span class="dark">返回</span></button>` +
         `    <button id="battleRetireConfirmBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn01_01.png')}" alt=""><span class="light">放弃</span></button>` +
         '  </div>' +
         '</div>';
+      this._bindBattleResumeButton();
       backdrop.querySelector('#battleRetireCancelBtn').onclick = () => this.openPauseModal();
       backdrop.querySelector('#battleRetireConfirmBtn').onclick = () => void this.triggerRetire();
     }
@@ -6073,7 +6089,7 @@
       const backdrop = this.els.modalBackdrop;
       backdrop.innerHTML =
         '<div class="battle-modal-card battle-popup-official battle-autoset-modal">' +
-        `  <button id="battleAutoSetCloseBtn" type="button" class="battle-popup-close-x" title="返回菜单"><img src="${tex.uiSpriteUrl('common_window_close_01_01.png')}" alt="×" draggable="false" /></button>` +
+        this._battleResumeButton('battleAutoSetCloseBtn') +
         '  <div class="battle-popup-content">' +
         '    <div class="battle-popup-header-title">自动设定</div>' +
         '    <div class="battle-autoset-rows">' +
@@ -6099,10 +6115,7 @@
         });
       }
       backdrop.querySelector('#battleAutoOptMagiaAnim').onclick = () => set({ skipMagiaInAuto: !this.skipMagiaInAuto });
-      backdrop.querySelector('#battleAutoSetCloseBtn').onclick = () => {
-        this._playSeSafe('1003');
-        this.openPauseModal();
-      };
+      this._bindBattleResumeButton();
     }
 
     openHelpModal(tabIndex = 0) {
@@ -6110,33 +6123,30 @@
       const tex = getUiTex();
       this.subModalKind = 'help';
       const activeTab = Math.max(0, Math.min(3, Number(tabIndex) || 0));
-      const tabs = [
-        { on: 'qb_help_02_01.png', off: 'qb_help_02_02.png', page: 'qb_help_06.png', label: '关于行动盘' },
-        { on: 'qb_help_03_01.png', off: 'qb_help_03_02.png', page: 'qb_help_07.png', label: '技能的使用方法' },
-        { on: 'qb_help_04_01.png', off: 'qb_help_04_02.png', page: 'qb_help_08.png', label: 'Connect的使用方法' },
-        { on: 'qb_help_05_01.png', off: 'qb_help_05_02.png', page: 'qb_help_09.png', label: 'Magia的使用方法' },
-      ];
-      const tabsHtml = tabs
-        .map(
-          (t, i) =>
-            `<button type="button" class="battle-help-tab-btn" data-tab="${i}"><img src="${tex.uiSpriteUrl(i === activeTab ? t.on : t.off)}" alt="${t.label}" draggable="false" /></button>`
-        )
-        .join('');
+      const tabs = ['关于行动盘', '技能的使用方法', 'Connect的使用方法', 'Magia的使用方法'];
+      const tabsHtml = tabs.map((label, i) => {
+        const selected = i === activeTab;
+        const sprite = `qb_help_0${i + 2}_0${selected ? 2 : 1}.png`;
+        return `<button type="button" class="battle-help-tab-btn" data-tab="${i}" aria-pressed="${selected}"><img src="${tex.uiSpriteUrl(sprite)}" alt="${label}" draggable="false" /></button>`;
+      }).join('');
 
       this.els.modalBackdrop.innerHTML =
         '<div class="battle-modal-card battle-popup-official battle-help-modal">' +
+        this._battleResumeButton('battleHelpCloseBtn') +
+        '  <div class="battle-popup-header-title">帮助</div>' +
         '  <div class="battle-help-layout">' +
         '    <div class="battle-help-sidebar">' +
         tabsHtml +
         `      <button id="battleHelpBackBtn" type="button" class="battle-help-back-btn"><img src="${tex.uiSpriteUrl('qb_help_01_01.png')}" alt="返回" draggable="false" /></button>` +
         '    </div>' +
         '    <div class="battle-help-page-wrap">' +
-        `      <img class="battle-help-page-img" src="${tex.uiSpriteUrl(tabs[activeTab].page)}" alt="${tabs[activeTab].label}" draggable="false" />` +
+        `      <img class="battle-help-page-img" src="${tex.uiSpriteUrl('qb_help_0' + (6 + activeTab) + '.png')}" alt="${tabs[activeTab]}" draggable="false" />` +
         '    </div>' +
         '  </div>' +
         '</div>';
       this.els.modalBackdrop.classList.remove('hidden');
 
+      this._bindBattleResumeButton();
       this.els.modalBackdrop.querySelectorAll('.battle-help-tab-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           this._playSeSafe('1002');

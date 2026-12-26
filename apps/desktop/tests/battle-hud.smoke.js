@@ -60,6 +60,9 @@
     const img = query('.battle-help-page-img');
     await img.decode();
     help.push(new URL(img.src).searchParams.get('frame'));
+    const selected = query('.battle-help-tab-btn[aria-pressed="true"]');
+    check(selected.dataset.tab === String(i) && selected.querySelector('img').src.endsWith('_02.png'),
+      'help tab lost selection');
     check(img.naturalWidth > 300 && help[i] === 'qb_help_0' + (6 + i) + '.png', 'invalid help page ' + i);
   }
   click('#battleHelpBackBtn');
@@ -82,6 +85,16 @@
   // Deliver the mutation that releases inert before the next user input.
   await Promise.resolve();
   check(!bs.presentationPaused && bs.getDiagnostics().selectedCount === 1, 'resume lost a selection');
+  for (const [open, close] of [
+    ['Help', 'HelpClose'], ['AutoSet', 'AutoSetClose'], ['Retire', 'RetireClose'],
+  ]) {
+    click('#battlePauseBtn');
+    click('#battlePause' + open + 'Btn');
+    click('#battle' + close + 'Btn');
+    await Promise.resolve();
+    check(!bs.presentationPaused && !bs.pauseModalOpen && !bs.subModalKind &&
+      bs.getDiagnostics().selectedCount === 1, 'X did not return to the queued disc from ' + open);
+  }
   click('.battle-sq-disc');
   const unit = query('.battle-sd-unit-hud.side-player .battle-sd-hitbox');
   press(unit, 'pointerdown');
@@ -95,5 +108,19 @@
   key('Escape');
   check(!bs.unitDetailOpen && !bs.presentationPaused && bs.getDiagnostics().selectedCount === 0,
     'inspection did not return to an empty queue');
-  return { centers, help, pauseStable: true, holdInspection: true, modalIsolation: true };
+  await Promise.resolve();
+  click('.battle-sd-unit-hud.side-player .battle-sd-hitbox');
+  check(bs.unitDetailOpen && !bs.skillDrawerOpen, 'tapping an ally must inspect them');
+  // Let the modal observer move focus and cancel the original press first.
+  await wait(60);
+  const skill = stage.querySelector('button.battle-qus-card');
+  if (skill) {
+    press(skill, 'pointerdown');
+    await wait(530);
+    check(!!stage.querySelector('.battle-qus-description'), 'missing skill description');
+    press(skill, 'pointerup');
+    check(!stage.querySelector('.battle-qus-description'), 'description stayed after release');
+  }
+  key('Escape');
+  return { centers, help, pauseStable: true, holdInspection: true, modalIsolation: true, nestedClose: true };
 })()
