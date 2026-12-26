@@ -403,7 +403,7 @@ export class BattleUnit {
   public magiaSkill: ParsedArtUnit | null = null;
   public doppelSkill: ParsedArtUnit | null = null;
   public formationSkills: ParsedArtUnit[] = [];
-  public memorias: ParsedArtUnit[] = []; // passive (ABILITY/STARTUP) and active (SKILL)
+  public memorias: ParsedArtUnit[] = []; // ABILITY passives, STARTUP effects and active SKILLs
   public artActs: ActiveArtAct[] = [];
 
   // Enemy boss gimmicks & AI commands
@@ -636,8 +636,7 @@ export class BattleUnit {
   public getPassiveMemorias(): ParsedArtUnit[] {
     return this.getBody().memorias.filter(
       (m) =>
-        m.type === ArtUnitType.MEMORIA &&
-        (m.memoriaType === MemoriaType.ABILITY || m.memoriaType === MemoriaType.STARTUP)
+        m.type === ArtUnitType.MEMORIA && m.memoriaType === MemoriaType.ABILITY
     );
   }
 
@@ -892,7 +891,7 @@ export class BattleUnit {
       }
     };
 
-    // 1. Passive memorias (ABILITY / STARTUP)
+    // 1. ABILITY passives. STARTUP effects are applied as separate, timed ArtActs.
     for (const mem of b.getPassiveMemorias()) {
       if (!mem.enabled) continue;
       for (const art of mem.arts) {

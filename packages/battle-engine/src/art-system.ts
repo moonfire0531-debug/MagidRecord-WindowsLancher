@@ -1150,8 +1150,8 @@ export class ArtSystem {
   public applyInitialArtsForCamp(camp: BattleCamp): void {
     for (const unit of camp.getBodyUnits()) {
       if (!unit.isAlive()) continue;
-      for (const mem of unit.getPassiveMemorias()) {
-        if (!mem.enabled) continue;
+      for (const mem of unit.memorias) {
+        if (!mem.enabled || (mem.memoriaType !== MemoriaType.ABILITY && mem.memoriaType !== MemoriaType.STARTUP)) continue;
         for (const art of mem.arts) {
           if (art.code !== SkillCode.INITIAL) continue;
           if (art.hasExplicitRate && !isCondition1000(art.rate, art.condition, 0, this.prng)) {

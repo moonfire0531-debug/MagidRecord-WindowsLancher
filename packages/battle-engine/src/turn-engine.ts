@@ -32,6 +32,7 @@ import {
   FinishType,
   MAX_CHARGE_COUNT,
   MAX_MP,
+  MemoriaType,
   MIN_MP,
   ResultOption,
   SkillCode,
@@ -190,12 +191,36 @@ export class BattleEngine {
     this.startWave(0);
   }
 
+  /** QbCamp::invokeStartUpMemoria queues skills without charging manual skill costs. */
+  private enqueueStartupSkills(camp: BattleCamp): void {
+    for (const actor of camp.getLivingBodies()) {
+      for (const artUnit of actor.memorias) {
+        if (!artUnit.enabled || artUnit.memoriaType !== MemoriaType.STARTUP) continue;
+        // INITIAL HP/MP was already applied to this unit before the wave started.
+        if (artUnit.arts.every((art) => art.code === SkillCode.INITIAL)) continue;
+        this.ticketManager.enqueue(this.ticketManager.createTicket({
+          ticketType: TicketType.SKILL,
+          category: TicketCategory.SKILL,
+          flags: 0,
+          actor,
+          artUnit,
+        }));
+      }
+    }
+  }
+
   public startWave(waveIndex = 0): string[] {
     this.model.setupWave(waveIndex);
     this.artSystem.applyInitialArtsForCamp(this.model.enemyCamp);
     this.selectedCommands = [];
     this.ticketManager.clearQueue();
     this.ticketManager.clearBackupQueue();
+
+    // Player effects carry over between waves. Only the newly spawned camp
+    // runs its opening skills again. Restoring a save bypasses startWave.
+    if (waveIndex === 0) this.enqueueStartupSkills(this.model.playerCamp);
+    this.enqueueStartupSkills(this.model.enemyCamp);
+    this.ticketManager.analyze((ticket) => this.executeTicket(ticket));
 
     // Update lock-on target to first living enemy
     const firstEnemy = this.targetResolver.resolvePrimaryTarget(this.model.enemyCamp, null);

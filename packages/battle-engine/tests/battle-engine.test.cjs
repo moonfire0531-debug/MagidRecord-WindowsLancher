@@ -803,6 +803,48 @@ test('Multi-part Boss aggregates damage to body and counts killNum === 1 (not sa
   assert.equal(res.killNum, 1, 'Multi-part Boss with 3 satellite cells must count exactly killNum === 1');
 });
 
+test('STARTUP reaches allies once, counts down and survives save/load without replaying', () => {
+  const data = makeMinimalBattle();
+  data.playerList.push({ ...data.playerList[0], pos: 3, leader: false, memoriaList: [711, 712] });
+  data.artList.push(
+    { artId: 711, code: 'BUFF', sub: 'BLAST', target: 'ALL', effect: 150 },
+    { artId: 712, code: 'BUFF', sub: 'ATTACK', target: 'SELF', effect: 200, turn: 1 },
+    { artId: 713, code: 'BUFF', sub: 'DEFENSE', target: 'SELF', effect: 100, turn: 5 },
+    { artId: 714, code: 'INITIAL', sub: 'MP', target: 'SELF', effect: 250 }
+  );
+  data.memoriaList = [
+    { memoriaId: 711, type: 'STARTUP', displayType: 'EXTRA', artList: [711] },
+    { memoriaId: 712, type: 'STARTUP', artList: [712, 714] },
+    { memoriaId: 713, type: 'STARTUP', artList: [713] },
+  ];
+  data.waveList[0].enemyList[0].memoriaList = [713];
+  data.waveList.push(structuredClone(data.waveList[0]));
+  const opening = new BattleEngine(data, { seed: 314 });
+  const ally = opening.model.playerCamp.getUnitByPos(5);
+  const helper = opening.model.playerCamp.getUnitByPos(3);
+  assert.equal(ally.buff[BuffObject.BLAST], 150);
+  assert.equal(helper.buff[BuffObject.BLAST], 150, 'no duplicate passive on the wearer');
+  assert.equal(helper.mp, 500);
+  assert.equal(helper.getAttackPower(), 7200);
+  assert.equal(ally.getAttackPower(), 6000);
+  assert.deepEqual(helper.toShadowSnapshot().statusEffects.map((s) => s.turnsLeft), [null, 1]);
+  assert.equal(opening.model.enemyCamp.units[0].buff[BuffObject.DEFENSE], 100);
+  assert.equal(opening.model.stats.skillNum, 0);
+
+  const restored = BattleEngine.fromSaveSnapshot(JSON.parse(JSON.stringify(opening.serializeSaveSnapshot())));
+  const loaded = restored.model.playerCamp.getUnitByPos(3);
+  assert.deepEqual(loaded.toShadowSnapshot(), helper.toShadowSnapshot());
+  restored.artSystem.executeTurnEnd(loaded.side, () => assert.fail('no DOT expected'));
+  assert.equal(loaded.getAttackPower(), 6000, 'one-turn opening buff expired');
+  restored.startWave(1);
+  assert.equal(loaded.buff[BuffObject.BLAST], 150);
+  assert.equal(loaded.getAttackPower(), 6000);
+  assert.equal(loaded.mp, 500);
+  assert.equal(loaded.artActs.length, 1);
+  assert.equal(restored.model.enemyCamp.units[0].buff[BuffObject.DEFENSE], 100, 'fresh enemies trigger STARTUP');
+  assert.equal(restored.model.stats.skillNum, 0);
+});
+
 test('A ready cleanse needs a removable ailment and never takes its target from the enemy lock', () => {
   const data = makeMinimalBattle();
   data.playerList.push({ ...data.playerList[0], leader: false, pos: 7 });
