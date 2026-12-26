@@ -249,6 +249,7 @@
       // Shadow presentation state keyed by unit uniqueId
       this.shadowByUid = new Map();
       this.actingUid = null;
+      this.turnView = null;
       this.hitUids = new Set();
       this.playedStoryIds = new Set();
 
@@ -1181,11 +1182,17 @@
       return null;
     }
 
+    _visibleEnemyCamp() {
+      // The engine replaces enemyCamp as soon as the last enemy dies.
+      // Keep rendering the original wave until its last hit is presented.
+      return this.turnView?.enemyCamp || this.engine.model.enemyCamp;
+    }
+
     _findUnitByUniqueId(uniqueId) {
       if (!this.engine) return null;
       return (
         this.engine.model.playerCamp.getUnitById(uniqueId) ||
-        this.engine.model.enemyCamp.getUnitById(uniqueId) ||
+        this._visibleEnemyCamp().getUnitById(uniqueId) ||
         null
       );
     }
@@ -3303,12 +3310,13 @@
       this.lastVoiceNumByUid.clear();
       this._cancelConnectDrag();
       this._cancelHold();
+      this.turnView = null;
       this._lastAttackPlayerUid = 0;
       this._hideTooltip();
       this._hideTipsOverlay();
       this._hideActionCutin();
       if (this.rootEl) {
-        this.rootEl.classList.remove('modal-only-mode', 'is-connect-dragging');
+        this.rootEl.classList.remove('modal-only-mode', 'is-connect-dragging', 'is-playing-turn');
       }
       this.mirrorState = null;
       this.autoEnabled = false;
@@ -3478,7 +3486,7 @@
     _renderAll() {
       if (!this.engine) return;
       const tex = getUiTex();
-      const st = this.engine.getBattleState();
+      const st = this.turnView?.state || this.engine.getBattleState();
       const scenario = this.engine.model.rawInput.scenario || {};
       const titleText =
         [scenario.title, scenario.titleExtend].filter(Boolean).map((s) => this._t(s)).join(' · ') ||
@@ -3488,7 +3496,7 @@
       if (this.els.waveVal) {
         this._renderPlateValue(this.els.waveVal, st.waveIndex + 1, st.totalWaves);
       }
-      const displayTurn = Math.min(99, st.totalTurn + (this.isAnimating ? 0 : 1));
+      const displayTurn = Math.min(99, st.totalTurn + (this.engine.isFinished() && !this.turnView ? 0 : 1));
       const limitTurn = Number(this.engine.model.limitTurn) || 0;
       if (this.els.turnVal) {
         this._renderPlateValue(this.els.turnVal, displayTurn, limitTurn);
@@ -3645,13 +3653,13 @@
     _renderSelectedQueue() {
       const el = this.els && this.els.selectedQueue;
       if (!el || !this.engine) return;
-      const selected = this.engine.getSelectedCommands();
-      if (!selected.length || this.stageMode !== 'sd') {
+      const selected = this.turnView?.state.selectedCommands || this.engine.getSelectedCommands();
+      if (!selected.length || this.stageMode !== 'sd' || this.turnView?.queueDone) {
         el.classList.add('hidden');
         el.innerHTML = '';
         return;
       }
-      const hand = this.engine.getHand();
+      const hand = this.turnView?.state.hand || this.engine.getHand();
       const camp = this.engine.model.playerCamp;
       const first = selected[0];
       // Only an Accele opener sets TicketManager.isFirstAccele.
@@ -3670,16 +3678,17 @@
         return (
           `<button type="button" class="battle-sq-disc" data-sel-idx="${i}" aria-label="取消第 ${i + 1} 个行动盘">` +
           `<span class="battle-sq-layers">${layers}</span>` +
-          (accele && i ? '<span class="battle-sq-bonus-tag">Magia提升</span>' : '') +
+          (accele && i ? `<img class="battle-sq-bonus-tag" src="${getUiTex().uiSpriteUrl('plate_damage_up.png')}" alt="Magia提升" />` : '') +
           (i ? `<img class="battle-sq-arrow" src="${getUiTex().uiSpriteUrl('ui_cm_yaji.png')}" alt="" draggable="false" />` : '') +
           '</button>'
         );
       }).join('');
       el.innerHTML =
         `<div class="battle-sq-row">${items}</div>` +
-        (accele ? '<div class="battle-sq-banner">所有行动盘Magia获得量提升中</div>' : '');
+        (accele ? `<img class="battle-sq-banner" src="${getUiTex().uiSpriteUrl('plate_first_mp_bonus.png')}" alt="所有行动盘Magia获得量提升中" />` : '');
       el.classList.remove('hidden');
 
+      this._markPlayedCommands();
       el.querySelectorAll('.battle-sq-disc').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (!this._canChooseAction() || this.connectDrag) return;
@@ -3688,6 +3697,18 @@
             this._renderAll();
           }
         });
+      });
+    }
+
+    _markPlayedCommands() {
+      const queue = this.els.selectedQueue;
+      if (!queue || !this.turnView) return;
+      if (this.turnView.queueDone) queue.classList.add('hidden');
+      const current = this.turnView.currentEntry;
+      queue.querySelectorAll('.battle-sq-disc').forEach((btn, idx) => {
+        btn.disabled = true;
+        btn.classList.toggle('is-spent', idx < current);
+        btn.classList.toggle('is-current', idx === current);
       });
     }
 
@@ -3709,7 +3730,7 @@
         if (el) el.classList.add('hidden');
         return;
       }
-      const boss = this.engine.model.enemyCamp
+      const boss = this._visibleEnemyCamp()
         .getBodyUnits()
         .find((u) => {
           const snap = this.shadowByUid.get(u.uniqueId) || u.toShadowSnapshot();
@@ -3729,7 +3750,7 @@
           : 0;
       const hasMp = snap.maxMp > 0 && (boss.magiaSkill || boss.doppelSkill);
       const statusIcons = this._collectUnitStatusIconIds(boss, snap).slice(0, 7);
-      const hasSelected = this.engine.getSelectedCommands().length > 0;
+      const hasSelected = !this.els.selectedQueue.classList.contains('hidden');
       el.classList.toggle('shifted', hasSelected);
       el.innerHTML =
         '<div class="battle-boss-bar-inner">' +
@@ -3813,9 +3834,9 @@
       const tex = getUiTex();
       hudLayer.innerHTML = '';
 
-      const lockedPos = this.engine.getLockedTargetPos();
-      const selected = this.engine.getSelectedCommands();
-      const hand = this.engine.getHand();
+      const lockedPos = this.turnView ? null : this.engine.getLockedTargetPos();
+      const selected = this.turnView ? [] : this.engine.getSelectedCommands();
+      const hand = this.turnView?.state.hand || this.engine.getHand();
       const activePlayerPosSet = new Set();
       for (const cmd of selected) {
         if (cmd.kind === 'DISC') {
@@ -4010,7 +4031,7 @@
         }
       };
 
-      renderCampUnits(this.engine.model.enemyCamp, 'enemy');
+      renderCampUnits(this._visibleEnemyCamp(), 'enemy');
       renderCampUnits(this.engine.model.playerCamp, 'player');
 
       this.diagnostics.enemyCount = livingEnemy;
@@ -4024,8 +4045,8 @@
       if (!grid || !this.engine) return;
       grid.innerHTML = '';
 
-      const enemyCamp = this.engine.model.enemyCamp;
-      const lockedPos = this.engine.getLockedTargetPos();
+      const enemyCamp = this._visibleEnemyCamp();
+      const lockedPos = this.turnView ? null : this.engine.getLockedTargetPos();
       const bodies = enemyCamp.getBodyUnits();
       const occupiedPositions = new Set();
 
@@ -4413,7 +4434,8 @@
             .filter((u) => u.canCastMagia() || u.canCastDoppel(this.engine.model.consumeDoppelMp || 1500))
             .length
       );
-      this.els.commitBtn.classList.toggle('hidden', !(selected.length > 0 && selected.length < 3 && selected.length >= maxSelectable));
+      this.els.commitBtn.textContent = maxSelectable ? '执行回合' : '跳过行动';
+      this.els.commitBtn.classList.toggle('hidden', selected.length >= 3 || selected.length < maxSelectable);
 
       const isSd = this.stageMode === 'sd';
 
@@ -4904,6 +4926,7 @@
       if (!this._canChooseAction()) return [];
       const seq = this.sessionSeq;
       const keepSkillsOpen = this.stageMode === 'sd' && this.skillDrawerOpen;
+      const before = this._captureTurnView();
       const tickets = this.engine.castActiveSkill(
         casterPos,
         skillIndex,
@@ -4911,27 +4934,12 @@
       );
       if (!tickets || tickets.length === 0) return [];
 
-      this.closeSkillDrawer();
-      this.isAnimating = true;
-      this.diagnostics.isAnimating = true;
+      this._beginPlayback(before);
       this._playSeSafe('1004');
       await this._playTickets(tickets, seq);
       if (seq !== this.sessionSeq) return tickets;
-
-      this._syncShadowsFromLiveModel();
-      this.isAnimating = false;
-      this.diagnostics.isAnimating = false;
-      if (keepSkillsOpen && !this.engine.isFinished() && !this.autoEnabled) {
-        this.deckMode = 'skill';
-        this.skillDrawerOpen = true;
-      }
-      this._renderAll();
-
-      if (this.engine.isFinished()) {
-        await this._handleBattleFinished(seq);
-      } else if (this.autoEnabled && !this.pauseModalOpen) {
-        void this._runAutoLoop();
-      }
+      await this._finishPlayback(seq, keepSkillsOpen);
+      if (seq === this.sessionSeq && this.autoEnabled) void this._runAutoLoop();
       return tickets;
     }
 
@@ -4986,16 +4994,33 @@
     // Turn Execution & Compute-First Animate-Later Playback
     // =========================================================================
 
-    async _commitManualTurn() {
-      if (!this._canChooseAction() || !this.engine.getSelectedCommands().length) return;
-      const seq = this.sessionSeq;
+    _captureTurnView() {
+      return {
+        state: this.engine.getBattleState(),
+        enemyCamp: this.engine.model.enemyCamp,
+        currentEntry: -1,
+        queueDone: false,
+      };
+    }
+
+    _beginPlayback(view) {
+      this._cancelHold();
+      this._cancelConnectDrag();
+      this.turnView = view;
       this.closeSkillDrawer();
       this.isAnimating = true;
       this.diagnostics.isAnimating = true;
+      this.rootEl.classList.add('is-playing-turn');
+      this._markPlayedCommands();
+    }
 
-      const waveBefore = this.engine.model.currentWaveIndex;
+    async _commitManualTurn() {
+      if (!this._canChooseAction()) return;
+      if (!this.engine.getSelectedCommands().length && this.els.commitBtn.classList.contains('hidden')) return;
+      const seq = this.sessionSeq;
+      this._beginPlayback(this._captureTurnView());
       const reports = this.engine.commitPlayerActions();
-      await this._playTurnReports(reports, waveBefore, seq);
+      await this._playTurnReports(reports, seq);
       if (this.sessionSeq === seq && this.autoEnabled) void this._runAutoLoop();
     }
 
@@ -5018,12 +5043,21 @@
         while (this.active && this.autoEnabled && this.engine && !this.engine.isFinished() &&
                !this.isAnimating && !this.isSettling && !this.pauseModalOpen && !this.unitDetailOpen &&
                !this.subModalKind && seq === this.sessionSeq) {
-          this.closeSkillDrawer();
-          this.isAnimating = true;
-          this.diagnostics.isAnimating = true;
-          const waveBefore = this.engine.model.currentWaveIndex;
-          const reports = this.engine.stepAutoTurn(this._autoOptionsForWave());
-          await this._playTurnReports(reports, waveBefore, seq);
+          const view = this._captureTurnView();
+          this._beginPlayback(view);
+          const skills = this.engine.prepareAutoTurn(this._autoOptionsForWave());
+          view.state.selectedCommands = [];
+          this._renderSelectedQueue();
+          if (skills.length) await this._playTickets(skills, seq);
+          if (seq !== this.sessionSeq || !this.engine) return;
+          if (this.engine.isFinished() || this.engine.model.currentWaveIndex !== view.state.waveIndex) {
+            await this._finishPlayback(seq);
+          } else {
+            // A DRAW skill can replace all five discs before Auto commits.
+            view.state = this.engine.getBattleState();
+            this._renderSelectedQueue();
+            await this._playTurnReports(this.engine.commitPlayerActions(), seq);
+          }
           if (seq !== this.sessionSeq || !this.active || !this.engine || this.engine.isFinished()) break;
           await this._sleep(140);
         }
@@ -5032,11 +5066,16 @@
       }
     }
 
-    async _playTurnReports(reports, waveBefore, seq) {
+    async _playTurnReports(reports, seq) {
       if (!this.engine || seq !== this.sessionSeq) return;
 
       for (const report of reports || []) {
         if (seq !== this.sessionSeq) return;
+
+        if (report.side === getBattleApi().CampSide.ENEMY) {
+          this.turnView.queueDone = true;
+          this._markPlayedCommands();
+        }
 
         // 1. Combo Banner (Puella / Accele / Blast / Charge + SE 52 -> 2008)
         if (report.combo && (report.combo.sameColor !== 'NONE' || report.combo.isPuella)) {
@@ -5077,49 +5116,49 @@
           if (seq !== this.sessionSeq) return;
         }
 
-        // 5. Wave transition if wave cleared and battle continues
-        if (report.waveCleared && !report.battleFinished) {
-          const nextWave = this.engine.model.currentWaveIndex;
-          if (nextWave !== waveBefore) {
-            const totalW = this.engine.model.waves.length;
-            const waveLabel = nextWave === totalW - 1 ? 'FINAL WAVE' : `WAVE ${nextWave + 1} / ${totalW}`;
-            this._showBanner(waveLabel, nextWave === totalW - 1 ? 'combo-PUELLA' : '', 820);
-            this._playSeSafe('1005');
-            if (this.armatureRenderer && typeof this.armatureRenderer.triggerWaveScroll === 'function') {
-              this.armatureRenderer.triggerWaveScroll(440, 0.48);
-            }
-            this._syncShadowsFromLiveModel();
-            await this._resolveCurrentWaveAssets();
-            if (seq !== this.sessionSeq) return;
-            this._playBgmForCurrentWave();
-            this._renderAll();
-            await this._sleep(360);
-            const waveObj = this.engine.model.waves[nextWave];
-            if (waveObj && waveObj.storyId && this.mode !== 'replay') {
-              await this._playMidBattleStories([waveObj.storyId], seq);
-              if (seq !== this.sessionSeq) return;
-            }
-          }
-        }
       }
+      await this._finishPlayback(seq);
+    }
 
+    async _finishPlayback(seq, keepSkillsOpen = false) {
       if (seq !== this.sessionSeq || !this.engine) return;
-      this._syncShadowsFromLiveModel();
+      const nextWave = this.engine.model.currentWaveIndex;
+      const waveChanged = nextWave !== this.turnView.state.waveIndex;
       this.actingUid = null;
       this.hitUids.clear();
+      this.turnView = null;
       this.deckMode = 'deck';
+      this._syncShadowsFromLiveModel();
+      if (waveChanged && !this.engine.isFinished()) {
+        const total = this.engine.model.waves.length;
+        const final = nextWave === total - 1;
+        this._playSeSafe('1005');
+        this._showBanner(final ? 'FINAL WAVE' : `WAVE ${nextWave + 1} / ${total}`, final ? 'combo-PUELLA' : '', 820);
+        this.armatureRenderer?.triggerWaveScroll(440, 0.48);
+        await this._resolveCurrentWaveAssets();
+        if (seq !== this.sessionSeq) return;
+        this._playBgmForCurrentWave();
+        this._renderAll();
+        await this._sleep(360);
+        if (seq !== this.sessionSeq) return;
+        const wave = this.engine.model.waves[nextWave];
+        if (wave?.storyId && this.mode !== 'replay') {
+          await this._playMidBattleStories([wave.storyId], seq);
+          if (seq !== this.sessionSeq) return;
+        }
+      }
       this.isAnimating = false;
       this.diagnostics.isAnimating = false;
-
-      // Persist start.json checkpoint at the end of every non-terminal turn
       if (!this.engine.isFinished()) {
+        if (keepSkillsOpen && !waveChanged && !this.autoEnabled) {
+          this.deckMode = 'skill';
+          this.skillDrawerOpen = true;
+        }
+        this.rootEl.classList.remove('is-playing-turn');
         this._persistStartSave();
       }
       this._renderAll();
-
-      if (this.engine.isFinished()) {
-        await this._handleBattleFinished(seq);
-      }
+      if (this.engine.isFinished()) await this._handleBattleFinished(seq);
     }
 
     async _playTickets(tickets, seq) {
@@ -5133,6 +5172,11 @@
         this.diagnostics.ticketsPlayed += 1;
         const ar = ticket.actionResult;
 
+        if (this.turnView && ar?.actorSide === api.CampSide.PLAYER &&
+            (ticket.flags & api.TicketFlag.IS_COMMAND_ENTRY)) {
+          this.turnView.currentEntry = ar.entryId;
+          this._markPlayedCommands();
+        }
         this._applySnapshotsToShadow(ticket.beforeSnapshots);
         this.actingUid = ar && ar.actorUniqueId > 0 ? ar.actorUniqueId : null;
         this.hitUids.clear();
@@ -5399,6 +5443,11 @@
         }
 
         this.activeTicketPlayback = null;
+        if (this.turnView && ar?.actorSide === api.CampSide.PLAYER && Number.isFinite(ar.chargeCountAfter)) {
+          this.turnView.state.playerChargeCount = ar.chargeCountAfter;
+          this._renderChargeWidget(ar.chargeCountAfter);
+        }
+        this._renderBossHpBar();
         this._renderBattlefield();
         await this._sleep(100);
         this._clearFxSvg();
@@ -6222,7 +6271,11 @@
         const continued = await this._runPaidContinueFlow(seq);
         if (seq !== this.sessionSeq) return;
         if (continued) {
+          this.rootEl.classList.remove('is-playing-turn');
           this._syncShadowsFromLiveModel();
+          if (this.armatureRenderer) {
+            for (const av of this.armatureRenderer.avatars.values()) this._restoreAvatarIdle(av.uniqueId);
+          }
           this._persistStartSave();
           this._renderAll();
           if (this.autoEnabled) void this._runAutoLoop();

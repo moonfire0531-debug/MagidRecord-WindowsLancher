@@ -3831,41 +3831,26 @@ body.battle-active #desktopBar .controls input {
   top: 6px;
   left: 22px;
   width: 56px;
-  font-size: 9px;
-  line-height: 16px;
-  font-weight: 700;
-  color: white;
-  background: linear-gradient(#c831fa, #8611c5);
-  clip-path: polygon(0 50%, 7px 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 7px 100%);
 }
 
 .battle-sq-banner {
-  position: relative;
-  isolation: isolate;
-  width: 278px;
-  margin: -2px auto 0;
-  font-size: 13px;
-  line-height: 36px;
-  text-align: center;
-  font-weight: 700;
-  color: #13a5cf;
-  background: linear-gradient(to right, transparent, #633736bd 10% 90%, transparent);
-  --edge: polygon(0 50%, 12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%);
+  display: block;
+  width: 238px;
+  margin: -3px auto 0;
 }
 
-.battle-sq-banner::before, .battle-sq-banner::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 3px 25px;
-  clip-path: var(--edge);
-  background: #d8b669;
+.is-playing-turn .battle-bottom-deck,
+.is-playing-turn .battle-skill-drawer {
+  visibility: hidden;
 }
 
-.battle-sq-banner::after {
-  inset: 5px 27px;
-  background: linear-gradient(white, #fff8e3);
+.battle-stage-layer .battle-sq-disc:disabled {
+  opacity: 1;
+  pointer-events: none;
+  cursor: default;
 }
+.battle-stage-layer .battle-sq-disc.is-spent { opacity: 0; }
+.battle-sq-disc.is-current .battle-sq-arrow { visibility: hidden; }
 
 /* Large Boss Top Wide HP/MP Gauge (`boss_hp_bg.png`) */
 .battle-boss-hp-bar {
