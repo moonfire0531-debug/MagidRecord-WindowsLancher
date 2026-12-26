@@ -46,8 +46,10 @@
       this.imageCache = new Map();
       // 3-layer parallax labyrinth background (`_f` far sky, `_n` near props, `_g` ground floor)
       this.bgLayers = { far: null, near: null, ground: null };
+      this.backgroundVersion = 0;
       this.bgScrollX = 0;
       this.bgScrollTween = null;
+      this.effectFrame = 0;
       // Official `magicsqbase.png` formation floor decal & `unit_marker0.plist` (red/blue/green reticles)
       this.magicSqImg = null;
       this.magicSqCells = new Map();
@@ -163,13 +165,29 @@
      * Loads 3-layer parallax labyrinth background (`_f` far sky, `_n` near midground, `_g` ground floor).
      */
     async setBackgroundLayers(layers) {
+      const version = ++this.backgroundVersion;
       const l = layers || {};
       const [far, near, ground] = await Promise.all([
         this._loadImageCached(l.far || null),
         this._loadImageCached(l.near || null),
         this._loadImageCached(l.ground || null),
       ]);
-      this.bgLayers = { far, near, ground };
+      if (version === this.backgroundVersion) this.bgLayers = { far, near, ground };
+    }
+
+    resetBattlefield() {
+      // A wave scroll is local to one battle. Reject pending image loads
+      // from a previous scene even when a new scene uses the same field.
+      this.backgroundVersion += 1;
+      this.bgLayers = { far: null, near: null, ground: null };
+      this.bgScrollX = 0;
+      this.bgScrollTween = null;
+      this.effectFrame = 0;
+      this.lockedTargetPos = null;
+      this.connectEligiblePosSet.clear();
+      this.connectHoverPos = null;
+      this.selectedActorPosSet.clear();
+      this.clearAvatars();
     }
 
     /**
@@ -708,6 +726,7 @@
       if (!Number.isFinite(dtSec) || dtSec <= 0) return;
       const core = root.MagiaArmatureCore;
 
+      this.effectFrame += dtSec * 60;
       if (this.formationAlpha > 0 && this.formationAlpha < 1) {
         this.formationAlpha = Math.min(1, this.formationAlpha + dtSec / .55);
       }
@@ -1062,15 +1081,15 @@
     }
 
     _drawGroundMarker(ctx, worldX, worldY, ringImg, glowImg, radius, pulseAmp, rotSpeed, fallbackColor) {
-      const pulse = 1.0 + Math.sin(this.framesRendered * 0.12) * pulseAmp;
-      const angle = this.framesRendered * rotSpeed;
+      const pulse = 1.0 + Math.sin(this.effectFrame * 0.12) * pulseAmp;
+      const angle = this.effectFrame * rotSpeed;
       ctx.save();
       ctx.translate(worldX, -worldY);
       ctx.scale(1, 0.42);
       if (glowImg && glowImg.naturalWidth > 0) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.72 + Math.sin(this.framesRendered * 0.14) * 0.18;
+        ctx.globalAlpha = 0.72 + Math.sin(this.effectFrame * 0.14) * 0.18;
         const gSize = radius * 1.95 * pulse;
         ctx.drawImage(glowImg, -gSize / 2, -gSize / 2, gSize, gSize);
         ctx.restore();

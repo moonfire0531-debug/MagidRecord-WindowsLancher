@@ -2509,21 +2509,37 @@
     // =========================================================================
 
     _showTipsOverlay(tips) {
-      const el = this.els && this.els.tipsOverlay;
-      if (!el || !tips || (!tips.title && !tips.text)) return;
+      const el = this.els?.tipsOverlay;
+      if (!el || (!this.isOpening && !tips)) return;
       const tex = getUiTex();
-      const title = this._t(String(tips.title || 'Tips'));
-      const rawText = String(tips.text || '').replace(/@/g, '\n');
-      const textHtml = escapeHtml(this._t(rawText)).replace(/\n/g, '<br/>');
-      el.style.backgroundImage = `url("${tex.tipsBgUrl()}")`;
+      const title = this._t(String(tips?.title || ''));
+      const message = this._t(String(tips?.text || '')).replace(/@/g, '\n');
+      el.style.backgroundImage = `url("${tex.uiSpriteUrl('tips_bg.png')}")`;
       el.innerHTML =
-        '<div class="battle-tips-card">' +
-        `  <div class="battle-tips-badge">TIPS · ${escapeHtml(title)}</div>` +
-        `  <div class="battle-tips-text">${textHtml}</div>` +
-        '</div>' +
-        '<div class="battle-tips-loading">NOW LOADING...</div>';
+        (title || message ?
+          `<div class="battle-tips-card" style="background-image:url('${tex.uiSpriteUrl('tips_window.png')}')">` +
+          `<div class="battle-tips-title">${escapeHtml(title)}</div>` +
+          `<div class="battle-tips-text">${escapeHtml(message)}</div></div>` : '') +
+        `<span class="battle-tips-loading" role="status" aria-label="数据加载中" style="background-image:url('${tex.uiSpriteUrl('loading_icon.png')}')"></span>` +
+        `<span class="battle-tips-runner" aria-hidden="true" style="background-image:url('${tex.uiSpriteUrl('loading_char.png')}')"></span>`;
       el.classList.remove('hidden');
-      this._setActive(true);
+    }
+
+    async _preloadSessionHud() {
+      // Pointer movement must never wait on a network fetch or a PNG decode.
+      // Keep the small set of party-specific icons alive for this session.
+      const tex = getUiTex();
+      const icons = new Set([tex.uiSpriteUrl('ui_connect_bg.png')]);
+      for (const unit of this.engine.model.playerCamp.getBodyUnits()) {
+        if (unit.connectSkill) icons.add(tex.skillIconUrl(unit.connectSkill.icon));
+        for (const skill of unit.getActiveMemorias()) icons.add(tex.skillIconUrl(skill.icon));
+      }
+      this.hudImages = Array.from(icons, (src) => {
+        const image = new Image();
+        image.src = src;
+        return image;
+      });
+      await Promise.all(this.hudImages.map((image) => image.decode().catch(() => {})));
     }
 
     _hideTipsOverlay() {
@@ -3278,7 +3294,12 @@
         this._persistStartSave();
       }
       this._showTipsOverlay(tips);
-      await Promise.all([this._ensureI18nLoaded(), this._resolveCurrentWaveAssets(), this.hudEffects?.preload()]);
+      await Promise.all([
+        this._ensureI18nLoaded(),
+        this._resolveCurrentWaveAssets(),
+        this.hudEffects?.preload(),
+        this._preloadSessionHud(),
+      ]);
       if (seq !== this.sessionSeq) return;
 
       this._playBgmForCurrentWave();
@@ -3339,6 +3360,7 @@
 
     _teardownBattle(hideLayer) {
       this.isOpening = false;
+      this.hudImages = [];
       this.sessionSeq += 1;
       this._clearPendingTimers();
       this._stopStageLoop();
@@ -3379,12 +3401,10 @@
       if (this.battleClock) {
         this.battleClock.reset();
       }
-      if (this.armatureRenderer) {
-        this.armatureRenderer.connectEligiblePosSet.clear();
-        this.armatureRenderer.connectHoverPos = null;
-        this.armatureRenderer.selectedActorPosSet.clear();
-        this.armatureRenderer.clearAvatars();
-      }
+      this.armatureRenderer?.resetBattlefield();
+      this.bgUrl = null;
+      this.bgLayers = null;
+      this.els.bgImg.classList.add('hidden');
       this.sdLoadedUids.clear();
       this.sdFallbackUids.clear();
       this.diagnostics.autoEnabled = false;
@@ -3454,6 +3474,7 @@
 
     async _resolveCurrentWaveAssets() {
       if (!this.engine) return;
+      const seq = this.sessionSeq;
       const wave = this.engine.model.waves[this.engine.model.currentWaveIndex];
       const fieldId = wave && wave.field ? String(wave.field) : '';
       const tokens = [];
@@ -3475,6 +3496,7 @@
         const res = await fetch(`/_battle/api/resolve-assets?${qp.toString()}`, { cache: 'no-store' });
         if (res.ok) {
           const json = await res.json();
+          if (seq !== this.sessionSeq) return;
           this.bgUrl = json.bgUrl || null;
           this.bgLayers =
             json.bgLayers && typeof json.bgLayers === 'object'
@@ -3487,17 +3509,20 @@
           }
         }
       } catch {
+        if (seq !== this.sessionSeq) return;
         this.bgUrl = null;
         this.bgLayers = { far: null, near: null, ground: null };
       }
 
+      if (seq !== this.sessionSeq) return;
       if (this.armatureRenderer && typeof this.armatureRenderer.setBackgroundLayers === 'function') {
         await this.armatureRenderer.setBackgroundLayers(this.bgLayers);
       }
+      if (seq !== this.sessionSeq) return;
       this._syncBgImgVisibility();
 
       // Load real SD mini armatures in parallel for Stage 2A
-      await this._loadSdAvatarsForWave(this.sessionSeq);
+      await this._loadSdAvatarsForWave(seq);
     }
 
     // =========================================================================

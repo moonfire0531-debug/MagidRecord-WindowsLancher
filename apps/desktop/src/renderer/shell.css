@@ -2793,62 +2793,83 @@ body.battle-active #desktopBar .controls input {
   color: #fff2c2;
 }
 
-/* Pre-battle Tips Loading Overlay */
+/* package/loading/loading_relative.json on the 1024×576 logical stage. */
 .battle-tips-overlay {
   position: absolute;
   inset: 0;
   z-index: 36;
-  background: radial-gradient(ellipse at 50% 40%, #1c2046 0%, #0d1026 70%, #070815 100%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 28px 40px 36px;
+  overflow: hidden;
+  background: #04070f center / 1024px 768px no-repeat;
   pointer-events: auto;
 }
 
-.battle-tips-overlay.hidden {
-  display: none;
-}
+.battle-tips-overlay.hidden { display: none; }
 
 .battle-tips-card {
-  width: 720px;
-  max-width: 92%;
-  padding: 16px 26px;
-  border-radius: 12px;
-  background: linear-gradient(180deg, #fdf9f0 0%, #f1e6d2 100%);
-  border: 2.5px solid #d4a652;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
-  color: #4b2d3c;
+  position: absolute;
+  left: 116px;
+  top: 110px;
+  width: 792px;
+  height: 356px;
+  background-size: 100% 100%;
   text-align: center;
+  font-weight: 600;
+  text-shadow: 0 1px 3px black;
 }
 
-.battle-tips-badge {
-  display: inline-block;
-  padding: 2px 14px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #e55895 0%, #c1326f 100%);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 800;
-  margin-bottom: 8px;
+.battle-tips-title {
+  position: absolute;
+  inset: 104px 24px auto;
+  color: #e5bc55;
+  font-size: 30px;
+  line-height: 63px;
 }
 
 .battle-tips-text {
-  font-size: 14px;
-  line-height: 1.65;
-  font-weight: 600;
-  color: #4a313a;
+  position: absolute;
+  inset: 184px 26px 32px;
+  color: white;
+  white-space: pre-line;
+  font-size: 23px;
+  line-height: 38px;
+  display: grid;
+  align-content: center;
+}
+
+.battle-tips-loading, .battle-tips-runner {
+  position: absolute;
+  background-size: 200% 400%;
+  background-repeat: no-repeat;
+  animation: battleLoadingFrames .67s steps(1, end) infinite;
 }
 
 .battle-tips-loading {
-  margin-top: 10px;
-  font-size: 11px;
-  color: #c8d2ff;
-  letter-spacing: 2px;
+  width: 271px;
+  height: 70px;
+  bottom: 9px;
+  right: 142px;
+  opacity: .7;
 }
 
-/* Right-Side Attacker Action Cut-in Stripe & Flying Chest Drop */
+.battle-tips-runner {
+  width: 128px;
+  height: 64px;
+  bottom: 12px;
+  right: 18px;
+  animation-duration: .5s;
+}
+
+@keyframes battleLoadingFrames {
+  0%    { background-position:   0   0; }
+  12.5% { background-position: 100%  0; }
+  25%   { background-position:   0  33.333%; }
+  37.5% { background-position: 100% 33.333%; }
+  50%   { background-position:   0  66.667%; }
+  62.5% { background-position: 100% 66.667%; }
+  75%   { background-position:   0  100%; }
+  87.5% { background-position: 100% 100%; }
+}
+
 .battle-stage-layer.is-start-banner :is(.battle-tex-wave, .battle-tex-turn, .battle-tex-chest),
 .battle-stage-layer.is-entering-wave :is(.battle-sd-hud-layer, .battle-boss-hp-bar) {
   visibility: hidden;
@@ -3588,7 +3609,7 @@ body.battle-active #desktopBar .controls input {
   background: transparent;
   border: none;
   pointer-events: none;
-  z-index: 18;
+  z-index: 22;
 }
 
 .battle-stage-layer.mode-sd .battle-top-left,
@@ -4290,7 +4311,7 @@ body.battle-active #desktopBar .controls input {
 }
 .battle-odisc-donor-face { position: absolute; left: -6px; bottom: -8px; width: 59px; }
 .battle-odisc-donor-align { position: absolute; left: -8px; bottom: 0; width: 20px; }
-.battle-connect-ghost .battle-odisc-arrow, .is-drag-source .battle-odisc-arrow { display: none; }
+.is-connect-dragging .battle-odisc-arrow { display: none; }
 
 /* Official Bottom-Anchored Android Skill Strip (`v6_14_attack_cutin.png`) */
 .battle-stage-layer.mode-sd .battle-skill-drawer {
@@ -4541,7 +4562,9 @@ body.battle-active #desktopBar .controls input {
 .battle-connect-info-bg {
   position: absolute;
   inset: 0;
-  opacity: 0.9;
+  width: 364px;
+  height: 162px;
+  opacity: .95;
 }
 
 .battle-connect-info-hdr {
@@ -5401,9 +5424,4 @@ body.battle-active #desktopBar .controls input {
   font-weight: 900;
   letter-spacing: 0.5px;
   margin-right: 2px;
-}
-
-.battle-tips-overlay {
-  background-size: cover;
-  background-position: center;
 }

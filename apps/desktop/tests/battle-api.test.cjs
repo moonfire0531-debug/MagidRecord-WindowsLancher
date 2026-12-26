@@ -478,6 +478,18 @@ test('Phase 0 Android battle UI atlases, rotated-frame un-rotation, skill-icon, 
     assert.equal(r.body.readUInt32BE(0), 0x89504e47, `${frame} must be a valid PNG`);
   }
 
+  for (const [name, width, height] of [
+    ['tips_bg.png', 1024, 768],
+    ['tips_window.png', 791, 356],
+    ['loading_icon.png', 542, 283],
+    ['loading_char.png', 256, 256],
+    ['ui_connect_bg.png', 364, 162],
+  ]) {
+    const hit = api.handle('/_battle/api/ui-sprite', new URLSearchParams({ frame: name }));
+    assert.equal(hit.status, 200, name);
+    assert.deepEqual([hit.body.readUInt32BE(16), hit.body.readUInt32BE(20)], [width, height], name);
+  }
+
   // 2. Rotated plist frame (`qb_help_06.png`, declared 600x376 rotated=true) is un-rotated upright to 600x376
   const help06 = api.handle('/_battle/api/ui-sprite', new URLSearchParams('frame=qb_help_06.png'));
   assert.ok(help06 && help06.status === 200);

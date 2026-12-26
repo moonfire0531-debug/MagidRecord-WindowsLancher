@@ -224,6 +224,13 @@ interface QuestAtlasSource {
  * so localized Simplified Chinese textures win whenever both exist.
  */
 const QUEST_UI_ATLASES: readonly QuestAtlasSource[] = [
+  // The loading screen uses two frames from a single sheet. The APK
+  // plist matches the Tips banner and its 1024-wide battlefield background.
+  {
+    key: 'loading_tips',
+    plistPath: 'package/loading/tips.plist',
+    pngPath: 'package/loading/tips.png',
+  },
   // CN ZipVfs overrides & scene/quest exclusive sheets
   {
     key: 'quest_image1',
@@ -1440,6 +1447,9 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       `package/quest/${clean}`,
       `package/quest/qb_menu_top/${clean}`,
     ];
+    if (clean === 'loading_icon.png' || clean === 'loading_char.png') {
+      directCandidates.push(`package/loading/${clean}`);
+    }
     for (const rel of directCandidates) {
       const direct = resolver.readNativeResource(rel);
       if (direct) {
