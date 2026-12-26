@@ -747,6 +747,26 @@ test('Skill RESURRECT does NOT restore consumed one-time passives, while applyPa
 // ---------------------------------------------------------------------------
 // 12. Multi-part Boss posBody aggregation & killNum === 1
 // ---------------------------------------------------------------------------
+test('Blast follows the visible rows and columns of 1020041 on either side', () => {
+  const input = makeMinimalBattle();
+  const wave = input.waveList[0];
+  wave.enemyList = [2, 3, 4, 5, 6, 8].map((pos) => ({
+    ...wave.enemyList[0], enemyKey: 'enemy-' + pos, pos,
+  }));
+  const eng = new BattleEngine(input, { seed: 41 });
+  const camp = eng.model.enemyCamp;
+  const cells = (type, pos) => eng.targetResolver.getNormalAttackCells(type, camp.getUnitByPos(pos), camp)
+    .map((u) => u.pos).sort((a, b) => a - b);
+  assert.equal(eng.getLockedTargetPos(), 2);
+  assert.deepEqual(cells(DiscType.BLAST_HORIZONTAL, 2), [2, 5, 8]);
+  assert.deepEqual(cells(DiscType.BLAST_VERTICAL, 2), [2, 3]);
+  assert.deepEqual(cells(DiscType.BLAST_VERTICAL, 4), [4, 5, 6]);
+  assert.deepEqual(cells(DiscType.BLAST_SLASH, 5), [5]);
+  assert.deepEqual(cells(DiscType.BLAST_BACKSLASH, 5), [3, 5]);
+  assert.deepEqual(be.battleGridCoord(3, be.CampSide.PLAYER), { row: 0, col: 0 });
+  assert.deepEqual(be.battleGridCoord(3, be.CampSide.ENEMY), { row: 2, col: 2 });
+});
+
 test('Multi-part Boss aggregates damage to body and counts killNum === 1 (not satellite cells)', () => {
   const eng = new BattleEngine(
     makeMinimalBattle({

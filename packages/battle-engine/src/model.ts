@@ -322,6 +322,17 @@ export interface AiReactRule {
   triggered: boolean;
 }
 
+/** Screen row and column (top-left origin) of a 1-based native position.
+ * Enemy rows read 7/4/1, 8/5/2, 9/6/3. Allies face the opposite way.
+ */
+export function battleGridCoord(pos: number, side: CampSide): { row: number; col: number } {
+  const withinColumn = (pos - 1) % 3;
+  const depth = Math.floor((pos - 1) / 3);
+  return side === CampSide.ENEMY
+    ? { row: withinColumn, col: 2 - depth }
+    : { row: 2 - withinColumn, col: depth };
+}
+
 export class BattleUnit {
   public readonly uniqueId: number;
   public readonly side: CampSide;
@@ -587,11 +598,7 @@ export class BattleUnit {
   }
 
   public getGridCoord(): { row: number; col: number } {
-    const idx = this.pos - 1;
-    return {
-      row: Math.floor(idx / 3),
-      col: idx % 3,
-    };
+    return battleGridCoord(this.pos, this.side);
   }
 
   public addCp(delta: number): void {

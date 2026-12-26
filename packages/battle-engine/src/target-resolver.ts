@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /**
  * QbLogicTarget implementation:
- * - 3x3 grid (1-based pos 1..9 <-> 0..8, row = floor((pos-1)/3), col = (pos-1)%3)
+ * - 3x3 grid (1-based column-major native positions, projected by BattleUnit.getGridCoord)
  * - Multi-part Boss body deduplication (posBody -> bodyUnit)
  * - Lock-on validation -> PROVOKE (with IGNORE+PROVOKE)
  * - Normal attack Blast 5 shapes (single / H / V / Slash / BackSlash)

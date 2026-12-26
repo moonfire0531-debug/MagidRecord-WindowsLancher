@@ -1068,6 +1068,10 @@
       if (!core || !Array.isArray(hits) || hits.length === 0) return [];
       const m = String(mode || 'all').toLowerCase();
       if (m === 'all' || m === 'a') return hits;
+      const grid = (hit) => {
+        const ally = this.engine?.model.playerCamp.getUnitById(hit.targetUniqueId);
+        return core.posToGridXY(hit.targetPos || 5, ally ? 'player' : 'enemy');
+      };
       if (m === 'n') {
         const item = hits[idx];
         return item ? [item] : [];
@@ -1076,19 +1080,19 @@
         const targetGx = idx % 3;
         const targetGy = Math.floor(idx / 3);
         return hits.filter((h) => {
-          const g = core.posToGridXY(h.targetPos || 5);
+          const g = grid(h);
           return g.gx === targetGx && g.gy === targetGy;
         });
       }
       if (m === 'h' || m === 'hb') {
-        return hits.filter((h) => core.posToGridXY(h.targetPos || 5).gy === idx);
+        return hits.filter((h) => grid(h).gy === idx);
       }
       if (m === 'v' || m === 'vb') {
-        return hits.filter((h) => core.posToGridXY(h.targetPos || 5).gx === idx);
+        return hits.filter((h) => grid(h).gx === idx);
       }
       if (m === 's' || m === 'b') {
         return hits.filter((h) => {
-          const g = core.posToGridXY(h.targetPos || 5);
+          const g = grid(h);
           return m === 's' ? g.gx + g.gy === idx : g.gx - g.gy + 2 === idx;
         });
       }
@@ -1096,11 +1100,11 @@
         const primary = hits[0];
         if (!primary) return [];
         if (idx === 0) return [primary];
-        const pCoord = core.posToGridXY(primary.targetPos || 5);
+        const pCoord = grid(primary);
         if (m === 'w') {
           const ring = idx <= 1 ? core.GRID_RANGE_BIAS_TABLE_1 : core.GRID_RANGE_BIAS_TABLE_2;
           return hits.filter((h) => {
-            const g = core.posToGridXY(h.targetPos || 5);
+            const g = grid(h);
             return ring.some(([dx, dy]) => pCoord.gx + dx === g.gx && pCoord.gy + dy === g.gy);
           });
         }
@@ -1108,7 +1112,7 @@
         const entry = table[idx <= 8 ? idx - 1 : idx - 9];
         if (!entry) return [];
         return hits.filter((h) => {
-          const g = core.posToGridXY(h.targetPos || 5);
+          const g = grid(h);
           return pCoord.gx + entry[0] === g.gx && pCoord.gy + entry[1] === g.gy;
         });
       }
@@ -1120,14 +1124,9 @@
       if (!pb || !Array.isArray(pb.hits) || pb.hits.length === 0) return;
 
       const mode = cmd.attackMode || 'all';
-      let matched = this._filterHitsBySpatial(pb.hits, mode, cmd.index || 0);
-      // Graceful fallback when enemy stands in a different column/row than the clip's spatial index
-      if (matched.length === 0 && mode !== 'all') {
-        const remaining = pb.hits.filter((_, i) => !pb.emittedHitIndices.has(i));
-        if (remaining.length > 0) {
-          matched = [remaining[0]];
-        }
-      }
+      // Empty cells consume their own frame. Never show damage on another
+      // cell early. Unmatched results are flushed once at the ticket boundary.
+      const matched = this._filterHitsBySpatial(pb.hits, mode, cmd.index || 0);
       if (matched.length === 0) return;
 
       const av = ctx && ctx.avatar;
@@ -4158,8 +4157,7 @@
         let maxC = 0;
         const posList = [];
         for (const cell of allCells) {
-          const r = Math.floor((cell.pos - 1) / 3);
-          const c = (cell.pos - 1) % 3;
+          const { row: r, col: c } = cell.getGridCoord();
           if (r < minR) minR = r;
           if (r > maxR) maxR = r;
           if (c < minC) minC = c;
@@ -4188,10 +4186,10 @@
       }
 
       // Fill unoccupied enemy cells with subtle 3x3 tactical placeholders
+      const api = getBattleApi();
       for (let pos = 1; pos <= 9; pos++) {
         if (occupiedPositions.has(pos)) continue;
-        const r = Math.floor((pos - 1) / 3);
-        const c = (pos - 1) % 3;
+        const { row: r, col: c } = api.battleGridCoord(pos, api.CampSide.ENEMY);
         const empty = document.createElement('div');
         empty.className = 'battle-cell-empty';
         empty.style.gridRow = String(r + 1);
@@ -4220,8 +4218,7 @@
         if (!snap.isDead) livingCount += 1;
         occupiedPositions.add(body.pos);
 
-        const r = Math.floor((body.pos - 1) / 3);
-        const c = (body.pos - 1) % 3;
+        const { row: r, col: c } = body.getGridCoord();
         const card = this._createUnitCardEl(body, snap, {
           side: 'player',
           isLocked: false,
@@ -4238,10 +4235,10 @@
         grid.appendChild(card);
       }
 
+      const api = getBattleApi();
       for (let pos = 1; pos <= 9; pos++) {
         if (occupiedPositions.has(pos)) continue;
-        const r = Math.floor((pos - 1) / 3);
-        const c = (pos - 1) % 3;
+        const { row: r, col: c } = api.battleGridCoord(pos, api.CampSide.PLAYER);
         const empty = document.createElement('div');
         empty.className = 'battle-cell-empty';
         empty.style.gridRow = String(r + 1);
@@ -4346,25 +4343,24 @@
         overlay.className = 'battle-boss-cells';
         overlay.style.gridTemplateColumns = `repeat(${spanW}, 1fr)`;
         overlay.style.gridTemplateRows = `repeat(${spanH}, 1fr)`;
-        for (let r = opts.minR; r <= opts.maxR; r++) {
-          for (let c = opts.minC; c <= opts.maxC; c++) {
-            const p = r * 3 + c + 1;
-            const sub = document.createElement('div');
-            sub.className = 'battle-boss-subcell';
-            if (opts.posList.includes(p)) {
-              sub.dataset.hitPos = String(p);
-              if (opts.lockedPos === p) sub.classList.add('is-locked-cell');
-              sub.innerHTML = `<span class="battle-boss-subcell-tag">#${p}</span>`;
-              sub.addEventListener('click', (ev) => {
-                ev.stopPropagation();
-                if (!this.engine || this.isAnimating || snap.isDead) return;
-                this.engine.setLockedTarget(p);
-                this._playSeSafe('1002');
-                this._renderEnemyGrid();
-              });
-            }
-            overlay.appendChild(sub);
-          }
+        const api = getBattleApi();
+        for (const pos of opts.posList) {
+          const { row, col } = api.battleGridCoord(pos, unit.side);
+          const sub = document.createElement('div');
+          sub.className = 'battle-boss-subcell';
+          sub.style.gridRow = String(row - opts.minR + 1);
+          sub.style.gridColumn = String(col - opts.minC + 1);
+          sub.dataset.hitPos = String(pos);
+          if (opts.lockedPos === pos) sub.classList.add('is-locked-cell');
+          sub.innerHTML = `<span class="battle-boss-subcell-tag">#${pos}</span>`;
+          sub.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (!this._canChooseAction() || snap.isDead) return;
+            this.engine.setLockedTarget(pos);
+            this._playSeSafe('1002');
+            this._renderEnemyGrid();
+          });
+          overlay.appendChild(sub);
         }
         card.appendChild(overlay);
       }

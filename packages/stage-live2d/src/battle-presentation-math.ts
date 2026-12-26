@@ -58,16 +58,14 @@ export interface GridWorldPos {
 }
 
 /**
- * Converts 1-based battle grid position `pos` (1..9) into `(gx, gy)`:
- * - `row = floor((pos - 1) / 3)` (0 = top row, 1 = middle row, 2 = bottom row)
- * - `gx = 2 - row` (Cocos Y-up: 2 = top +55, 1 = mid 0, 0 = bottom -55)
- * - `gy = (pos - 1) % 3` (0 = front column, 1 = middle column, 2 = back column)
+ * QbUnit.setupGrid numbers columns front to back. Positions within a
+ * column run bottom to top for allies and top to bottom for enemies.
+ * gx points up in Cocos coordinates and gy increases towards the rear.
  */
-export function posToGridXY(pos: number): { gx: number; gy: number } {
+export function posToGridXY(pos: number, side: 'player' | 'enemy' = 'enemy'): { gx: number; gy: number } {
   const idx = Math.max(0, Math.min(8, Math.trunc(pos) - 1));
-  const row = Math.floor(idx / 3);
-  const col = idx % 3;
-  return { gx: 2 - row, gy: col };
+  const y = idx % 3;
+  return { gx: side === 'player' ? y : 2 - y, gy: Math.floor(idx / 3) };
 }
 
 /**
@@ -77,7 +75,7 @@ export function posToGridXY(pos: number): { gx: number; gy: number } {
  * Enemy camp (`FIELD_BASE_LEFT = (-258, -60)`): `-dx, +dy`
  */
 export function getGridWorldPos(side: 'player' | 'enemy', pos: number): GridWorldPos {
-  const { gx, gy } = posToGridXY(pos);
+  const { gx, gy } = posToGridXY(pos, side);
   const dx = FIELD_GRID_COL_STEP_X * (gy - 1) - FIELD_GRID_ROW_SKEW_X * (gx - 1);
   const dy = FIELD_GRID_ROW_STEP_Y * (gx - 1);
   const base = side === 'player' ? FIELD_BASE_RIGHT : FIELD_BASE_LEFT;

@@ -382,16 +382,24 @@ test('BattleClock and M4_BATTLE_PRESENTATION_SPEC §2.3 parallelogram grid & get
   assert.equal(e5.worldX, -258);
   assert.equal(e5.worldY, -60);
 
-  // Top-front pos=1 -> gx=2, gy=0 -> dx=-176, dy=+55
-  const p1 = getGridWorldPos('player', 1);
-  assert.equal(p1.dx, -176);
-  assert.equal(p1.dy, 55);
-  assert.equal(p1.worldX, 82);
-  assert.equal(p1.worldY, -5);
-
-  // Bottom row (pos=7, y=-115) must render in front of top row (pos=1, y=-5)
-  const p7 = getGridWorldPos('player', 7);
-  assert.ok(getPriority(p7.worldX, p7.worldY) > getPriority(p1.worldX, p1.worldY));
+  // Android 1020041 has support at 3, with enemy 2 in the front middle.
+  const feet = (side, pos) => {
+    const { canvasX, canvasY } = getGridWorldPos(side, pos);
+    return [canvasX, canvasY];
+  };
+  assert.deepEqual(Array.from({ length: 9 }, (_, i) => feet('player', i + 1)), [
+    [674, 403], [634, 348], [594, 293],
+    [810, 403], [770, 348], [730, 293],
+    [946, 403], [906, 348], [866, 293],
+  ]);
+  assert.deepEqual(Array.from({ length: 9 }, (_, i) => feet('enemy', i + 1)), [
+    [430, 293], [390, 348], [350, 403],
+    [294, 293], [254, 348], [214, 403],
+    [158, 293], [118, 348], [78, 403],
+  ]);
+  const bottom = getGridWorldPos('player', 1);
+  const top = getGridWorldPos('player', 3);
+  assert.ok(getPriority(bottom.worldX, bottom.worldY) > getPriority(top.worldX, top.worldY));
 
   // BattleClock rapid scale + slow override stack + automatic expiry
   const clock = new BattleClock();
