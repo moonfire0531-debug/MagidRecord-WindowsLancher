@@ -2600,62 +2600,18 @@
       const questId = validLocalResume.questId;
       const resumeResp = validLocalResume.resumeResp;
 
-      // Valid interrupted battle! Open Resume Confirmation Modal on #battleStageLayer
-      await this._ensureI18nLoaded();
       const snap = startJson.snapshot;
-      const rawTitle =
-        (snap && snap.input && snap.input.scenario && snap.input.scenario.title) ||
-        `战斗 #${questId}`;
-      const title = this._t(rawTitle);
-      const waveIdx = Number(snap.currentWaveIndex || 0) + 1;
-      const totalWaves = Array.isArray(snap.input && snap.input.waveList) ? snap.input.waveList.length : 1;
-      const turnNum = Number(snap.totalTurn || 0);
-      const displayTurn = turnNum + 1;
-
-      this._setActive(true);
-      this.rootEl.classList.add('modal-only-mode');
-      this.els.arena.classList.add('hidden');
-      if (this.els.sdStage) this.els.sdStage.classList.add('hidden');
-      this.els.bottomDeck.classList.add('hidden');
-      this.els.mirrorEl.classList.add('hidden');
-      this.els.title.textContent = '检测到中断战斗存档';
-      if (this.els.waveVal) this.els.waveVal.textContent = `${waveIdx}/${totalWaves}`;
-      if (this.els.turnVal) this.els.turnVal.textContent = `${displayTurn}`;
-
-      const tex = getUiTex();
-      this.diagnostics.resumeModalOpen = true;
-      const decision = await new Promise((resolve) => {
-        this.resumeModalState = { resolve };
-        this.els.modalBackdrop.innerHTML =
-          `<div class="battle-modal-card battle-popup-official">` +
-          `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
-          '  <div class="battle-popup-content">' +
-          '    <div class="battle-popup-header-title">未完成的战斗</div>' +
-          '    <div class="battle-modal-body">' +
-          `      <div class="battle-resume-quest-name">${escapeHtml(title)}</div>` +
-          `      <div class="battle-resume-progress">WAVE ${waveIdx}/${totalWaves} · 第 ${displayTurn} 回合</div>` +
-          '      <div class="battle-resume-prompt">是否继续进行未完成的战斗？</div>' +
-          '    </div>' +
-          '    <div class="battle-modal-actions">' +
-          `      <button id="battleResumeAbandonBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn02_01.png')}" alt="" draggable="false" /><span class="dark">放弃</span></button>` +
-          `      <button id="battleResumeContinueBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn01_01.png')}" alt="" draggable="false" /><span class="light">继续</span></button>` +
-          '    </div>' +
-          '  </div>' +
-          '</div>';
-        this.els.modalBackdrop.classList.remove('hidden');
-
-        this.els.modalBackdrop.querySelector('#battleResumeContinueBtn').onclick = () => {
-          this.chooseResume('continue');
-        };
-        this.els.modalBackdrop.querySelector('#battleResumeAbandonBtn').onclick = () => {
-          this.chooseResume('abandon');
-        };
+      const cost = startJson.isArena ? 'BP' : 'AP';
+      const decision = await this._promptResume({
+        title: '未完成的战斗',
+        lines: [
+          `继续这场战斗不会再次扣除 ${cost}。`,
+          '选择退出本场不记录通关、不发放奖励，已消耗的',
+          `${cost} 和活动道具不返还。其他存档进度保留。`,
+        ],
+        cancel: '退出本场',
+        confirm: '继续战斗',
       });
-
-      this.diagnostics.resumeModalOpen = false;
-      this.rootEl.classList.remove('modal-only-mode');
-      this.els.modalBackdrop.classList.add('hidden');
-      this.els.modalBackdrop.innerHTML = '';
 
       if (decision === 'continue') {
         if (this.stageBridge && typeof this.stageBridge.stopNonBattleStage === 'function') {
@@ -2721,6 +2677,39 @@
       return false;
     }
 
+    async _promptResume({ title, lines, cancel, confirm }) {
+      const tex = getUiTex();
+      this._setActive(true);
+      this.rootEl.classList.add('modal-only-mode');
+      const backdrop = this.els.modalBackdrop;
+      this.diagnostics.resumeModalOpen = true;
+      const decision = await new Promise((resolve) => {
+        this.resumeModalState = { resolve };
+        const button = (id, label, frame, tone) =>
+          `<button id="${id}" type="button" class="battle-official-btn">` +
+          `<img src="${tex.uiSpriteUrl(frame)}" alt="" draggable="false" />` +
+          `<span class="${tone}">${escapeHtml(label)}</span></button>`;
+        backdrop.innerHTML =
+          '<div class="battle-modal-card battle-popup-official battle-resume-dialog" role="dialog" aria-modal="true" aria-labelledby="battleResumeTitle">' +
+          `  <div class="battle-popup-header-title" id="battleResumeTitle">${escapeHtml(title)}</div>` +
+          `  <div class="battle-resume-prompt">${lines.map(escapeHtml).join('<br>')}</div>` +
+          '  <div class="battle-modal-actions">' +
+          button('battleResumeAbandonBtn', cancel, 'common_btn02_01.png', 'dark') +
+          (confirm ? button('battleResumeContinueBtn', confirm, 'common_btn01_01.png', 'light') : '') +
+          '  </div>' +
+          '</div>';
+        backdrop.classList.remove('hidden');
+        backdrop.querySelector('#battleResumeAbandonBtn').onclick = () => this.chooseResume('abandon');
+        const continueBtn = backdrop.querySelector('#battleResumeContinueBtn');
+        if (continueBtn) continueBtn.onclick = () => this.chooseResume('continue');
+      });
+      this.diagnostics.resumeModalOpen = false;
+      this.rootEl.classList.remove('modal-only-mode');
+      backdrop.classList.add('hidden');
+      backdrop.innerHTML = '';
+      return decision;
+    }
+
     chooseResume(action) {
       if (!this.resumeModalState) return false;
       const fn = this.resumeModalState.resolve;
@@ -2754,79 +2743,20 @@
         !pending.scene0StoryOnly &&
         pending.canRestart !== false;
 
-      const kindLabels = {
-        ARENA: '镜层对战',
-        ARENA_MISSION: '镜层任务',
-        ORIGINAL_ARENA_RANKING: '镜层排行战',
-        LOCAL_ARENA_RANKING: '本地镜层排行战',
-        GROUP_BATTLE_EVENT: '心魔战 / 团体战',
-        EXTERMINATION_EVENT: '歼灭战',
-      };
-      const kindLabel = pending.scene0StoryOnly
-        ? 'Scene0 剧情节点'
-        : kindLabels[recoveryKind] || '常规关卡';
-      const detailLine = pending.questBattleId
-        ? `${kindLabel}（关卡 #${pending.questBattleId} / ${questId}）`
-        : `${kindLabel}（${questId}）`;
-
-      const modalTitle = isPreparationOnly ? '发现未进入战斗的出击预约' : '发现未结算的离线战斗记录';
-      const modalHint = isPreparationOnly
-        ? '该出击预约尚未消耗 AP/BP，且本地无回合断点存档。<br/>可继续进入该场战斗，或取消预约以解除存档锁定（修复 409 冲突）。'
-        : '本地缺少回合断点存档（start.json），无法原地续接当前回合。<br/>请重新开战或放弃本场战斗，以解除存档锁定并恢复正常游玩。';
-      const cancelLabel = isGroupBattle
-        ? '放弃心魔战'
-        : isPreparationOnly
-          ? '取消出击预约'
-          : '放弃本场战斗';
-      const restartLabel = isPreparationOnly ? '继续进入战斗' : '重新开始战斗';
-
-      this._setActive(true);
-      this.rootEl.classList.add('modal-only-mode');
-      this.els.arena.classList.add('hidden');
-      if (this.els.sdStage) this.els.sdStage.classList.add('hidden');
-      this.els.bottomDeck.classList.add('hidden');
-      this.els.mirrorEl.classList.add('hidden');
-      this.els.title.textContent = modalTitle;
-      if (this.els.waveVal) this.els.waveVal.textContent = isPreparationOnly ? '预约' : '恢复';
-      if (this.els.turnVal) this.els.turnVal.textContent = kindLabel;
-
-      const tex = getUiTex();
-      this.diagnostics.resumeModalOpen = true;
-      const decision = await new Promise((resolve) => {
-        this.resumeModalState = { resolve };
-        this.els.modalBackdrop.innerHTML =
-          `<div class="battle-modal-card battle-popup-official">` +
-          `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
-          '  <div class="battle-popup-content">' +
-          `    <div class="battle-popup-header-title">${escapeHtml(modalTitle)}</div>` +
-          '    <div class="battle-modal-body">' +
-          `      <div class="battle-resume-quest-name">${escapeHtml(detailLine)}</div>` +
-          `      <div class="battle-resume-prompt">${modalHint}</div>` +
-          '    </div>' +
-          '    <div class="battle-modal-actions">' +
-          `      <button id="battleResumeAbandonBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn02_01.png')}" alt="" draggable="false" /><span class="dark">${escapeHtml(cancelLabel)}</span></button>` +
-          (canRestart
-            ? `      <button id="battleResumeContinueBtn" type="button" class="battle-official-btn"><img src="${tex.uiSpriteUrl('common_btn01_01.png')}" alt="" draggable="false" /><span class="light">${escapeHtml(restartLabel)}</span></button>`
-            : '') +
-          '    </div>' +
-          '  </div>' +
-          '</div>';
-        this.els.modalBackdrop.classList.remove('hidden');
-
-        const abandonBtn = this.els.modalBackdrop.querySelector('#battleResumeAbandonBtn');
-        if (abandonBtn) {
-          abandonBtn.onclick = () => this.chooseResume('abandon');
-        }
-        const continueBtn = this.els.modalBackdrop.querySelector('#battleResumeContinueBtn');
-        if (continueBtn) {
-          continueBtn.onclick = () => this.chooseResume('continue');
-        }
+      // A server-side reservation is different from a local turn checkpoint.
+      // Keep its available actions and resource implications explicit.
+      const decision = await this._promptResume({
+        title: isPreparationOnly ? '尚未开始的战斗' : '未完成的战斗',
+        lines: isPreparationOnly
+          ? ['本次出击尚未消耗 AP 或 BP。', '可以继续进入战斗，或取消本次出击。']
+          : [
+              '本地没有可供续战的回合记录。',
+              canRestart ? '可以从头开始这场战斗，或退出本场。' : '这场战斗无法重新开始，请退出本场。',
+              '退出后不记录通关、不发放奖励。',
+            ],
+        cancel: isGroupBattle ? '放弃心魔战' : isPreparationOnly ? '取消出击' : '退出本场',
+        confirm: canRestart ? (isPreparationOnly ? '继续出击' : '重新开始') : null,
       });
-
-      this.diagnostics.resumeModalOpen = false;
-      this.rootEl.classList.remove('modal-only-mode');
-      this.els.modalBackdrop.classList.add('hidden');
-      this.els.modalBackdrop.innerHTML = '';
 
       if (decision === 'continue' && canRestart) {
         const restartBody = { userQuestBattleResultId: questId };
@@ -4869,15 +4799,15 @@
     _openSkillConfirmModal(unit, skill, skillIndex) {
       if (!this.engine || !this.els.modalBackdrop) return;
       const tex = getUiTex();
-      const canCast = unit.canCastActiveSkill(skillIndex) && !this.isAnimating;
+      if (!this._canChooseAction()) return;
+      const canCast = unit.canCastActiveSkill(skillIndex);
       const cdTotal = Math.max(0, Number(skill.cost || skill.cooldown || 0));
       const cdRemain = Math.max(0, Number(skill.cooldown) || 0);
-      const cdLabel = cdRemain > 0 ? `${cdRemain} / ${cdTotal}` : String(cdTotal);
+      const cdLabel = cdRemain > 0 ? `${cdTotal}（剩余 ${cdRemain} 回合）` : String(cdTotal);
 
       this.subModalKind = 'skillConfirm';
       this.els.modalBackdrop.innerHTML =
         '<div class="battle-modal-card battle-popup-official battle-skill-confirm-modal">' +
-        `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
         '  <div class="battle-popup-content">' +
         '    <div class="battle-popup-header-title">使用技能</div>' +
         '    <div class="battle-skc-body">' +
@@ -4885,10 +4815,10 @@
         '      <div class="battle-skc-details">' +
         `        <div class="battle-skc-name">${escapeHtml(this._t(skill.name || `主动技能 #${skill.id}`))}</div>` +
         '        <div class="battle-skc-cd-row">' +
-        `          <img class="battle-skc-tag-img" src="${tex.uiSpriteUrl('skill_title_02.png')}" alt="冷却回合数" draggable="false" />` +
+        `          <img class="battle-skc-tag-img" src="${tex.uiSpriteUrl('skill_title_03.png')}" alt="冷却回合数" draggable="false" />` +
         `          <span class="battle-skc-cd-val">${escapeHtml(cdLabel)}</span>` +
         '        </div>' +
-        `        <img class="battle-skc-tag-img" src="${tex.uiSpriteUrl('skill_title_01.png')}" alt="技能内容" draggable="false" />` +
+        `        <img class="battle-skc-tag-img" src="${tex.uiSpriteUrl('skill_title_02.png')}" alt="技能内容" draggable="false" />` +
         `        <div class="battle-skc-desc">${escapeHtml(this._t(skill.description || '发动主动技能效果'))}</div>` +
         '      </div>' +
         '    </div>' +
@@ -4922,8 +4852,9 @@
     }
 
     async castSkillByPos(casterPos, skillIndex) {
-      if (!this.engine || this.isAnimating) return [];
+      if (!this._canChooseAction()) return [];
       const seq = this.sessionSeq;
+      const keepSkillsOpen = this.stageMode === 'sd' && this.skillDrawerOpen;
       const tickets = this.engine.castActiveSkill(
         casterPos,
         skillIndex,
@@ -4941,10 +4872,16 @@
       this._syncShadowsFromLiveModel();
       this.isAnimating = false;
       this.diagnostics.isAnimating = false;
+      if (keepSkillsOpen && !this.engine.isFinished() && !this.autoEnabled) {
+        this.deckMode = 'skill';
+        this.skillDrawerOpen = true;
+      }
       this._renderAll();
 
       if (this.engine.isFinished()) {
         await this._handleBattleFinished(seq);
+      } else if (this.autoEnabled && !this.pauseModalOpen) {
+        void this._runAutoLoop();
       }
       return tickets;
     }
@@ -5807,7 +5744,6 @@
 
       this.els.modalBackdrop.innerHTML =
         '<div class="battle-modal-card battle-popup-official battle-pause-menu-official">' +
-        `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
         `  <button id="battlePauseResumeBtn" type="button" class="battle-popup-close-x" title="继续战斗 (Esc)"><img src="${tex.uiSpriteUrl('common_window_close_01_01.png')}" alt="×" draggable="false" /></button>` +
         '  <div class="battle-pause-grid">' +
         '    <div class="battle-pause-left">' +
@@ -5884,7 +5820,6 @@
 
       this.els.modalBackdrop.innerHTML =
         '<div class="battle-modal-card battle-popup-official battle-autoset-modal">' +
-        `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
         `  <button id="battleAutoSetCloseBtn" type="button" class="battle-popup-close-x" title="返回菜单"><img src="${tex.uiSpriteUrl('common_window_close_01_01.png')}" alt="×" draggable="false" /></button>` +
         '  <div class="battle-popup-content">' +
         '    <div class="battle-popup-header-title">自动设定</div>' +
@@ -5958,7 +5893,6 @@
 
       this.els.modalBackdrop.innerHTML =
         '<div class="battle-modal-card battle-popup-official battle-help-modal">' +
-        `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
         '  <div class="battle-help-layout">' +
         '    <div class="battle-help-sidebar">' +
         tabsHtml +
@@ -6337,7 +6271,6 @@
       const choice = await new Promise((resolve) => {
         this.els.modalBackdrop.innerHTML =
           '<div class="battle-modal-card battle-popup-official battle-continue-official">' +
-          `  <img class="battle-popup-bg-img" src="${tex.uiSpriteUrl('popup_bg03.png')}" alt="" draggable="false" />` +
           '  <div class="battle-popup-content">' +
           '    <div class="battle-popup-header-title">续关确认</div>' +
           '    <div class="battle-continue-stone-bar">' +

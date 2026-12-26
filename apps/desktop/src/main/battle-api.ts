@@ -1349,10 +1349,10 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
         candidates.push(`resource/image_native/chara/chara_${derivedCharId}_h.png`);
       }
     } else if (kind === 'bust') {
-      // Large portrait for Skill Strip & Unit Detail (`qus_*`)
+      // Transparent upper body used by faceMngr. The _c image is a full card with a background.
       if (cardId) {
         candidates.push(
-          `resource/image_native/card/image/card_${cardId}_c.png`,
+          `resource/image_native/card/image/card_${cardId}_s.png`,
           `resource/image_native/card/image/card_${cardId}_m.png`,
           `resource/image_native/card/image/card_${cardId}_d.png`,
           `resource/image_native/card/image/card_${cardId}_f.png`

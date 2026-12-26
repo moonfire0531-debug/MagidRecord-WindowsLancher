@@ -1808,8 +1808,21 @@ body.battle-active #desktopBar .controls input {
 }
 
 /* Top Tactical Bar */
-.battle-stage-layer.modal-only-mode .battle-top-bar {
+.battle-stage-layer.modal-only-mode,
+.battle-stage-layer.modal-only-mode .battle-modal-backdrop {
+  background: #000;
+}
+
+.battle-stage-layer.modal-only-mode > :not(.battle-modal-backdrop) {
   display: none !important;
+}
+
+/* The desktop toolbar's shared button:hover fills the transparent edges of
+   texture buttons with purple. Only light the sprite inside a battle. */
+.battle-stage-layer :is(.battle-orb-btn, .battle-skill-slot, .battle-popup-close-x,
+  .battle-official-btn, .battle-pause-img-btn, .battle-help-tab-btn, .battle-help-back-btn,
+  .battle-qus-back-btn, .battle-magia-disc, .battle-field-art-btn):hover {
+  background: transparent;
 }
 
 /* Weekly Quest 610 Floating Drop Orbit */
@@ -4661,11 +4674,11 @@ body.battle-active #desktopBar .controls input {
 /* Official Bottom-Anchored Android Skill Strip (`v6_14_attack_cutin.png`) */
 .battle-stage-layer.mode-sd .battle-skill-drawer {
   position: absolute;
-  left: 6px;
-  right: 148px;
+  left: 10px;
+  right: 142px;
   bottom: 0;
   max-height: none;
-  height: 224px;
+  height: 298px;
   background: transparent;
   border: none;
   box-shadow: none;
@@ -4676,14 +4689,7 @@ body.battle-active #desktopBar .controls input {
 }
 
 .battle-stage-layer.mode-sd .battle-skill-drawer-head {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  opacity: 0;
-  border: none;
-  pointer-events: none;
+  display: none;
 }
 
 .battle-stage-layer.mode-sd .battle-skill-drawer-body {
@@ -4696,96 +4702,85 @@ body.battle-active #desktopBar .controls input {
 
 .battle-skill-char-strip {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding-left: 8px;
-  padding-bottom: 4px;
+  justify-content: flex-start;
+  width: 100%;
+  gap: 12px;
+  padding-bottom: 5px;
   pointer-events: none;
 }
 
 .battle-skill-char-card {
   position: relative;
-  width: 158px;
-  height: 214px;
-  pointer-events: none;
+  width: 164px;
+  min-width: 0;
+  height: 292px;
 }
 
 .battle-skill-char-bust {
   position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 24px;
-  height: 186px;
-  overflow: hidden;
-  pointer-events: none;
-  -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
+  left: 12px;
+  top: 0;
+  width: 160px;
+  height: 220px;
 }
 
-.battle-skill-char-bust img {
+.battle-skill-char-bust > img:first-child {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: center 14%;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65));
+  object-fit: contain;
+  object-position: bottom;
+  filter: drop-shadow(0 0 6px rgba(255, 213, 246, 0.84));
 }
 
 .battle-skill-char-support {
-  position: absolute !important;
-  right: 4px;
-  top: 10px;
-  width: 66px !important;
-  height: 18px !important;
-  object-fit: contain !important;
-  z-index: 3;
+  position: absolute;
+  right: 20px;
+  top: 32px;
+  width: 38px;
+  height: 10px;
 }
 
 .battle-skill-slots-stack {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 2px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  z-index: 4;
+  bottom: 0;
 }
 
 .battle-skill-slots-top,
 .battle-skill-slots-bot {
   display: flex;
-  align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 2px;
+}
+
+.battle-skill-slots-top {
+  margin-bottom: -7px;
 }
 
 .battle-skill-slot {
   position: relative;
-  width: 72px;
-  height: 72px;
+  width: 81px;
+  height: 81px;
   padding: 0;
   border: none;
   border-radius: 50%;
   background: transparent;
   pointer-events: auto;
-  cursor: pointer;
   transition: transform 0.1s ease, filter 0.12s ease;
 }
 
 .battle-skill-slot.is-locked {
-  cursor: default;
   pointer-events: none;
-  opacity: 0.92;
 }
 
 .battle-skill-slot.is-ready:hover {
-  transform: scale(1.08);
-  filter: drop-shadow(0 0 12px rgba(255, 224, 118, 0.95));
+  transform: scale(1.06);
+  filter: drop-shadow(0 0 9px #ffe996);
 }
 
 .battle-skill-slot.is-cd .battle-skill-slot-img {
-  filter: grayscale(0.68) brightness(0.62);
+  filter: grayscale(1) brightness(0.91);
 }
 
 .battle-skill-slot-img {
@@ -4793,15 +4788,17 @@ body.battle-active #desktopBar .controls input {
   height: 100%;
   object-fit: contain;
   display: block;
-  border-radius: 50%;
+}
+
+.battle-skill-slot.is-locked .battle-skill-slot-img {
+  transform: scale(1.1);
 }
 
 .battle-skill-cd-badge {
   position: absolute;
   right: 2px;
-  top: 2px;
-  z-index: 3;
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85));
+  top: 5px;
+  filter: drop-shadow(0 1px 2px #6d4856);
 }
 
 .battle-skill-list-ico {
@@ -5016,43 +5013,43 @@ body.battle-active #desktopBar .controls input {
 /* ---------------- Phase 3: Official Android White-Gold Popups & Detail Screen ---------------- */
 .battle-modal-card.battle-popup-official {
   position: relative;
-  width: 560px;
-  min-height: 310px;
+  width: 650px;
+  min-height: 360px;
   padding: 0;
+  gap: 0;
   border: none;
+  border-radius: 0;
   background: transparent;
+  color: #585858;
   box-shadow: none;
   overflow: visible;
+  font-weight: 400;
 }
 
-.battle-popup-bg-img {
+/* popup_bg0[1-3] are 256px-wide scalable frames. Preserve the mitred
+   corners and title ornaments at native resolution. */
+.battle-popup-official::before {
+  content: "";
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
+  border-image: url("/_battle/api/ui-sprite?frame=popup_bg03.png") 80 84 24 fill / 80px 84px 24px;
   pointer-events: none;
-  filter: drop-shadow(0 16px 38px rgba(0, 0, 0, 0.72));
 }
 
 .battle-popup-content {
   position: relative;
-  z-index: 2;
-  padding: 20px 36px 26px;
+  padding: 28px 36px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
 .battle-popup-header-title {
-  height: 34px;
-  line-height: 34px;
+  position: relative;
+  line-height: 42px;
   text-align: center;
-  font-size: 16px;
-  font-weight: 800;
-  color: #ffffff;
-  letter-spacing: 2px;
-  text-shadow: 0 1px 3px rgba(72, 42, 12, 0.85);
+  font-size: 22px;
+  color: #fff;
 }
 
 .battle-popup-close-x {
@@ -5075,8 +5072,9 @@ body.battle-active #desktopBar .controls input {
 
 .battle-official-btn {
   position: relative;
-  width: 174px;
-  height: 58px;
+  width: 190px;
+  height: 64px;
+  font-family: inherit;
   padding: 0;
   border: none;
   background: transparent;
@@ -5099,32 +5097,47 @@ body.battle-active #desktopBar .controls input {
 }
 .battle-official-btn span {
   position: relative;
-  z-index: 2;
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 1px;
-}
-.battle-official-btn span.dark { color: #7a5230; }
-.battle-official-btn span.light { color: #ffffff; text-shadow: 0 1px 3px rgba(128, 22, 66, 0.85); }
-
-.battle-resume-quest-name {
-  font-size: 16px;
-  font-weight: 800;
-  color: #5a3242;
-  margin-bottom: 4px;
+  font-size: 20px;
 }
 
-.battle-resume-progress {
-  font-size: 13px;
-  font-weight: 700;
-  color: #a64672;
-  margin-bottom: 8px;
+.battle-official-btn span.dark { color: #a36c16; }
+.battle-official-btn span.light { color: #fff; }
+
+.battle-modal-card.battle-resume-dialog {
+  width: 656px;
+  min-height: 0;
+  height: 348px;
+  padding: 20px 24px 25px;
+  justify-content: space-between;
+}
+
+.battle-resume-dialog::before {
+  top: -8px;
+  /* Native recovery dialogs have 20px of headroom above the title. */
+  clip-path: inset(26px 0 0);
+}
+
+.battle-resume-dialog::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 18px;
+  border-image: url("/_battle/api/ui-sprite?frame=popup_bg03.png") 18 20 0 / 18px 20px 0;
+  pointer-events: none;
+}
+
+.battle-resume-dialog .battle-modal-actions {
+  margin: 0;
+  gap: 40px;
 }
 
 .battle-resume-prompt {
-  font-size: 14px;
-  color: #4f3a40;
-  line-height: 1.6;
+  position: relative;
+  font-size: 26px;
+  line-height: 34px;
+  text-align: center;
+  -webkit-text-stroke: 0.5px;
+  color: #585858;
 }
 
 /* Official 2-Column Pause MENU Modal (`qb_menu_top0.plist`, aligned with v3_056.png) */
@@ -5379,74 +5392,74 @@ body.battle-active #desktopBar .controls input {
 }
 
 /* Official Skill Confirm Modal (`使用技能`, aligned with v6_08_disc_select.png) */
-.battle-modal-card.battle-skill-confirm-modal {
-  width: 620px;
-  min-height: 336px;
+.battle-skill-confirm-modal .battle-popup-content {
+  height: 360px;
+  padding: 28px 47px;
+  gap: 18px;
 }
 
 .battle-skc-body {
   display: flex;
   align-items: flex-start;
-  gap: 20px;
-  padding: 6px 12px;
-}
-
-.battle-skc-icon-wrap {
-  width: 96px;
-  height: 96px;
-  flex: 0 0 96px;
-  border-radius: 50%;
-  border: 3px solid #cfa35a;
-  background: #fffdf8;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+  color: #585858;
 }
 
 .battle-skc-icon-wrap img {
-  width: 88px;
-  height: 88px;
-  object-fit: contain;
+  width: 90px;
+  height: 90px;
+  margin-top: 3px;
 }
 
 .battle-skc-details {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
   text-align: left;
+  scrollbar-width: thin;
 }
 
 .battle-skc-name {
-  font-size: 18px;
-  font-weight: 800;
-  color: #4f313b;
+  font-size: 22px;
+  line-height: 26px;
 }
 
 .battle-skc-cd-row {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 8px;
+  margin: 12px 0 15px;
 }
 
 .battle-skc-tag-img {
-  height: 24px;
-  width: auto;
-  align-self: flex-start;
-  object-fit: contain;
+  width: 158px;
+  height: 29px;
+  display: block;
+}
+
+.battle-skc-details > .battle-skc-tag-img {
+  width: 116px;
+  height: 28px;
 }
 
 .battle-skc-cd-val {
-  font-size: 16px;
-  font-weight: 800;
-  color: #e43b52;
+  font-size: 20px;
+  color: #ff4147;
 }
 
 .battle-skc-desc {
-  font-size: 14px;
-  line-height: 1.5;
-  color: #553c44;
+  margin-top: 3px;
+  font-size: 18px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.battle-skill-confirm-modal .battle-modal-actions {
+  gap: 70px;
+  margin: 0;
 }
 
 /* Official Battle Help Modal (`qb_help.plist`, 4 upright CN tabs) */
