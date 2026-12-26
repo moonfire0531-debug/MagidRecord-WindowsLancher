@@ -776,6 +776,71 @@ test('Multi-part Boss aggregates damage to body and counts killNum === 1 (not sa
   assert.equal(res.killNum, 1, 'Multi-part Boss with 3 satellite cells must count exactly killNum === 1');
 });
 
+test('Lock-on follows the next living target but preserves explicit unlock', () => {
+  const data = makeMinimalBattle();
+  const first = data.waveList[0].enemyList[0];
+  data.waveList[0].enemyList.push({ ...first, pos: 8, enemyKey: 'second' });
+  const eng = new BattleEngine(data, { seed: 2 });
+  assert.equal(eng.getLockedTargetPos(), 5);
+  eng.model.enemyCamp.getUnitByPos(5).hp = 0;
+  assert.equal(eng.getLockedTargetPos(), 8);
+  assert.equal(eng.getBattleState().lockedTargetPos, 8);
+  eng.selectDisc(eng.getHand()[0].discId);
+  assert.equal(eng.getSelectedCommands()[0].targetPos, 8);
+  eng.setLockedTarget(null);
+  assert.equal(eng.getLockedTargetPos(), null);
+});
+
+test('Auto exposes skills before the committed command queue, including a redraw followed by another skill', () => {
+  const input = makeMinimalBattle();
+  input.artList.push(
+    { artId: 51, code: 'DRAW', sub: 'ACCEL', target: 'SELF' },
+    { artId: 52, code: 'BUFF', sub: 'ATTACK', target: 'SELF', effect: 200, turn: 2 }
+  );
+  input.memoriaList = [
+    { memoriaId: 51, type: 'SKILL', cost: 4, artList: [51] },
+    { memoriaId: 52, type: 'SKILL', cost: 5, artList: [52] },
+  ];
+  input.playerList[0].memoriaList = [51, 52];
+  const manual = new BattleEngine(input, { seed: 10 });
+  const skills = manual.prepareAutoTurn();
+  assert.deepEqual(skills.map((t) => t.artUnitId), [51, 52]);
+  assert.ok(skills.every((t) => t.ticketType === TicketType.SKILL));
+  assert.equal(manual.model.totalTurn, 0);
+  const selection = manual.getSelectedCommands();
+  assert.equal(selection.length, 3);
+  assert.ok(selection.every((c) => manual.getHand().some((d) => d.discId === c.discId)));
+  const player = manual.commitPlayerActions()[0];
+
+  const auto = new BattleEngine(input, { seed: 10 });
+  const reports = auto.stepAutoTurn();
+  assert.deepEqual(reports[0].tickets, [...skills, ...player.tickets]);
+  assert.deepEqual(auto.getBattleState(), manual.getBattleState());
+
+  const noSkills = new BattleEngine(input, { seed: 10 });
+  assert.deepEqual(noSkills.prepareAutoTurn({ useSkill: false }), []);
+  assert.equal(noSkills.getSelectedCommands().length, 3);
+  assert.equal(noSkills.model.stats.skillNum, 0);
+});
+
+test('A lethal Auto skill stops at the wave boundary and cannot apply the old plan to a fresh enemy', () => {
+  const input = makeMinimalBattle();
+  input.waveList.push(structuredClone(input.waveList[0]));
+  input.waveList[0].enemyList[0].hp = 1;
+  input.memoriaList = [{ memoriaId: 71, type: 'SKILL', cost: 3, artList: [201] }];
+  input.playerList[0].memoriaList = [71];
+  const auto = new BattleEngine(input, { seed: 72 });
+  const reports = auto.stepAutoTurn();
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].waveIndex, 0);
+  assert.equal(reports[0].waveCleared, true);
+  assert.deepEqual(reports[0].tickets.map((t) => t.ticketType), [TicketType.SKILL]);
+  assert.equal(auto.model.currentWaveIndex, 1);
+  assert.equal(auto.model.enemyCamp.getBodyUnits()[0].hp, 50000);
+  assert.equal(auto.model.totalTurn, 0);
+  assert.deepEqual(auto.getSelectedCommands(), []);
+});
+
 // ---------------------------------------------------------------------------
 // 13. Mid-selection active skill interrupt (pushQueue / popQueue) & DRAW redraw
 // ---------------------------------------------------------------------------

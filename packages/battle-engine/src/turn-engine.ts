@@ -75,6 +75,12 @@ export interface BattleEngineOptions {
   autoStart?: boolean;
 }
 
+export interface AutoTurnOptions {
+  useMagia?: boolean;
+  useSkill?: boolean;
+  useConnect?: boolean;
+}
+
 interface ComboSummary {
   sameColor: 'NONE' | 'ACCELE' | 'BLAST' | 'CHARGE';
   isPuella: boolean;
@@ -225,7 +231,10 @@ export class BattleEngine {
   }
 
   public getLockedTargetPos(): number | null {
-    return this.lockedTargetPos;
+    // Show the same fallback target that the next attack will actually use.
+    // Preserve explicit unlock and a living subcell of a multipart enemy.
+    if (this.lockedTargetPos === null) return null;
+    return this.targetResolver.resolvePrimaryTarget(this.model.enemyCamp, this.lockedTargetPos)?.pos ?? null;
   }
 
   public setLockedTarget(pos: number | null): void {
@@ -271,7 +280,7 @@ export class BattleEngine {
       playerChargeCount: this.model.playerCamp.chargeCount,
       enemyChargeCount: this.model.enemyCamp.chargeCount,
       continueNum: this.model.continueNum,
-      lockedTargetPos: this.lockedTargetPos,
+      lockedTargetPos: this.getLockedTargetPos(),
       hand: this.getHand(),
       selectedCommands: this.getSelectedCommands(),
     };
@@ -312,7 +321,7 @@ export class BattleEngine {
       category: TicketCategory.SKILL,
       flags: 0,
       actor: caster,
-      targetPos: targetPos ?? this.lockedTargetPos,
+      targetPos: targetPos ?? this.getLockedTargetPos(),
       artUnit: skill,
     });
     this.ticketManager.enqueue(skillTicket);
@@ -418,7 +427,7 @@ export class BattleEngine {
     const cmd: PlayerActionCommand = {
       kind: 'DISC',
       discId,
-      targetPos: targetPos ?? this.lockedTargetPos ?? undefined,
+      targetPos: targetPos ?? this.getLockedTargetPos() ?? undefined,
       connectDonorPos: donorUnit ? donorUnit.pos : undefined,
       connectReceiverPos: resolvedReceiverPos,
     };
@@ -430,7 +439,7 @@ export class BattleEngine {
       category: TicketCategory.ATTACK,
       flags: TicketFlag.IS_COMMAND_ENTRY,
       actor: actorUnit,
-      targetPos: cmd.targetPos ?? this.lockedTargetPos,
+      targetPos: cmd.targetPos ?? this.getLockedTargetPos(),
       discType: disc.discType,
       discId: disc.discId,
       connectDonor: donorUnit,
@@ -473,7 +482,7 @@ export class BattleEngine {
     const cmd: PlayerActionCommand = {
       kind: isDoppel ? 'DOPPEL' : 'MAGIA',
       casterPos: caster.pos,
-      targetPos: targetPos ?? this.lockedTargetPos ?? undefined,
+      targetPos: targetPos ?? this.getLockedTargetPos() ?? undefined,
     };
     this.selectedCommands.push(cmd);
 
@@ -482,7 +491,7 @@ export class BattleEngine {
       category: isDoppel ? TicketCategory.DOPPEL : TicketCategory.MAGIA,
       flags: TicketFlag.IS_COMMAND_ENTRY,
       actor: caster,
-      targetPos: cmd.targetPos ?? this.lockedTargetPos,
+      targetPos: cmd.targetPos ?? this.getLockedTargetPos(),
       artUnit: isDoppel ? caster.doppelSkill : caster.magiaSkill,
     });
     this.ticketManager.enqueue(ticket);
@@ -772,13 +781,41 @@ export class BattleEngine {
    * Optional `autoOpts` aligns with official Android Auto Settings (`qb_auto_settings`):
    * `useMagia`, `useSkill`, `useConnect` (all default `true`).
    */
-  public stepAutoTurn(autoOpts?: {
-    useMagia?: boolean;
-    useSkill?: boolean;
-    useConnect?: boolean;
-  }): TurnExecutionReport[] {
+  public stepAutoTurn(autoOpts?: AutoTurnOptions): TurnExecutionReport[] {
+    if (this.battleFinished) return [];
+    const waveIndex = this.model.currentWaveIndex;
+    const skills = this.prepareAutoTurn(autoOpts);
+    if (this.battleFinished || this.model.currentWaveIndex !== waveIndex) {
+      return [{
+        waveIndex,
+        turn: this.model.totalTurn,
+        side: CampSide.PLAYER,
+        combo: { sameColor: 'NONE', isPuella: false, puellaUnitUniqueId: null, chargeAdded: 0 },
+        tickets: skills,
+        triggeredStories: [],
+        turnEndTickets: [],
+        waveCleared: this.model.currentWaveIndex !== waveIndex || this.model.enemyCamp.isAllDead(),
+        battleFinished: this.battleFinished,
+        result: this.result,
+        failedType: this.failedType,
+      }];
+    }
+    const reports = this.commitPlayerActions();
+    if (skills.length && reports[0]) reports[0].tickets.unshift(...skills);
+    return reports;
+  }
+
+  /**
+   * Resolve Auto skills and queue the chosen discs without advancing the turn.
+   * Interactive clients play the returned tickets, read the post-DRAW hand,
+   * then commit unless a skill already ended this wave.
+   */
+  public prepareAutoTurn(autoOpts?: AutoTurnOptions): BattleTicketRecord[] {
     if (this.battleFinished) return [];
     this.clearSelectedCommands();
+    const waveIndex = this.model.currentWaveIndex;
+    const skills: BattleTicketRecord[] = [];
+    let redrawn = false;
 
     const useMagia = autoOpts?.useMagia !== false;
     const useSkill = autoOpts?.useSkill !== false;
@@ -798,17 +835,15 @@ export class BattleEngine {
     // 1. Cast planned active skills when enabled (if battle ends mid-skill, return immediately)
     if (useSkill) {
       for (const sk of plan.skills) {
-        if (this.battleFinished) break;
-        this.castActiveSkill(sk.caster.pos, sk.skillIndex, sk.targetPos ?? undefined);
+        const records = this.castActiveSkill(sk.caster.pos, sk.skillIndex, sk.targetPos ?? undefined);
+        skills.push(...records);
+        if (this.battleFinished || this.model.currentWaveIndex !== waveIndex) return skills;
+        if (records.length && this.drewNewHandFlag) redrawn = true;
       }
     }
 
-    if (this.battleFinished) {
-      return [];
-    }
-
-    // Re-plan commands if a DRAW skill replaced the hand
-    const finalCommands = this.drewNewHandFlag
+    // A later non-DRAW skill resets drewNewHandFlag for its own cast only.
+    const finalCommands = redrawn
       ? planPvpTurn(this.model, CampSide.PLAYER, this.playerDiscPool, this.prng).commands
       : plan.commands;
 
@@ -832,11 +867,11 @@ export class BattleEngine {
       for (const d of this.playerDiscPool.getHand()) {
         if (this.selectedCommands.length >= 3) break;
         if (this.selectedCommands.some((c) => c.kind === 'DISC' && c.discId === d.discId)) continue;
-        this.selectDisc(d.discId, this.lockedTargetPos ?? undefined);
+        this.selectDisc(d.discId, this.getLockedTargetPos() ?? undefined);
       }
     }
 
-    return this.commitPlayerActions();
+    return skills;
   }
 
   /**
@@ -1979,7 +2014,7 @@ export class BattleEngine {
       isFinishLeader: this.isFinishLeader,
       playerChargeCount: this.model.playerCamp.chargeCount,
       enemyChargeCount: this.model.enemyCamp.chargeCount,
-      lockedTargetPos: this.lockedTargetPos,
+      lockedTargetPos: this.getLockedTargetPos(),
       currentHand: this.playerDiscPool.getHand(),
       selectedCommands: this.getSelectedCommands(),
       stats: {
