@@ -1812,43 +1812,6 @@ body.battle-active #desktopBar .controls input {
   display: none !important;
 }
 
-.battle-stage-layer.is-connect-dragging .battle-sd-canvas,
-.battle-stage-layer.is-connect-dragging .battle-bg-layer {
-  filter: brightness(0.62);
-  transition: filter 0.14s ease;
-}
-
-.battle-connect-drag-preview {
-  position: absolute;
-  left: 50%;
-  top: 52px;
-  transform: translateX(-50%);
-  z-index: 9;
-  min-width: 320px;
-  max-width: 680px;
-  padding: 8px 18px;
-  border-radius: 10px;
-  background: linear-gradient(180deg, rgba(255, 250, 238, 0.96) 0%, rgba(244, 234, 212, 0.96) 100%);
-  border: 2px solid #d4a652;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.52);
-  color: #4b2d18;
-  text-align: center;
-  pointer-events: none;
-}
-
-.battle-connect-drag-preview-title {
-  font-size: 13px;
-  font-weight: 800;
-  color: #b54572;
-}
-
-.battle-connect-drag-preview-desc {
-  margin-top: 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #5b4330;
-}
-
 /* Weekly Quest 610 Floating Drop Orbit */
 .stage-weekly-orbit {
   position: absolute;
@@ -2733,6 +2696,7 @@ body.battle-active #desktopBar .controls input {
 }
 
 .battle-disc-card {
+  touch-action: none;
   position: relative;
   width: 146px;
   border-radius: 10px;
@@ -3281,8 +3245,10 @@ body.battle-active #desktopBar .controls input {
 .battle-modal-backdrop {
   position: absolute;
   inset: 0;
-  z-index: 15;
-  background: rgba(8, 5, 16, 0.68);
+  /* Above the command deck (20/21), cut-ins (28) and movie (32).
+     A detail screen opened from MENU still needs to cover this layer. */
+  z-index: 33;
+  background: rgba(0, 0, 0, 0.52);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4980,86 +4946,71 @@ body.battle-active #desktopBar .controls input {
 }
 
 /* Official Connect Drag Info Card (`windowConnectInfo` at center (203, 346)) */
-.battle-connect-drag-preview.official-connect-info {
+.battle-connect-drag-preview {
   position: absolute;
-  left: 38px;
-  top: 286px;
-  width: 330px;
-  height: 118px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  box-shadow: none;
+  /* quest_layer_ui_high.windowConnectInfo anchors the centre at (203,346). */
+  left: 21px;
+  top: 265px;
+  width: 364px;
+  height: 162px;
   z-index: 25;
   pointer-events: none;
-  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.55));
 }
 
 .battle-connect-info-bg {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
+  opacity: 0.9;
 }
 
 .battle-connect-info-hdr {
   position: absolute;
-  left: 36px;
-  top: 14px;
-  width: 182px;
-  height: 22px;
-  line-height: 22px;
+  left: 24px;
+  top: 21px;
+  width: 212px;
+  line-height: 27px;
   text-align: center;
-  font-size: 12px;
-  font-weight: 800;
-  color: #fffaf0;
-  text-shadow: 0 1px 2px rgba(64, 34, 12, 0.85);
-  z-index: 2;
-}
-
-.battle-connect-info-body {
-  position: absolute;
-  left: 22px;
-  right: 18px;
-  top: 42px;
-  bottom: 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  z-index: 2;
+  font-size: 18px;
+  font-weight: 700;
+  color: white;
 }
 
 .battle-connect-info-icon {
-  width: 54px;
-  height: 54px;
-  flex: 0 0 54px;
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  width: 64px;
+  height: 64px;
   object-fit: contain;
 }
 
-.battle-connect-info-text {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.battle-connect-info-name {
-  font-size: 13px;
-  font-weight: 800;
-  color: #5b3144;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .battle-connect-info-desc {
-  margin-top: 2px;
-  font-size: 11px;
-  line-height: 1.35;
-  color: #6b4e58;
+  position: absolute;
+  left: 28px;
+  right: 22px;
+  top: 64px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #573955;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.battle-stage-layer .battle-disc-card.is-drag-source,
+.battle-stage-layer.mode-sd .battle-disc-card.is-official-disc.is-drag-source {
+  transform: none;
+  filter: brightness(0.42);
+}
+
+.battle-stage-layer.is-connect-dragging .battle-disc-card.battle-connect-ghost {
+  position: absolute;
+  z-index: 26;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: none;
 }
 
 /* ---------------- Phase 3: Official Android White-Gold Popups & Detail Screen ---------------- */

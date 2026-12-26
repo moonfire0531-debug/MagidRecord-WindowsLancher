@@ -537,7 +537,7 @@
       }
       if (this.rootEl) {
         this.rootEl.addEventListener('pointerup', () => {
-          if (this.activeSkillDirector && this.activeSkillDirector.allowTapSkip) {
+          if (!this.pauseModalOpen && !this.unitDetailOpen && this.activeSkillDirector?.allowTapSkip) {
             this.skipActiveSkillPresentation();
           }
         });
@@ -552,7 +552,7 @@
       }
       if (this.els.sdStage) {
         this.els.sdStage.addEventListener('pointerup', () => {
-          if (this.activeSkillDirector && this.activeSkillDirector.allowTapSkip) {
+          if (!this.pauseModalOpen && !this.unitDetailOpen && this.activeSkillDirector?.allowTapSkip) {
             this.skipActiveSkillPresentation();
           }
         });
@@ -575,20 +575,44 @@
         });
       }
 
+      // Keep hidden actions out of keyboard focus as well as hit testing.
+      // Unit details can be opened over the pause menu and must return to it.
+      const overlayLayers = [this.els.tipsOverlay, this.els.unitDetailOverlay, this.els.modalBackdrop];
+      const syncInputLayer = () => {
+        const top = overlayLayers.find((layer) => !layer.classList.contains('hidden'));
+        if (top) {
+          this._cancelConnectDrag();
+          this._hideTooltip();
+        }
+        for (const child of this.rootEl.children) {
+          if (child instanceof HTMLElement) child.inert = Boolean(top && child !== top);
+        }
+      };
+      const observer = new MutationObserver(syncInputLayer);
+      for (const layer of overlayLayers) observer.observe(layer, { attributeFilter: ['class'] });
+
       // Keep battle stage clicks physically isolated from underlying #gameFrame
       this.rootEl.addEventListener('pointerdown', (e) => e.stopPropagation());
       this.rootEl.addEventListener('pointerup', (e) => e.stopPropagation());
     }
 
     _bindGlobalEvents() {
-      // Connect drag move / drop handlers
+      // The stage isolates pointer events from the web game. Observe releases
+      // in capture phase, including releases outside the logical stage.
       window.addEventListener('pointermove', (e) => {
-        if (!this.connectDrag) return;
-        this._updateConnectDrag(e);
-      });
+        if (this.connectDrag?.pointerId === e.pointerId) this._updateConnectDrag(e);
+      }, true);
       window.addEventListener('pointerup', (e) => {
-        if (!this.connectDrag) return;
-        this._finishConnectDrag(e);
+        if (this.connectDrag?.pointerId === e.pointerId) this._finishConnectDrag(e);
+      }, true);
+      const cancelDrag = (e) => {
+        if (this.connectDrag?.pointerId === e.pointerId) this._cancelConnectDrag();
+      };
+      window.addEventListener('pointercancel', cancelDrag, true);
+      window.addEventListener('lostpointercapture', cancelDrag, true);
+      window.addEventListener('blur', () => this._cancelConnectDrag());
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) this._cancelConnectDrag();
       });
 
       // Battle keyboard shortcuts (only active when battle stage is on top & no story/input active)
@@ -601,12 +625,16 @@
 
         if (e.key === 'Escape') {
           e.preventDefault();
-          if (this.unitDetailOpen) {
+          if (this.connectDrag) {
+            this._cancelConnectDrag();
+          } else if (this.unitDetailOpen) {
             this.closeUnitDetail();
           } else if (this.subModalKind === 'auto' || this.subModalKind === 'help') {
             this.openPauseModal();
           } else if (this.subModalKind === 'skillConfirm' || this.subModalKind === 'fieldArt') {
             this._closeSubModal();
+          } else if (this.pauseModalOpen) {
+            this.closePauseModal();
           } else if (this.skillDrawerOpen || this.deckMode !== 'deck') {
             this.setDeckMode('deck');
           } else {
@@ -614,7 +642,7 @@
           }
           return;
         }
-        if (this.pauseModalOpen || this.unitDetailOpen || this.subModalKind) return;
+        if (this.pauseModalOpen || this.unitDetailOpen || this.subModalKind || this.connectDrag || this.isSettling) return;
         if (this.mode === 'mirror') return;
 
         if (e.key === 'm' || e.key === 'M') {
@@ -1149,6 +1177,7 @@
 
     setStageMode(mode, persist = true) {
       const next = mode === 'card' ? 'card' : 'sd';
+      this._cancelConnectDrag();
       this.stageMode = next;
       this.diagnostics.stageMode = next;
       if (persist && root.MagiaDesktop && typeof root.MagiaDesktop.setBattleStageConfig === 'function') {
@@ -1156,7 +1185,8 @@
       }
       this._applyStageModeUi();
       if (this.active && this.engine && this.mode !== 'mirror') {
-        this._renderBattlefield();
+        if (next === 'card' && this.deckMode === 'magia') this.deckMode = 'deck';
+        this._renderAll();
         if (this.stageMode === 'sd' && this.armatureRenderer) {
           this.armatureRenderer.render();
           this.diagnostics.armatureFramesRendered = this.armatureRenderer.framesRendered;
@@ -1206,7 +1236,8 @@
 
     setDeckMode(mode) {
       const next = mode === 'magia' || mode === 'skill' ? mode : 'deck';
-      if (this.isAnimating && next !== 'deck') return;
+      if (next !== 'deck' && !this._canChooseAction()) return;
+      this._cancelConnectDrag();
       this.deckMode = next;
       this.skillDrawerOpen = next === 'skill';
       this._syncDeckModeUi();
@@ -3256,10 +3287,10 @@
       this.activeTicketPlayback = null;
       this.activeSkillDirector = null;
       this.lastVoiceNumByUid.clear();
-      this.connectDrag = null;
+      this._cancelConnectDrag();
       this._suppressClickUntil = 0;
       this._lastAttackPlayerUid = 0;
-      this._hideConnectDragPreview();
+      this._hideTooltip();
       this._hideTipsOverlay();
       this._hideActionCutin();
       if (this.rootEl) {
@@ -4354,6 +4385,7 @@
     _renderDiscHand() {
       const row = this.els.discRow;
       if (!row || !this.engine) return;
+      this._cancelConnectDrag();
       const tex = getUiTex();
       row.innerHTML = '';
 
@@ -4469,30 +4501,27 @@
             `<span class="battle-disc-keyhint">[${idx + 1}]</span>`;
         }
 
-        // Pointer down initiates official Connect drag from full-CP donor's disc to any living teammate
+        // Capture on the original card so leaving the stage cannot strand a drag.
+        // Only suppress the click generated by this pointer, never the next disc.
+        let dragged = false;
         card.addEventListener('pointerdown', (e) => {
-          if (e.button !== 0 || this.isAnimating || this.autoEnabled || selIdx >= 0) return;
-          if (!canStartConnectDrag) return;
-          const stageRect = this.rootEl.getBoundingClientRect();
-          const scaleX = 1024 / (stageRect.width || 1024);
-          const scaleY = 576 / (stageRect.height || 576);
+          if (e.button !== 0 || e.isPrimary === false || this.connectDrag) return;
+          dragged = false;
+          if (!this._canChooseAction() || selIdx >= 0 || !canStartConnectDrag) return;
+          const r = this.rootEl.getBoundingClientRect();
+          this._hideTooltip();
           this.connectDrag = {
-            disc,
-            owner,
-            startX: (e.clientX - stageRect.left) * scaleX,
-            startY: (e.clientY - stageRect.top) * scaleY,
-            curX: (e.clientX - stageRect.left) * scaleX,
-            curY: (e.clientY - stageRect.top) * scaleY,
-            moved: false,
-            hoveredPos: null,
+            disc, owner, card, pointerId: e.pointerId,
+            startX: (e.clientX - r.left) * 1024 / r.width,
+            startY: (e.clientY - r.top) * 576 / r.height,
+            moved: false, hoveredPos: null,
+            suppressClick: () => { dragged = true; },
           };
+          if (e.isTrusted) card.setPointerCapture(e.pointerId);
         });
 
         card.addEventListener('click', () => {
-          if (performance.now() < this._suppressClickUntil) return;
-          if (this.isAnimating || this.autoEnabled) return;
-          if (this.connectDrag && this.connectDrag.moved) return;
-          this.selectDiscById(disc.discId);
+          if (!dragged && !this.connectDrag) this.selectDiscById(disc.discId);
         });
 
         row.appendChild(card);
@@ -4500,138 +4529,119 @@
     }
 
     // =========================================================================
-    // Connect Drag-and-Drop Line Rendering & Execution
+    // Connect gesture in logical stage coordinates
     // =========================================================================
 
-    _showConnectDragPreview(donorUnit, hoveredUnit) {
-      if (!this.rootEl || !donorUnit) return;
-      const tex = getUiTex();
-      let el = this.rootEl.querySelector('#battleConnectPreview');
-      if (!el) {
-        el = document.createElement('div');
-        el.id = 'battleConnectPreview';
-        el.className = 'battle-connect-drag-preview official-connect-info';
-        this.rootEl.appendChild(el);
-      }
-      const cSkill = donorUnit.connectSkill;
-      const skillName = this._t((cSkill && cSkill.name) || 'Connect');
-      const skillDesc = this._t((cSkill && cSkill.description) || '拖至队友身上松手发动连携');
-      const iconId = (cSkill && cSkill.icon) || '0000';
-      const targetHint = hoveredUnit ? ` → ${this._t(hoveredUnit.name)}` : '';
-      el.innerHTML =
-        `<img class="battle-connect-info-bg" src="${tex.uiSpriteUrl('ui_connect_bg.png')}" alt="" draggable="false" />` +
-        `<div class="battle-connect-info-hdr">连携${escapeHtml(targetHint)}</div>` +
-        '<div class="battle-connect-info-body">' +
-        `  <img class="battle-connect-info-icon" src="${tex.skillIconUrl(iconId)}" alt="" draggable="false" />` +
-        '  <div class="battle-connect-info-text">' +
-        `    <div class="battle-connect-info-name">${escapeHtml(skillName)}</div>` +
-        `    <div class="battle-connect-info-desc">${escapeHtml(skillDesc)}</div>` +
-        '  </div>' +
-        '</div>';
-      el.classList.remove('hidden');
+    _canChooseAction() {
+      return Boolean(this.active && this.engine && !this.isAnimating && !this.autoEnabled &&
+        !this.isSettling && !this.pauseModalOpen && !this.unitDetailOpen && !this.subModalKind &&
+        !this.resumeModalState && !this.continueModalOpen);
     }
 
-    _hideConnectDragPreview() {
-      if (!this.rootEl) return;
-      const el = this.rootEl.querySelector('#battleConnectPreview');
-      if (el && el.parentNode) {
-        el.parentNode.removeChild(el);
+    _showConnectDragPreview(drag) {
+      const tex = getUiTex();
+      const skill = drag.owner.connectSkill;
+      const preview = document.createElement('div');
+      preview.id = 'battleConnectPreview';
+      preview.className = 'battle-connect-drag-preview';
+      preview.innerHTML =
+        `<img class="battle-connect-info-bg" src="${tex.uiSpriteUrl('ui_connect_bg.png')}" alt="" />` +
+        '<div class="battle-connect-info-hdr">连携</div>' +
+        `<img class="battle-connect-info-icon" src="${tex.skillIconUrl(skill?.icon)}" alt="" />` +
+        `<div class="battle-connect-info-desc">${escapeHtml(this._t(skill?.description || skill?.name || '拖至队友身上松手发动连携'))}</div>`;
+      this.rootEl.appendChild(preview);
+      drag.preview = preview;
+
+      const ghost = drag.card.cloneNode(true);
+      ghost.classList.remove('can-connect');
+      ghost.classList.add('battle-connect-ghost');
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.removeAttribute('data-disc-id');
+      ghost.removeAttribute('data-disc-idx');
+      this.rootEl.appendChild(ghost);
+      drag.ghost = ghost;
+      drag.card.classList.add('is-drag-source');
+      this.rootEl.classList.add('is-connect-dragging');
+      this._hideTooltip();
+
+      const selector = this.stageMode === 'sd' ? '.battle-sd-unit-hud.side-player' : '.battle-unit-card.side-player';
+      drag.targets = [];
+      for (const el of this.rootEl.querySelectorAll(selector)) {
+        const pos = Number(el.dataset.pos);
+        const unit = this.engine.model.playerCamp.getUnitByPos(pos);
+        if (!unit?.isEnabledArt() || unit.uniqueId === drag.owner.uniqueId || unit.isDead) continue;
+        el.classList.add('connect-drop-ready');
+        drag.targets.push({ el, pos, hitbox: el.querySelector('.battle-sd-hitbox') || el });
+      }
+      if (this.armatureRenderer) {
+        this.armatureRenderer.connectEligiblePosSet = new Set(drag.targets.map((t) => t.pos));
       }
     }
 
     _updateConnectDrag(e) {
       const drag = this.connectDrag;
       if (!drag || !this.engine) return;
-      const stageRect = this.rootEl.getBoundingClientRect();
-      const scaleX = 1024 / (stageRect.width || 1024);
-      const scaleY = 576 / (stageRect.height || 576);
-      drag.curX = (e.clientX - stageRect.left) * scaleX;
-      drag.curY = (e.clientY - stageRect.top) * scaleY;
-      const dist = Math.hypot(drag.curX - drag.startX, drag.curY - drag.startY);
-      if (dist > 10) {
+      const stage = this.rootEl.getBoundingClientRect();
+      const x = (e.clientX - stage.left) * 1024 / stage.width;
+      const y = (e.clientY - stage.top) * 576 / stage.height;
+      if (!drag.moved) {
+        if (Math.hypot(x - drag.startX, y - drag.startY) <= 10) return;
         drag.moved = true;
+        this._showConnectDragPreview(drag);
       }
-      if (!drag.moved) return;
 
-      this.rootEl.classList.add('is-connect-dragging');
+      drag.ghost.style.left = x + 'px';
+      drag.ghost.style.top = y + 'px';
 
-      // Highlight valid living actionable ally drop targets (green official ground markers in SD view!)
-      const playerSelector =
-        this.stageMode === 'sd' ? '.battle-sd-unit-hud.side-player' : '.battle-unit-card.side-player';
-      const playerCards = this.rootEl.querySelectorAll(playerSelector);
+      // Front and back rows overlap. Choose one nearest eligible body at the
+      // actual drop point, independent of DOM order and display scale.
+      let best = Infinity;
       let hoveredPos = null;
-      let hoveredUnit = null;
-      const eligiblePosSet = new Set();
-      const pad = 16;
-      playerCards.forEach((el) => {
-        const pos = Number(el.dataset.pos);
-        const unit = this.engine.model.playerCamp.getUnitByPos(pos);
-        const valid =
-          unit &&
-          !unit.isDead &&
-          unit.isEnabledArt() &&
-          drag.owner &&
-          unit.uniqueId !== drag.owner.uniqueId;
-        if (valid) eligiblePosSet.add(pos);
-        el.classList.toggle('connect-drop-ready', Boolean(valid));
-        const r = el.getBoundingClientRect();
-        const over =
-          valid &&
-          e.clientX >= r.left - pad &&
-          e.clientX <= r.right + pad &&
-          e.clientY >= r.top - pad &&
-          e.clientY <= r.bottom + pad;
-        el.classList.toggle('connect-drop-hover', Boolean(over));
-        if (over) {
-          hoveredPos = pos;
-          hoveredUnit = unit;
+      if (x >= 0 && x <= 1024 && y >= 0 && y <= 576) {
+        for (const { pos, hitbox } of drag.targets) {
+          const r = hitbox.getBoundingClientRect();
+          const dx = (e.clientX - r.left - r.width / 2) * 1024 / stage.width;
+          const dy = (e.clientY - r.top - r.height / 2) * 576 / stage.height;
+          if (Math.abs(dx) > r.width * 512 / stage.width + 10 ||
+              Math.abs(dy) > r.height * 288 / stage.height + 10) continue;
+          const distance = dx * dx + dy * dy;
+          if (distance < best) { best = distance; hoveredPos = pos; }
         }
-      });
-      if (this.armatureRenderer) {
-        this.armatureRenderer.connectEligiblePosSet = eligiblePosSet;
-        this.armatureRenderer.connectHoverPos = hoveredPos;
       }
+      for (const { el, pos } of drag.targets) el.classList.toggle('connect-drop-hover', pos === hoveredPos);
+      if (this.armatureRenderer) this.armatureRenderer.connectHoverPos = hoveredPos;
       drag.hoveredPos = hoveredPos;
-      this._showConnectDragPreview(drag.owner, hoveredUnit);
-
-      // Draw glowing SVG Bezier Connect arc
-      const midX = (drag.startX + drag.curX) / 2;
-      const midY = Math.min(drag.startY, drag.curY) - 42;
-      const color = hoveredPos !== null ? '#72ff9d' : '#ffe066';
-      this.els.fxSvg.innerHTML =
-        `<path d="M ${drag.startX} ${drag.startY} Q ${midX} ${midY} ${drag.curX} ${drag.curY}" ` +
-        `stroke="${color}" stroke-width="5" stroke-linecap="round" fill="none" opacity="0.92" />` +
-        `<circle cx="${drag.curX}" cy="${drag.curY}" r="9" fill="${color}" opacity="0.95" />`;
     }
 
-    _finishConnectDrag(e) {
+    _cancelConnectDrag() {
       const drag = this.connectDrag;
-      if (drag && drag.moved) {
-        this._suppressClickUntil = performance.now() + 280;
-      }
+      if (!drag) return;
       this.connectDrag = null;
-      this._clearFxSvg();
-      this._hideConnectDragPreview();
+      drag.suppressClick();
+      if (drag.card.hasPointerCapture(drag.pointerId)) drag.card.releasePointerCapture(drag.pointerId);
+      drag.preview?.remove();
+      drag.ghost?.remove();
+      drag.card.classList.remove('is-drag-source');
+      this.rootEl.classList.remove('is-connect-dragging');
+      for (const { el } of drag.targets || []) el.classList.remove('connect-drop-ready', 'connect-drop-hover');
       if (this.armatureRenderer) {
         this.armatureRenderer.connectEligiblePosSet.clear();
         this.armatureRenderer.connectHoverPos = null;
       }
-      if (this.rootEl) {
-        this.rootEl.classList.remove('is-connect-dragging');
+    }
+
+    _finishConnectDrag(e) {
+      const drag = this.connectDrag;
+      if (!drag) return;
+      this._updateConnectDrag(e);
+      if (!drag.moved) {
+        this.connectDrag = null;
+        return; // let a normal click choose the donor's own action
       }
-
-      const playerCards = this.rootEl.querySelectorAll(
-        '.battle-unit-card.side-player, .battle-sd-unit-hud.side-player'
-      );
-      playerCards.forEach((el) => {
-        el.classList.remove('connect-drop-ready', 'connect-drop-hover');
-      });
-
-      if (!drag || !drag.moved || drag.hoveredPos === null || !this.engine) return;
-      if (e) e.stopPropagation();
-
+      this._cancelConnectDrag();
+      if (drag.hoveredPos === null || !this._canChooseAction()) return;
       const targetUnit = this.engine.model.playerCamp.getUnitByPos(drag.hoveredPos);
-      if (!targetUnit || targetUnit.isDead || !drag.owner) return;
+      if (!targetUnit?.isEnabledArt() || targetUnit.isDead || !drag.owner.canConnect()) return;
 
       // Official rule: transfer donor's dragged disc directly to receiver (no receiver hand disc required!)
       const ok =
@@ -4646,7 +4656,6 @@
       if (ok) {
         this._playSeSafe('1004');
         this._playUnitVoiceType(drag.owner, 2);
-        this._showBanner(`CONNECT → ${this._t(targetUnit.name)}`, 'combo-PUELLA', 550);
         this._afterCommandSelected();
       }
     }
@@ -4656,7 +4665,7 @@
     // =========================================================================
 
     selectDiscByIndex(handIndex) {
-      if (!this.engine || this.isAnimating || this.autoEnabled) return false;
+      if (!this._canChooseAction() || this.deckMode !== 'deck' || this.connectDrag) return false;
       const hand = this.engine.getHand();
       const disc = hand[handIndex];
       if (!disc) return false;
@@ -4664,7 +4673,7 @@
     }
 
     selectDiscById(discId) {
-      if (!this.engine || this.isAnimating || this.autoEnabled) return false;
+      if (!this._canChooseAction() || this.deckMode !== 'deck' || this.connectDrag) return false;
       const selected = this.engine.getSelectedCommands();
       const existingIdx = selected.findIndex((c) => c.kind === 'DISC' && c.discId === discId);
       if (existingIdx >= 0) {
@@ -4688,7 +4697,8 @@
     }
 
     cancelLastDisc() {
-      if (!this.engine || this.isAnimating || this.autoEnabled) return false;
+      if (this.connectDrag) { this._cancelConnectDrag(); return true; }
+      if (!this._canChooseAction()) return false;
       if (this.engine.cancelDisc()) {
         this._playSeSafe('1003');
         this._renderAll();
@@ -4716,7 +4726,8 @@
     }
 
     openSkillDrawer(focusPos) {
-      if (!this.engine || this.isAnimating) return;
+      if (!this._canChooseAction()) return;
+      this._cancelConnectDrag();
       this.deckMode = 'skill';
       this.skillDrawerOpen = true;
       this._syncDeckModeUi();
@@ -4944,6 +4955,7 @@
 
     setAuto(enabled) {
       const tex = getUiTex();
+      if (enabled) this._cancelConnectDrag();
       this.autoEnabled = Boolean(enabled);
       this.diagnostics.autoEnabled = this.autoEnabled;
       if (this.els && this.els.autoBtn) {
@@ -5675,6 +5687,7 @@
     // =========================================================================
 
     _showUnitTooltip(unit, snap, e) {
+      if (this.connectDrag || !this._canChooseAction()) return;
       const tip = this.els.tooltip;
       if (!tip) return;
       const align = ALIGN_META[snap.align] || ALIGN_META[0];
@@ -5756,6 +5769,8 @@
     openPauseModal() {
       if (!this.engine) return;
       const tex = getUiTex();
+      this._cancelConnectDrag();
+      this._hideTooltip();
       this.pauseModalOpen = true;
       this.subModalKind = 'pause';
       if (this.battleClock) this.battleClock.setPaused(true);
@@ -6004,6 +6019,8 @@
       ];
       if (allUnits.length === 0) return;
       let target = allUnits.find((u) => u.uniqueId === initialUid) || allUnits.find((u) => !u.isDead) || allUnits[0];
+      this._cancelConnectDrag();
+      this._hideTooltip();
       this.unitDetailOpen = true;
       this.unitDetailUid = target.uniqueId;
       if (this.battleClock) this.battleClock.setPaused(true);

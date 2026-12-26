@@ -249,9 +249,10 @@ const QUEST_UI_ATLASES: readonly QuestAtlasSource[] = [
   },
   {
     key: 'qb_help',
+    // The scene override is packed in a different orientation (1108x980)
+    // without a matching plist. The APK pair already contains the Chinese UI.
     plistPath: 'package/quest/qb_help/qb_help.plist',
-    pngPath: 'resource/image_native/scene/quest/qb_help/qb_help.png',
-    fallbackPngPath: 'package/quest/qb_help/qb_help.png',
+    pngPath: 'package/quest/qb_help/qb_help.png',
   },
   {
     key: 'ui_autobattle',

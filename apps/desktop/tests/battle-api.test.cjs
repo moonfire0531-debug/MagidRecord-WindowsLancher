@@ -442,6 +442,21 @@ test('Phase 0 Android battle UI atlases, rotated-frame un-rotation, skill-icon, 
   assert.equal(help06.body.readUInt32BE(16), 600, 'qb_help_06.png upright width must be 600');
   assert.equal(help06.body.readUInt32BE(20), 376, 'qb_help_06.png upright height must be 376');
 
+  // Every tab and page must fit its texture. The scene PNG is transposed
+  // relative to the APK plist and would clip the bottom row of tabs.
+  const helpSheet = api.handle('/_battle/api/ui-atlas', new URLSearchParams('key=qb_help&raw=1'));
+  const helpMeta = api.handle('/_battle/api/ui-atlas', new URLSearchParams('key=qb_help'));
+  const frames = JSON.parse(helpMeta.body).frames;
+  assert.equal(Object.keys(frames).length, 15);
+  for (const [name, rect] of Object.entries(frames)) {
+    const { x, y, w, h, rotated } = rect;
+    assert.ok(x + (rotated ? h : w) <= helpSheet.body.readUInt32BE(16), name);
+    assert.ok(y + (rotated ? w : h) <= helpSheet.body.readUInt32BE(20), name);
+    const sprite = api.handle('/_battle/api/ui-sprite', new URLSearchParams({ frame: name }));
+    assert.equal(sprite.status, 200, name);
+    assert.deepEqual([sprite.body.readUInt32BE(16), sprite.body.readUInt32BE(20)], [w, h], name);
+  }
+
   // 3. /_battle/api/skill-icon resolves real icon + falls back to 0000 on missing
   const sk1012 = api.handle('/_battle/api/skill-icon', new URLSearchParams('id=1012'));
   assert.ok(sk1012 && sk1012.status === 200);
