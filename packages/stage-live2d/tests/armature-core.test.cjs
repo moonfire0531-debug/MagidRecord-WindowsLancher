@@ -18,6 +18,7 @@ const {
   classifyVfxSemantic,
   evalCocosTween,
   getGridWorldPos,
+  getAttackCameraTarget,
   getPriority,
   getVfxEntryForKeyframe,
   parseExportJsonArmature,
@@ -420,4 +421,22 @@ test('BattleClock and M4_BATTLE_PRESENTATION_SPEC §2.3 parallelogram grid & get
   clock.pushSlow(30, 25);
   clock.cancelSlow();
   assert.equal(clock.getTimeScale(), 3);
+});
+
+test('attack cameras keep the entire Blast line visible independently of the selected cell', () => {
+  const project = (side, pos, pattern) => getAttackCameraTarget(side, pos, pattern);
+  for (const pos of [2, 5, 8]) {
+    assert.deepEqual(project('enemy', pos, 'h'), { x: -158, y: 20 });
+    assert.deepEqual(project('player', pos, 'h'), { x: 258, y: 20 });
+  }
+  for (const pos of [1, 2, 3]) {
+    assert.deepEqual(project('enemy', pos, 'v'), { x: -22, y: 20 });
+  }
+  for (const pos of [1, 5, 9]) {
+    assert.deepEqual(project('enemy', pos, 's'), project('enemy', 5, 'unit'));
+    assert.deepEqual(project('player', pos, 'b'), project('player', 5, 'unit'));
+  }
+  assert.deepEqual(project('enemy', 3, 's'), project('enemy', 3, 'unit'));
+  assert.deepEqual(project('enemy', 7, 's'), project('enemy', 7, 'unit'));
+  assert.deepEqual(project('enemy', 2, 'unit'), { x: -22, y: 20 });
 });

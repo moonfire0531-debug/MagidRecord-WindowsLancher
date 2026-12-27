@@ -93,6 +93,32 @@ export function getGridWorldPos(side: 'player' | 'enemy', pos: number): GridWorl
   };
 }
 
+/**
+ * QbTicket::getUnitGrid projects the targeted line onto the middle of
+ * the formation, including empty cells. A short corner diagonal that
+ * misses the midline retains the selected cell.
+ */
+export function getAttackCameraTarget(
+  side: 'player' | 'enemy',
+  pos: number,
+  pattern: 'unit' | 'h' | 'v' | 's' | 'b'
+): { x: number; y: number } {
+  let { gx, gy } = posToGridXY(pos, side);
+  if (pattern === 'h') gy = 1;
+  if (pattern === 'v') gx = 1;
+  if (pattern === 's' || pattern === 'b') {
+    const center = gy + (pattern === 's' ? gx - 1 : 1 - gx);
+    if (center >= 0 && center < 3) {
+      gx = 1;
+      gy = center;
+    }
+  }
+  const focused = gy * 3 + (side === 'player' ? gx + 1 : 3 - gx);
+  const pt = getGridWorldPos(side, focused);
+  // The player's portrait occupies the right of the shot when attacking.
+  return { x: pt.worldX + (side === 'enemy' ? 100 : 0), y: pt.worldY + 80 };
+}
+
 export function worldToCanvas(worldX: number, worldY: number): { x: number; y: number } {
   return {
     x: STAGE_LOGICAL_WIDTH / 2 + worldX,

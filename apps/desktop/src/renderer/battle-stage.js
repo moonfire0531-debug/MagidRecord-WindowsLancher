@@ -5611,7 +5611,8 @@
 
               const friendly = actorAv.side === 'player';
               const field = this.armatureRenderer;
-              field.focusAttack(actorAv.side, actorAv.worldX, actorAv.worldY + 75, new Set(), actorAv, .2);
+              field.focusAttack(actorAv.side, actorAv.worldX + (friendly ? 60 : -60),
+                actorAv.worldY + 50, new Set(), actorAv, .2);
               if (friendly) field.selectedActorPosSet = new Set([actorAv.pos]);
               await this._playAttackClip(actorAv, inClip, 210);
               if (seq !== this.sessionSeq) return;
@@ -5633,11 +5634,13 @@
                   }
                 }
                 const melee = mType === 1 || mType === 2;
-                const bias = melee ? 100 : 60;
                 const subjects = new Set(hits.map((hit) => hit.targetUniqueId));
+                const side = friendly ? 'enemy' : 'player';
+                const pattern = isBlastH ? 'h' : isBlastV ? 'v' : isBlastS ? 's' : isBlastB ? 'b' : 'unit';
+                const pos = ar?.targetPos ?? hits[0]?.targetPos ?? 5;
+                const shot = root.MagiaArmatureCore.getAttackCameraTarget(side, pos, pattern);
                 field.selectedActorPosSet.clear();
-                field.focusAttack(friendly ? 'enemy' : 'player', targetPos.x + (friendly ? bias : -bias),
-                  targetPos.y + 50, subjects, melee ? actorAv : null, 0);
+                field.focusAttack(side, shot.x, shot.y, subjects, melee ? actorAv : null, 0);
               }
               await this._playAttackClip(actorAv, outClip, 420);
               if (seq !== this.sessionSeq) return;
