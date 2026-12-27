@@ -2894,7 +2894,7 @@ body.battle-active #desktopBar .controls input {
 }
 
 .battle-stage-layer.is-start-banner :is(.battle-tex-wave, .battle-tex-turn, .battle-tex-chest),
-.battle-stage-layer.is-entering-wave :is(.battle-sd-hud-layer, .battle-boss-hp-bar) {
+.battle-stage-layer:is(.is-entering-wave, .is-skill-intro) :is(.battle-sd-hud-layer, .battle-boss-hp-bar) {
   visibility: hidden;
 }
 .battle-hud-effects {

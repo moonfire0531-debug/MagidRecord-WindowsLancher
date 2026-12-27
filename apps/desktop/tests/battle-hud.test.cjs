@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const rendererDir = path.resolve(__dirname, '../dist/renderer');
 
 function loadBattleHud() {
-  const window = { MagiaBattleEngine: require('@magia/battle-engine') };
+  const window = { MagiaBattleEngine: require('@magia/battle-engine'), MagiaArmatureCore: require('@magia/stage-live2d') };
   for (const script of ['battle-ui-textures.js', 'battle-stage.js']) {
     vm.runInNewContext(fs.readFileSync(path.join(rendererDir, script), 'utf8'), { window });
   }
@@ -211,6 +211,49 @@ test('attack zoom is relative to the shot and keeps the current subject in frame
   assert.equal(renderer.isInShot(target), true);
   actor.vanished = true;
   assert.equal(renderer.isInShot(actor), false);
+});
+
+test('skill controls and pause cannot dismiss a cinematic or skip the following action', () => {
+  const { stage } = loadBattleHud();
+  const tap = { button: 0, isPrimary: true, target: { closest: () => null } };
+  stage.skillMovieState = { active: false };
+  assert.equal(stage._canSkipSkillAt(tap), false);
+  stage.activeSkillDirector = { allowTapSkip: true };
+  assert.equal(stage._canSkipSkillAt(tap), true);
+  assert.equal(stage._canSkipSkillAt({ ...tap, button: 2 }), false);
+  assert.equal(stage._canSkipSkillAt({ ...tap, isPrimary: false }), false);
+  assert.equal(stage._canSkipSkillAt({ ...tap, target: { closest: (css) => css.includes('button') } }), false);
+  stage.presentationPaused = true;
+  assert.equal(stage._canSkipSkillAt(tap), false);
+  stage.activeSkillDirector = null;
+  stage.presentationPaused = false;
+  stage.skillMovieState.active = true;
+  assert.equal(stage._canSkipSkillAt(tap), true);
+});
+
+test('field cut uses the emitting skill atlas, formation center and authored camera track', () => {
+  const { stage } = loadBattleHud();
+  const core = require('@magia/stage-live2d');
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'armature-renderer.js'), 'utf8'), { window });
+  const renderer = stage.armatureRenderer = Object.create(window.BattleArmatureRenderer.prototype);
+  renderer.camera = { x: 0, y: 0, scale: 1 };
+  const avatar = { side: 'player', id: 'caster' };
+  const asset = { armature: { movements: new Set(['Out01']) } };
+  const overlays = [];
+  renderer.playSkillOverlay = (...args) => overlays.push(args);
+  stage._handleSpatialPlayEvent({ spatialMode: 'f', spatialIndex: 4, clip: 'Out01' }, { avatar, overlay: { asset } }, true);
+  assert.equal(overlays.length, 1);
+  const [src, clip, opts] = overlays[0];
+  assert.equal(src, asset);
+  assert.equal(clip, 'Out01');
+  const point = core.getGridWorldPos('enemy', 5);
+  assert.deepEqual([opts.x, opts.y, opts.scale, opts.useCamera], [point.worldX, point.worldY, core.FIELD_UNIT_SCALE, true]);
+  const owner = { ...opts, instance: { evaluatePose: () => ({ boneWorldMats: new Map([['camera', { tx: -120, ty: 325 }]]) }) } };
+  assert.equal(renderer.setSkillCamera(owner, { scalePct: 70, durationSec: 0 }), true);
+  assert.deepEqual([renderer.camera.x, renderer.camera.y, renderer.camera.scale], [-120, 325, .525]);
+  assert.equal(renderer.setSkillCamera(owner, { targetExpr: 'missing' }), false);
+  assert.equal(renderer.setSkillCamera({ ...owner, useCamera: false }, {}), false);
 });
 
 test('field layers retain native dimensions and sprites use their untrimmed pivots', () => {

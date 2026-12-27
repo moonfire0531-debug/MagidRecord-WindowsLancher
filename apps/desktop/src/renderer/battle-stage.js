@@ -558,34 +558,10 @@
       if (this.els.fieldArtBtn) {
         this.els.fieldArtBtn.addEventListener('click', () => this.openFieldArtModal());
       }
-      if (this.els.skillMovieOverlay) {
-        this.els.skillMovieOverlay.addEventListener('pointerup', (e) => {
-          e.stopPropagation();
-          this.skipActiveSkillPresentation();
-        });
-      }
-      if (this.rootEl) {
-        this.rootEl.addEventListener('pointerup', () => {
-          if (!this.pauseModalOpen && !this.unitDetailOpen && this.activeSkillDirector?.allowTapSkip) {
-            this.skipActiveSkillPresentation();
-          }
-        });
-      }
-      if (this.els.cutinLayer) {
-        this.els.cutinLayer.addEventListener('pointerup', (e) => {
-          if (this.activeSkillDirector) {
-            e.stopPropagation();
-            this.skipActiveSkillPresentation();
-          }
-        });
-      }
-      if (this.els.sdStage) {
-        this.els.sdStage.addEventListener('pointerup', () => {
-          if (!this.pauseModalOpen && !this.unitDetailOpen && this.activeSkillDirector?.allowTapSkip) {
-            this.skipActiveSkillPresentation();
-          }
-        });
-      }
+      this.rootEl.addEventListener('pointerup', (event) => {
+        if (!this._canSkipSkillAt(event)) return;
+        this.skipActiveSkillPresentation();
+      });
       this.els.skillDrawerBtn.addEventListener('click', () => this.toggleSkillDrawer());
       this.els.skillDrawerCloseBtn.addEventListener('click', () => this.closeSkillDrawer());
       this.els.undoBtn.addEventListener('click', () => this.cancelLastDisc());
@@ -787,8 +763,8 @@
         this.armatureRenderer = new root.BattleArmatureRenderer({
           canvas: this.els.sdCanvas,
           vfxPlayer: this.vfxPlayer,
-          onFrameEvent: (evt, av, boneName, frameIndex) => {
-            this._handleArmatureFrameEvent(evt, av, boneName, frameIndex);
+          onFrameEvent: (evt, av, boneName, frameIndex, overlay) => {
+            this._handleArmatureFrameEvent(evt, av, boneName, frameIndex, overlay);
           },
         });
         this.hudEffects = new root.BattleHudEffects(this.els.hudEffects, this.armatureRenderer);
@@ -863,7 +839,6 @@
           onNameAnime: () => {
             const dir = this.activeSkillDirector;
             if (!dir) return;
-            this._showSkillNameBanner(dir.unit, dir.skillName, dir.kind);
             if (dir.skillAsset && this.armatureRenderer) {
               const nameClip = dir.side === 'l' ? 'name_l' : 'name_r';
               if (dir.skillAsset.armature.movements.has(nameClip)) {
@@ -872,8 +847,10 @@
                   sourceAvatar: dir.actorAv,
                   loop: false,
                 });
+                return;
               }
             }
+            this._showSkillNameBanner(dir.unit, dir.skillName, dir.kind);
           },
           onPlayMovie: () => {
             this._handleSkillPlayMovieEvent();
@@ -886,15 +863,20 @@
               this.armatureRenderer.triggerShake(cmd.cmd, cmd.frames || 10, cmd.amplitude || 18);
             }
           },
-          onFade: (cmd) => {
+          onFade: (cmd, ctx) => {
+            // Avatar masks are below the full-screen animation. Applying them
+            // to the top of the scene hides the skill and its name animation.
+            const cinematic = !!ctx?.overlay;
+            if (cinematic && cmd.args.some((arg) => /^(ava|bot)/.test(arg))) return;
             if (this.armatureRenderer && cmd.color) {
               this.armatureRenderer.triggerFade(
                 cmd.color.r,
                 cmd.color.g,
                 cmd.color.b,
                 cmd.fadeDirection || 'out',
-                cmd.frames || 15,
-                cmd.fadeOpacity || 75
+                cmd.frames ?? 15,
+                cinematic ? 100 : cmd.fadeOpacity || 75,
+                cinematic
               );
             }
           },
@@ -910,6 +892,7 @@
           },
           onZoom: (cmd, ctx) => {
             if (!this.armatureRenderer) return;
+            if (cmd.cmd === 'zoomSelf' && this.armatureRenderer.setSkillCamera(ctx?.overlay, cmd)) return;
             const dur = Math.max(0, cmd.durationSec ?? .25);
             if (this.armatureRenderer.attackView && (cmd.cmd === 'zoomUnit' || cmd.cmd === 'zoomUnitCancel')) {
               this.armatureRenderer.zoomAttack(cmd.cmd === 'zoomUnitCancel' ? 100 : cmd.scalePct, dur, cmd.easeOff);
@@ -1008,11 +991,12 @@
       this._applyStageModeUi();
     }
 
-    _handleArmatureFrameEvent(rawEvt, avatar, boneName, frameIndex) {
+    _handleArmatureFrameEvent(rawEvt, avatar, boneName, frameIndex, overlay) {
       if (!this.frameEventInterpreter || !rawEvt) return;
       this.frameEventInterpreter.dispatch(rawEvt, {
         actorUniqueId: avatar ? avatar.uniqueId : 0,
         avatar,
+        overlay,
         boneName,
         frameIndex,
       });
@@ -1029,8 +1013,18 @@
       const targetSide = av.side === 'player' ? 'enemy' : 'player';
       const pb = this.activeTicketPlayback;
       const points = [];
-
-      if (pb && Array.isArray(pb.hits) && pb.hits.length > 0) {
+      const source = ctx.overlay?.asset;
+      const skillClip = source?.armature.movements.has(cmd.clip);
+      const fixed = isField && cmd.spatialMode === 'f';
+      if (isField && (cmd.spatialMode === 'c' || cmd.spatialMode === 'd')) {
+        points.push({ x: 0, y: 0 });
+      } else if (isField && cmd.spatialMode === 'p') {
+        points.push({ x: av.worldX, y: av.worldY });
+      } else if (fixed && cmd.spatialIndex >= 0 && cmd.spatialIndex <= 8) {
+        // f4 is the center of the targeted formation, even on an empty tile.
+        const gp = core.getGridWorldPos(targetSide, cmd.spatialIndex + 1);
+        points.push({ x: gp.worldX, y: gp.worldY });
+      } else if (pb && Array.isArray(pb.hits) && pb.hits.length > 0) {
         const matched = this._filterHitsBySpatial(pb.hits, cmd.spatialMode || 'a', cmd.spatialIndex || 0);
         const list = matched.length > 0 ? matched : pb.hits;
         for (const hit of list) {
@@ -1053,6 +1047,16 @@
         const k = `${Math.round(pt.x)}:${Math.round(pt.y)}`;
         if (seen.has(k)) continue;
         seen.add(k);
+        if (skillClip && this.armatureRenderer) {
+          // Spawn from the emitter's atlas. A Doppel subclip such as Out01
+          // does not exist in the ordinary SD avatar's armature.
+          const useCamera = !this.armatureRenderer.skillIntro && cmd.spatialMode !== 'c' && cmd.spatialMode !== 'd';
+          this.armatureRenderer.playSkillOverlay(source, cmd.clip, {
+            sourceAvatar: av, x: pt.x, y: pt.y, zOrder: cmd.zOrder, useCamera,
+            scale: useCamera ? core.FIELD_UNIT_SCALE : 1,
+          });
+          continue;
+        }
         const spawned =
           cmd.clip && this.armatureRenderer
             ? this.armatureRenderer.spawnSubClip(av.id, cmd.clip, pt.x, pt.y, {
@@ -1843,6 +1847,13 @@
       }
     }
 
+    _canSkipSkillAt(event) {
+      if (this.presentationPaused || this.pauseModalOpen || this.unitDetailOpen ||
+          event.button !== 0 || !event.isPrimary) return false;
+      if (!this.activeSkillDirector?.allowTapSkip && !this.skillMovieState.active) return false;
+      return !event.target.closest('button, input, select, a, .battle-top-bar, .battle-modal-backdrop');
+    }
+
     skipActiveSkillPresentation() {
       const dir = this.activeSkillDirector;
       if (this.skillMovieState.active) {
@@ -1851,6 +1862,7 @@
       if (dir && !dir.skipped) {
         dir.skipped = true;
         if (dir.inOverlay) dir.inOverlay.stop();
+        if (dir.outOverlay) dir.outOverlay.stop();
         if (typeof dir.skipResolve === 'function') {
           const fn = dir.skipResolve;
           dir.skipResolve = null;
@@ -1896,16 +1908,21 @@
         // 2. Pre-launch presentation (Doppel meta + VoiceType 11; Magia white flash + SE 71)
         if (isDoppel) {
           this._playUnitVoiceType(unit, 11);
-          if (this.armatureRenderer) {
-            this.armatureRenderer.triggerFade(96, 36, 152, 'out', 16, 62);
-            if (actorAv) {
-              this.armatureRenderer.playClip(actorAv.id, 'meta', { loop: false });
-            }
+          if (actorAv && this.armatureRenderer && !(this.autoEnabled && this.skipMagiaInAuto)) {
+            const field = this.armatureRenderer;
+            field.focusAttack(actorAv.side, actorAv.worldX, actorAv.worldY + 50, new Set(), actorAv, .2);
+            field.attackView.solo = true;
+            await this._sleep(200);
+            if (seq !== this.sessionSeq || !this.active) return;
+            const clip = field.playClip(actorAv.id, 'meta', { loop: false });
+            const movement = actorAv.asset.armature.movements.get(clip);
+            const duration = movement && clip === 'meta'
+              ? 1000 * movement.durationFrames / (60 * movement.speedScale) : 260;
+            await this._sleep(duration);
+            if (seq !== this.sessionSeq || !this.active) return;
+            this._restoreAvatarIdle(actorAv.uniqueId);
+            field.attackView = null;
           }
-          if (actorAv && this.vfxPlayer) {
-            this.vfxPlayer.playNamedVfx('ef_battle1002', actorAv.worldX, -actorAv.worldY - 40, 'rear', actorAv.align);
-          }
-          await this._sleep(260);
         } else {
           this._playSeSafe(BATTLE_SE_BY_INDEX[71]);
           this._playUnitVoiceType(unit, 15);
@@ -2021,7 +2038,8 @@
           });
 
         if (skillAsset && this.armatureRenderer && skillAsset.armature.movements.has('action_in')) {
-          this._showSkillNameBanner(unit, skillName, kind);
+          this.rootEl.classList.add('is-skill-intro');
+          this.armatureRenderer.beginSkillIntro(skillAsset);
           const inOv = this.armatureRenderer.playSkillOverlay(skillAsset, 'action_in', {
             zOrder: 200,
             sourceAvatar: actorAv,
@@ -2029,12 +2047,12 @@
           });
           dir.inOverlay = inOv;
           const movDef = skillAsset.armature.movements.get('action_in');
-          const rawMs = movDef ? ((movDef.durationFrames || 60) / 60) * 1000 : 900;
+          const rawMs = movDef ? 1000 * movDef.durationFrames / (60 * movDef.speedScale) : 900;
           // P2-1: Manual mode plays full CocoStudio Magia/Doppel duration (tap anywhere to skip);
           // Auto mode keeps brisk cap so farming & smoke tests stay fast.
           const estMs = this.autoEnabled
             ? Math.min(2400, Math.max(480, rawMs))
-            : Math.min(18000, Math.max(1200, rawMs + 800));
+            : Math.max(1200, rawMs + 800);
           await waitOverlayOrCap(inOv, estMs);
           if (inOv) inOv.stop();
           if (dir.moviePromise) {
@@ -2051,7 +2069,16 @@
             await this._sleep(460);
           }
         }
-        if (seq !== this.sessionSeq || !this.active) return;
+        if (seq !== this.sessionSeq || !this.active || dir.skipped) return;
+
+        this.rootEl.classList.remove('is-skill-intro');
+        if (this.armatureRenderer) {
+          const field = this.armatureRenderer;
+          field.clearSkillOverlays();
+          const targetSide = side === 'r' ? 'enemy' : 'player';
+          field.focusAttack(targetSide, targetSide === 'enemy' ? -258 : 258, 20,
+            new Set(this.activeTicketPlayback.hits.map((hit) => hit.targetUniqueId)), null, 0);
+        }
 
         // Ensure movie overlay and cut-in are cleanly dismissed before `action_out`
         if (this.skillMovieState.active) {
@@ -2066,11 +2093,12 @@
             sourceAvatar: actorAv,
             loop: false,
           });
+          dir.outOverlay = outOv;
           const movDef = skillAsset.armature.movements.get('action_out');
-          const rawMs = movDef ? ((movDef.durationFrames || 45) / 60) * 1000 : 750;
+          const rawMs = movDef ? 1000 * movDef.durationFrames / (60 * movDef.speedScale) : 750;
           const estMs = this.autoEnabled
             ? Math.min(1800, Math.max(450, rawMs))
-            : Math.min(14000, Math.max(900, rawMs + 600));
+            : Math.max(900, rawMs + 600);
           await waitOverlayOrCap(outOv, estMs);
           if (outOv) outOv.stop();
         } else if (actorAv && this.armatureRenderer) {
@@ -2080,16 +2108,22 @@
           await this._sleep(260);
         }
       } finally {
-        if (this.skillMovieState.active) {
-          this._stopSkillMovie(false);
-        }
-        if (this.armatureRenderer) {
-          this.armatureRenderer.clearSkillOverlays();
-        }
-        this._hideCutinLayer();
-        this.activeSkillDirector = null;
-        this._setBgmDucking(false);
+        if (seq === this.sessionSeq) this._finishSkillPresentation();
       }
+    }
+
+    _finishSkillPresentation() {
+      if (this.skillMovieState.active) this._stopSkillMovie(false);
+      this.rootEl.classList.remove('is-skill-intro');
+      if (this.armatureRenderer) {
+        this.armatureRenderer.clearSkillOverlays();
+        this.armatureRenderer.attackView = null;
+        this.armatureRenderer.fade.active = false;
+        this.armatureRenderer.fade.alpha = 0;
+      }
+      this._hideCutinLayer();
+      this.activeSkillDirector = null;
+      this._setBgmDucking(false);
     }
 
     async _playConnectDirector(ticket, actorAv, seq) {
@@ -3435,7 +3469,7 @@
       this._hideActionCutin();
       if (this.rootEl) {
         this.rootEl.classList.remove('modal-only-mode', 'is-connect-dragging', 'is-playing-turn', 'is-confirming-picks',
-          'is-start-banner', 'is-entering-wave', 'is-casting-skill');
+          'is-start-banner', 'is-entering-wave', 'is-casting-skill', 'is-skill-intro');
       }
       this.mirrorState = null;
       this.autoEnabled = false;
@@ -6500,8 +6534,7 @@
       this._setPresentationPaused(false);
       const seq = ++this.sessionSeq;
       this._clearPendingTimers();
-      this._stopSkillMovie(false);
-      this._hideCutinLayer();
+      this._finishSkillPresentation();
       this._hideActionCutin();
       this.hudEffects?.clear(true);
       this.engine.retire();

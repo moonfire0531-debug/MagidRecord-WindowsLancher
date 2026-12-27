@@ -454,6 +454,53 @@
 
     clearSkillOverlays() {
       this.skillOverlays.length = 0;
+      this.skillIntro = null;
+      this.skillCamera = null;
+    }
+
+    beginSkillIntro(asset) {
+      this.clearSkillOverlays();
+      // Some cuts hide the painted background while native particle layers
+      // take over. Keep its own artwork beneath the foreground in those gaps.
+      let backdrop = null;
+      for (const [name, sprite] of asset.armature.frames) {
+        const frame = sprite.frame;
+        if (/(?:^|_)bg(?:0?1)?\.png$/i.test(name) && frame.w >= 240 && frame.h >= 128) {
+          backdrop = sprite;
+          break;
+        }
+      }
+      this.skillIntro = { asset, backdrop };
+    }
+
+    setSkillCamera(owner, cmd) {
+      if (!owner?.useCamera) return false;
+      const bone = cmd.targetExpr || 'camera';
+      const pose = owner.instance.evaluatePose();
+      const target = pose.boneWorldMats.get(bone);
+      if (!target) return false;
+      this.skillCamera = { owner, bone };
+      // zoomSelf percentages on the skill field refer to a 768-high view.
+      // Keep sub-100% cuts intact, including 50% and 70% zooms.
+      const scale = STAGE_H / 768 * (cmd.scalePct ?? 100) / 100;
+      this.moveCamera(target.tx, target.ty, scale, cmd.durationSec, cmd.easeOff);
+      return true;
+    }
+
+    _drawSkillBackdrop(ctx) {
+      const { asset, backdrop } = this.skillIntro;
+      ctx.save();
+      ctx.fillStyle = asset.kind === 'd' ? '#fefefe' : '#070513';
+      ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+      if (backdrop) {
+        const f = backdrop.frame;
+        const fit = Math.max(STAGE_W / f.w, STAGE_H / f.h);
+        this._drawPoseSprites(ctx, { drawList: [{
+          sprite: backdrop, alpha: 1,
+          world: { a: fit, b: 0, c: 0, d: fit, tx: STAGE_W / 2, ty: -STAGE_H / 2 },
+        }] }, asset.imagesByAtlas);
+      }
+      ctx.restore();
     }
 
     /**
@@ -551,7 +598,8 @@
       this.avatars.clear();
       this.formationAlpha = 1;
       this.subEffects.length = 0;
-      this.skillOverlays.length = 0;
+      this.clearSkillOverlays();
+      this.attackView = null;
       this.connectOrb = null;
       this.vfxPlayer.clear();
       this.resetCamera(0);
@@ -661,7 +709,7 @@
 
     moveCamera(targetX, targetY, targetScale, durationSec, easeOff) {
       const dur = Math.max(0, Number(durationSec) || 0);
-      const scale = Math.max(0.65, Math.min(2.2, Number(targetScale) || 1.0));
+      const scale = Math.max(this.skillCamera ? .25 : .65, Math.min(2.2, Number(targetScale) || 1.0));
       if (dur <= 0.001) {
         this.camera.x = this.camera.toX = targetX;
         this.camera.y = this.camera.toY = targetY;
@@ -695,7 +743,7 @@
 
     isInShot(av) {
       const view = this.attackView;
-      return av.visible && !av.vanished && (!view || av.side === view.side || av === view.actor);
+      return av.visible && !av.vanished && (!view || av === view.actor || (!view.solo && av.side === view.side));
     }
 
     focusEnemyFormation() {
@@ -720,8 +768,9 @@
       this.moveCamera(this.defaultCamX, this.defaultCamY, DEFAULT_CAM_SCALE, durationSec, easeOff);
     }
 
-    triggerFade(r, g, b, direction, frames, maxOpacityPct) {
-      const dur = Math.max(0.05, (Number(frames) || 15) / 60);
+    triggerFade(r, g, b, direction, frames, maxOpacityPct, hold = false) {
+      const dur = Math.max(1 / 60, (frames ?? 15) / 60);
+      this.fade.hold = hold;
       const maxA = Math.max(0, Math.min(1, (Number(maxOpacityPct) || 85) / 100));
       this.fade.active = true;
       this.fade.r = r;
@@ -735,7 +784,7 @@
       } else {
         // Flash out and decay back automatically so gameplay is never stuck opaque
         this.fade.fromAlpha = 0;
-        this.fade.toAlpha = maxA * 0.72;
+        this.fade.toAlpha = hold ? maxA : maxA * 0.72;
       }
       this.fade.alpha = this.fade.fromAlpha;
     }
@@ -845,7 +894,9 @@
         const t = Math.min(1, this.fade.elapsed / Math.max(0.01, this.fade.duration));
         this.fade.alpha = this.fade.fromAlpha + (this.fade.toAlpha - this.fade.fromAlpha) * t;
         if (t >= 1) {
-          if (this.fade.toAlpha > 0.01) {
+          if (this.fade.toAlpha > 0.01 && this.fade.hold) {
+            this.fade.active = false;
+          } else if (this.fade.toAlpha > 0.01) {
             // Auto fade back to clear so whiteOut/blackOut pulses cleanly
             this.fade.fromAlpha = this.fade.alpha;
             this.fade.toAlpha = 0;
@@ -909,18 +960,16 @@
       }
 
       // 5b. Advance full-stage skill overlay armatures
-      for (let i = this.skillOverlays.length - 1; i >= 0; i--) {
-        const ov = this.skillOverlays[i];
-        if (ov.finished) {
-          this.skillOverlays.splice(i, 1);
-          continue;
-        }
+      // A playField event can insert and sort another overlay while we
+      // advance. Iterate the original list exactly once per simulation tick.
+      for (const ov of this.skillOverlays.slice()) {
+        if (ov.finished) continue;
         ov.instance.advance(dtSec, {
           onFrameEvent: (evt, boneName, frameIndex) => {
             if (ov.onFrameEvent) {
               ov.onFrameEvent(evt, ov.sourceAvatar, boneName, frameIndex, ov);
             } else {
-              this.onFrameEvent(evt, ov.sourceAvatar, boneName, frameIndex);
+              this.onFrameEvent(evt, ov.sourceAvatar, boneName, frameIndex, ov);
             }
           },
           onComplete: (movName) => {
@@ -930,8 +979,20 @@
             if (cb) cb(movName, ov);
           },
         });
-        if (ov.finished || ov.instance.finished) {
-          this.skillOverlays.splice(i, 1);
+        if (ov.instance.finished) ov.finished = true;
+      }
+      if (this.skillOverlays.length) this.skillOverlays = this.skillOverlays.filter((ov) => !ov.finished);
+      const follow = this.skillCamera;
+      if (follow?.owner.finished) this.skillCamera = null;
+      else if (follow) {
+        const point = follow.owner.instance.evaluatePose().boneWorldMats.get(follow.bone);
+        if (point) {
+          this.camera.toX = point.tx;
+          this.camera.toY = point.ty;
+          if (!this.camera.duration) {
+            this.camera.x = point.tx;
+            this.camera.y = point.ty;
+          }
         }
       }
 
@@ -965,6 +1026,13 @@
       if (!ctx || !core) return;
 
       ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+
+      if (this.skillIntro) {
+        this._drawSkillBackdrop(ctx);
+        this._drawScreenOverlays(ctx);
+        this.framesRendered += 1;
+        return;
+      }
 
       // 0. 3-Layer Parallax Labyrinth Background (`_f` sky + `_n` midground + `_g` perspective ground)
       this._drawParallaxBackground(ctx);
@@ -1080,6 +1148,11 @@
 
       ctx.restore();
 
+      this._drawScreenOverlays(ctx);
+      this.framesRendered += 1;
+    }
+
+    _drawScreenOverlays(ctx) {
       // 5c. Full-stage screen-centered skill overlays (Magia/Doppel action_in & name_r/name_l)
       if (this.skillOverlays.some((ov) => !ov.useCamera)) {
         ctx.save();
@@ -1093,14 +1166,13 @@
       }
 
       // 6. Full-screen fade overlay (white/black/color)
-      if (this.fade.active && this.fade.alpha > 0.005) {
+      if (this.fade.alpha > 0.005) {
         ctx.save();
         ctx.fillStyle = `rgba(${this.fade.r},${this.fade.g},${this.fade.b},${this.fade.alpha.toFixed(3)})`;
         ctx.fillRect(0, 0, STAGE_W, STAGE_H);
         ctx.restore();
       }
 
-      this.framesRendered += 1;
     }
 
     _drawFieldEffects(ctx, layer, x, y, width, halfView) {
