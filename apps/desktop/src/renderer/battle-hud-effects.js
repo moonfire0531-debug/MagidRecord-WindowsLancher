@@ -7,6 +7,8 @@
   const SCENES = {
     command: 'ef_battle00',
     combo: 'qb_ef_sp_combo',
+    connect: 'ef_qb_connect',
+    cutin: 'ef_qb_cutin',
     skill: 'ef_skill_01',
     battle: 'battle_start_clear',
     mp: 'ef_qb_mpup',
@@ -29,6 +31,7 @@
       this.active = new Map();
       this.discLoops = new Map();
       this.digits = [];
+      this.comboPortraits = new WeakMap();
       this.ready = null;
     }
 
@@ -115,8 +118,12 @@
       instance.speedMultiplier = options.speed || 1;
       const duration = movement.durationFrames / (60 * movement.speedScale * instance.speedMultiplier);
       const delay = options.delay || 0;
-      this.active.set(options.channel || key, { key, clip, instance, asset, options, delay });
+      this.active.set(options.channel || key, { key, clip, instance, asset, options, delay, elapsed: 0 });
       return (duration + delay) * 1000;
+    }
+
+    stop(channel) {
+      if (this.active.delete(channel)) this._paint(0);
     }
 
     clear() {
@@ -126,26 +133,134 @@
     }
 
     tick(dt) {
-      if (!this.active.size) return;
+      if (this.active.size) this._paint(dt);
+    }
+
+    _paint(dt) {
       this.ctx.clearRect(0, 0, 1024, 576);
       this.light.clearRect(0, 0, 1024, 576);
       for (const [channel, fx] of this.active) {
         // Delayed Connect follows the disc cue on the same clock. Cancelling
         // the selection clears both clips, including one still waiting to start.
+        fx.elapsed += dt;
+        if (fx.options.pair) this._drawPair(fx.options.pair, fx.elapsed);
         const wait = Math.min(dt, fx.delay);
         fx.delay -= wait;
         if (fx.delay > 0) continue;
         fx.instance.advance(dt - wait);
-        if (fx.instance.finished) this.active.delete(channel);
-        else this._draw(fx);
+        if (fx.instance.finished) {
+          if (!fx.options.pair || fx.elapsed >= 2.2) this.active.delete(channel);
+        } else this._draw(fx);
       }
     }
 
-    _draw({ key, clip, instance, asset, options }) {
+
+    _drawName(card, x, y, left) {
+      const ctx = this.ctx;
+      if (card.plate?.naturalWidth) ctx.drawImage(card.plate, x - 120, y - 24);
+      ctx.fillStyle = 'white';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '600 20px "Microsoft YaHei UI", sans-serif';
+      ctx.fillText(card.name, x + (left ? -10 : 10), y, 208);
+    }
+
+    // The Connect caption starts half a second after both cards enter.
+    // Keep them on the battle clock while the caption finishes and fades.
+    _drawPair(pair, elapsed) {
+      const ctx = this.ctx;
+      const enter = Math.min(1, elapsed / .1);
+      const opacity = Math.min(enter, (2.2 - elapsed) / .2);
+      if (opacity <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = opacity;
+      for (const [i, card] of pair.entries()) {
+        const shift = (i ? 1 : -1) * (1 - enter) * 154;
+        const x = (i ? 614 : -102) + shift;
+        if (card.art?.naturalWidth) ctx.drawImage(card.art, x, 216, 512, 512);
+        this._drawName(card, (i ? 903 : 120) + shift, 522, !i);
+      }
+      ctx.restore();
+    }
+
+    _comboPortrait(image) {
+      // Soft cropped column in the Puella scene. Cache the mask while the
+      // underlying party image lives, even if all three slots use it.
+      if (!this.comboPortraits.has(image)) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 164;
+        canvas.height = 222;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, -58, -14, 280, 280);
+        ctx.globalCompositeOperation = 'destination-in';
+        for (const [x, y] of [[164, 0], [0, 222]]) {
+          const fade = ctx.createLinearGradient(0, 0, x, y);
+          fade.addColorStop(0, 'transparent');
+          fade.addColorStop(.08, 'black');
+          fade.addColorStop(.92, 'black');
+          fade.addColorStop(1, 'transparent');
+          ctx.fillStyle = fade;
+          ctx.fillRect(0, 0, 164, 222);
+        }
+        this.comboPortraits.set(image, canvas);
+      }
+      return this.comboPortraits.get(image);
+    }
+
+    _drawChain(slots, elapsed) {
+      const ctx = this.ctx;
+      const enter = Math.max(0, Math.min(1, (elapsed - .2) / .1));
+      const alpha = Math.min(enter, (1.2 - elapsed) / .1);
+      if (!slots || alpha <= 0) return;
+      for (let i = 0; i < 3; i++) {
+        const prefix = 'sp_cd_0' + (i + 1) + '_';
+        const draw = (name, x, y, w, h) => {
+          const img = slots[prefix + name];
+          if (img?.naturalWidth) ctx.drawImage(img, x, y, w || img.naturalWidth, h || img.naturalHeight);
+        };
+        ctx.save();
+        ctx.translate(188 * i + 40 * (1 - enter), 0);
+        ctx.globalAlpha = alpha;
+        draw('04', -65, -55);
+        draw('03', -65, -72, 130, 144);
+        draw('01', -46, 7);
+        const text = slots[prefix + '02'];
+        if (text) draw('02', -text.naturalWidth / 2, text.naturalHeight > 50 ? 10 : 19);
+        draw('support', -19, 55, 39, 12);
+        draw('receiver', 9, -3, 59, 62);
+        draw('receiverAtt', 5, 27, 20, 20);
+        ctx.restore();
+      }
+    }
+
+    _drawSlot(slot, image, puella) {
+      if (!image?.naturalWidth) return;
+      const ctx = this.ctx;
+      const w = slot.world;
+      ctx.save();
+      ctx.globalAlpha = slot.alpha;
+      ctx.transform(w.a, -w.b, -w.c, w.d, w.tx, -w.ty);
+      if (puella) {
+        ctx.drawImage(this._comboPortrait(image), -82, -100);
+      } else {
+        ctx.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
+      }
+      ctx.restore();
+    }
+
+    _draw({ key, clip, instance, asset, options, elapsed }) {
       const ctx = this.ctx;
       const pose = instance.evaluatePose();
+      let x = options.x ?? 512;
+      let y = options.y ?? 288;
+      if (options.flight) {
+        // QbAutoPlayUnitInConnectUnit waits .2s before the .5s jump.
+        const t = Math.max(0, Math.min(1, (elapsed - options.delay - .2) / .5));
+        x += (options.flight.x - x) * t;
+        y += (options.flight.y - y) * t - 320 * t * (1 - t);
+      }
       ctx.save();
-      ctx.translate(options.x ?? 512, options.y ?? 288);
+      ctx.translate(x, y);
 
       // Cocos Studio exports a sample character, sample discs and solid
       // placeholder rectangles. Live text and party art occupy these slots.
@@ -153,20 +268,39 @@
       const lights = [];
       for (const item of pose.drawList) {
         const name = item.displayName;
+        if (clip.startsWith('chain_') && /^(ch_charo_|ui_cmd_disc)/.test(item.boneName)) continue;
+        if (key === 'cutin') {
+          if (item.boneName === 'chara_main') this._drawSlot(item, options.card.art, false);
+          if (item.boneName === 'name_oya' && pose.currentFrame >= 64) {
+            this._drawName(options.card, item.world.tx + 8, -item.world.ty - 14, false);
+          }
+          continue;
+        }
+        if (key === 'combo') {
+          if (item.boneName.startsWith('sp_chara_') || item.boneName.startsWith('sp_cd_')) {
+            this._drawSlot(item, options.slots?.[item.boneName], item.boneName.startsWith('sp_chara_'));
+            continue;
+          }
+          if (item.boneName === 'ef_charge_01') continue;
+        }
         if (name.includes('dummy') || name === 'ef_battle_b_img.png') continue;
-        if (key === 'combo' && /^(sp_cd_|sp_chara_|sp_damageup|sp_rrow|ef_charge_01)/.test(item.boneName)) continue;
         if (item.additive || (key === 'combo' && /^(ef_|qb_cg_)/.test(item.boneName)) ||
             (key === 'mp' && name.startsWith('qb_mp_ef'))) lights.push(item);
         else drawList.push(item);
       }
       if (lights.length) {
         this.light.save();
-        this.light.translate(options.x ?? 512, options.y ?? 288);
+        this.light.translate(x, y);
         this.renderer.drawScenePose(this.light, { drawList: lights }, asset);
         this.light.restore();
       }
       this.renderer.drawScenePose(ctx, { drawList }, asset);
 
+      if (clip.startsWith('chain_')) this._drawChain(options.slots, elapsed);
+      if (clip === 'sp_charge_combo' || clip === 'chain_support') {
+        const slot = pose.drawList.find((item) => /^(sp_charge_combo|chain_support)_nm00$/.test(item.boneName));
+        if (slot) this._number(slot, options.charge, 20);
+      }
       if (clip === 'turn_start' || clip === 'cut_wave') {
         for (const item of pose.drawList) {
           if (item.displayName !== 'ef_battle_b_img.png') continue;

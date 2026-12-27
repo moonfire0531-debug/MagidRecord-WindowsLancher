@@ -420,7 +420,6 @@
         // Top-Center Selected 3-Disc Queue + Lead Disc Bonus Banner (Android `entryMngr`)
         '<div id="battleSelectedQueue" class="battle-selected-queue hidden"></div>' +
         '<canvas id="battleHudEffects" class="battle-hud-effects" width="1024" height="576" aria-hidden="true"></canvas>' +
-        '<div id="battleComboDiscs" class="battle-combo-discs hidden" aria-hidden="true"></div>' +
         // Top-Center Large Boss Wide HP/MP Bar (`boss_hp_bg.png`)
         '<div id="battleBossHpBar" class="battle-boss-hp-bar hidden"></div>' +
         // Right-Side Charge Counter (`UI_CHARGE_POS`) & Field Art Button (`fieldArtButton`)
@@ -515,7 +514,6 @@
         sdStage: this.rootEl.querySelector('#battleSdStage'),
         sdCanvas: this.rootEl.querySelector('#battleSdCanvas'),
         hudEffects: this.rootEl.querySelector('#battleHudEffects'),
-        comboDiscs: this.rootEl.querySelector('#battleComboDiscs'),
         sdHudLayer: this.rootEl.querySelector('#battleSdHudLayer'),
         arena: this.rootEl.querySelector('#battleArenaEl'),
         enemyGrid: this.rootEl.querySelector('#battleEnemyGrid'),
@@ -912,7 +910,11 @@
           },
           onZoom: (cmd, ctx) => {
             if (!this.armatureRenderer) return;
-            const dur = Math.max(0.08, cmd.durationSec || 0.25);
+            const dur = Math.max(0, cmd.durationSec ?? .25);
+            if (this.armatureRenderer.attackView && (cmd.cmd === 'zoomUnit' || cmd.cmd === 'zoomUnitCancel')) {
+              this.armatureRenderer.zoomAttack(cmd.cmd === 'zoomUnitCancel' ? 100 : cmd.scalePct, dur, cmd.easeOff);
+              return;
+            }
             if (cmd.cmd === 'zoomSelfCancel' || cmd.cmd === 'zoomUnitCancel') {
               this.armatureRenderer.resetCamera(dur, cmd.easeOff);
               return;
@@ -2100,72 +2102,61 @@
       const recvUnit = firstTarget > 0 ? this._findUnitByUniqueId(firstTarget) : null;
       const recvAv = this.armatureRenderer && firstTarget > 0 ? this.armatureRenderer.getAvatar(firstTarget) : null;
 
-      // 1. Donor VoiceType 12 (68) + Connect SE 69 (3004) + activate clip
-      this._playSeSafe(BATTLE_SE_BY_INDEX[69]);
+      const field = this.stageMode === 'sd' && this.armatureRenderer;
       this._playUnitVoiceType(donorUnit, 12);
-      if (actorAv && this.armatureRenderer) {
-        this.armatureRenderer.playClip(actorAv.id, 'activate', { loop: false });
-      }
-
-      // 2. Dual-portrait & nameplate slide-in on #battleCutinLayer (0.1s in -> hold -> 0.2s fade out)
-      const layer = this.els && this.els.cutinLayer;
-      if (layer) {
-        const donorArt = this._resolveUnitPortraitUrl(donorUnit);
-        const recvArt = this._resolveUnitPortraitUrl(recvUnit);
-        const skillTitle = this._t(ticket.artUnitName || 'CONNECT');
-        layer.innerHTML =
-          '<div class="battle-connect-cutin">' +
-          '  <div class="battle-connect-card left">' +
-          (donorArt ? `<img class="battle-connect-art" src="${escapeHtml(donorArt)}" alt="" />` : '') +
-          `    <div class="battle-connect-name">${escapeHtml(this._t((donorUnit && donorUnit.name) || 'Donor'))}</div>` +
-          '  </div>' +
-          '  <div class="battle-connect-center">' +
-          '    <div class="battle-connect-badge">✦ CONNECT ✦</div>' +
-          `    <div class="battle-connect-skill">${escapeHtml(skillTitle)}</div>` +
-          '  </div>' +
-          '  <div class="battle-connect-card right">' +
-          (recvArt ? `<img class="battle-connect-art" src="${escapeHtml(recvArt)}" alt="" />` : '') +
-          `    <div class="battle-connect-name">${escapeHtml(this._t((recvUnit && recvUnit.name) || 'Partner'))}</div>` +
-          '  </div>' +
-          '</div>';
-        layer.classList.remove('hidden');
-      }
-
-      // 3. Parabolic glowing Connect orb from donor to recipient
-      if (actorAv && recvAv && this.armatureRenderer && this.stageMode === 'sd') {
-        const alignMeta = ALIGN_META[(donorUnit && donorUnit.align) || 0] || ALIGN_META[0];
-        this.armatureRenderer.triggerConnectOrb(
-          actorAv.worldX,
-          actorAv.worldY + 46,
-          recvAv.worldX,
-          recvAv.worldY + 46,
-          alignMeta.color || '#ffd666',
-          0.42
-        );
-      } else if (donorUnit && recvUnit) {
-        this._drawTrajectories([[donorUnit.uniqueId, recvUnit.uniqueId]], '#ffd666');
-      }
-
-      await this._sleep(360);
-      if (seq !== this.sessionSeq || !this.active) {
-        this._hideCutinLayer();
+      if (!field || !actorAv || !recvAv) {
+        this._playSeSafe(BATTLE_SE_BY_INDEX[69]);
+        this._showBanner(this._t(ticket.artUnitName || 'Connect'), 'combo-ACCELE', 620);
+        if (donorUnit && recvUnit) this._drawTrajectories([[donorUnit.uniqueId, recvUnit.uniqueId]], '#ffd666');
+        await this._sleep(620);
         return;
       }
 
-      // 4. Recipient VoiceType 13 (69) + reaction clip + golden aura VFX
-      this._playUnitVoiceType(recvUnit, 13);
-      if (recvAv && this.armatureRenderer) {
-        this.armatureRenderer.playClip(recvAv.id, 'reaction', {
-          loop: false,
-          onComplete: () => this._restoreAvatarIdle(recvAv.uniqueId),
+      // QbAutoPlayUnitConnect zooms to the camp before the two sides of
+      // the handoff run in parallel. Project the anchors after the zoom.
+      field.moveCamera(actorAv.side === 'player' ? 258 : -258, 20, 1.5, .2, false);
+      await this._sleep(200);
+      if (seq !== this.sessionSeq || !this.active) return;
+      const from = field.getAvatarScreenPoint(actorAv.id, 'point_mid');
+      const to = field.getAvatarScreenPoint(recvAv.id, 'point_mid');
+      this._playSeSafe(BATTLE_SE_BY_INDEX[69]);
+      if (actorAv.side === 'player') field.selectedActorPosSet = new Set([actorAv.pos, recvAv.pos]);
+      const caption = this._playHud('connect', 'ef_qb_connect_03', {
+        channel: 'connect-title', delay: .5,
+        pair: [this._cutinCard(donorUnit, true), this._cutinCard(recvUnit)],
+      });
+      if (!caption) this._showBanner(this._t(ticket.artUnitName || 'Connect'), 'combo-ACCELE', 1100);
+      if (from && to) {
+        this._playHud('connect', 'ef_qb_connect_02', {
+          channel: 'connect-from', x: from.x, y: from.y - 80,
         });
-        if (this.vfxPlayer) {
-          this.vfxPlayer.playNamedVfx('ef_battle1000', recvAv.worldX, -recvAv.worldY - 40, 'front', recvAv.align);
+        const flight = this._playHud('connect', 'ef_qb_connect_01', {
+          channel: 'connect-orb', x: from.x, y: from.y, delay: .5, flight: to,
+        });
+        if (!flight) {
+          field.triggerConnectOrb(actorAv.worldX, actorAv.worldY + 46,
+            recvAv.worldX, recvAv.worldY + 46, '#ffd666', .5);
         }
+        this._playHud('connect', 'ef_qb_connect_02', {
+          channel: 'connect-to', x: to.x, y: to.y - 80, delay: 1.2,
+        });
       }
 
-      await this._sleep(260);
-      this._hideCutinLayer();
+      await this._sleep(3200);
+      if (seq !== this.sessionSeq || !this.active) return;
+      field.selectedActorPosSet.clear();
+      field.playClip(actorAv.id, 'activate', { loop: false });
+      this.vfxPlayer?.playNamedVfx('ef_battle1001', actorAv.worldX, -actorAv.worldY - 40, 'front', actorAv.align);
+      await this._sleep(1000);
+      if (seq !== this.sessionSeq || !this.active) return;
+
+      this._playUnitVoiceType(recvUnit, 13);
+      field.playClip(recvAv.id, 'reaction', {
+        loop: false,
+        onComplete: () => this._restoreAvatarIdle(recvAv.uniqueId),
+      });
+      this.vfxPlayer?.playNamedVfx('ef_battle1000', recvAv.worldX, -recvAv.worldY - 40, 'front', recvAv.align);
+      await this._sleep(1100);
     }
 
     _emitIndicateCutins(indicateArts) {
@@ -2557,21 +2548,44 @@
       el.classList.remove('hidden');
     }
 
-    async _preloadSessionHud() {
-      // Pointer movement must never wait on a network fetch or a PNG decode.
-      // Keep the small set of party-specific icons alive for this session.
-      const tex = getUiTex();
-      const icons = new Set([tex.uiSpriteUrl('ui_connect_bg.png')]);
-      for (const unit of this.engine.model.playerCamp.getBodyUnits()) {
-        if (unit.connectSkill) icons.add(tex.skillIconUrl(unit.connectSkill.icon));
-        for (const skill of unit.getActiveMemorias()) icons.add(tex.skillIconUrl(skill.icon));
+    _hudImage(url) {
+      if (!url) return null;
+      if (!this.hudImages.has(url)) {
+        const img = new Image();
+        img.src = url;
+        this.hudImages.set(url, img);
       }
-      this.hudImages = Array.from(icons, (src) => {
-        const image = new Image();
-        image.src = src;
-        return image;
-      });
-      await Promise.all(this.hudImages.map((image) => image.decode().catch(() => {})));
+      return this.hudImages.get(url);
+    }
+
+    _cutinCard(unit, left = false) {
+      const tex = getUiTex();
+      const art = unit && (this.unitArtMap.get(this._unitArtKey(unit, 'portrait')) ||
+        this.unitArtMap.get(this._unitArtKey(unit, 'bust')) || this._discPortrait(unit));
+      return {
+        art: this._hudImage(art),
+        name: this._t(unit?.name || ''),
+        plate: this._hudImage(tex.uiSpriteUrl(left ? 'ui_name_bg_l.png' : 'ui_name_bg_r.png')),
+      };
+    }
+
+    async _preloadSessionHud() {
+      const tex = getUiTex();
+      const urls = new Set([tex.uiSpriteUrl('ui_connect_bg.png'), tex.uiSpriteUrl('ui_name_bg_l.png'), tex.uiSpriteUrl('ui_support_icon.png')]);
+      for (const unit of this.engine.model.playerCamp.getBodyUnits()) {
+        this._cutinCard(unit);
+        urls.add(this._discPortrait(unit));
+        urls.add(tex.alignIconUrl(unit.align));
+        if (unit.connectSkill) urls.add(tex.skillIconUrl(unit.connectSkill.icon));
+        for (const skill of unit.getActiveMemorias()) urls.add(tex.skillIconUrl(skill.icon));
+        for (const type of unit.discs) {
+          const meta = discMeta(type);
+          urls.add(tex.uiSpriteUrl(meta.baseFrame));
+          urls.add(tex.uiSpriteUrl(meta.txFrame));
+        }
+      }
+      for (const url of urls) this._hudImage(url);
+      await Promise.all(Array.from(this.hudImages.values(), (img) => img.decode().catch(() => {})));
     }
 
     _hideTipsOverlay() {
@@ -3326,13 +3340,13 @@
       if (persistStart) {
         this._persistStartSave();
       }
+      this.hudImages = new Map();
       this._showTipsOverlay(tips);
       await Promise.all([
         this._ensureI18nLoaded(),
         this._resolveCurrentWaveAssets(),
         this.hudEffects?.preload(),
         this.vfxPlayer?.preloadStances?.(),
-        this._preloadSessionHud(),
       ]);
       if (seq !== this.sessionSeq) return;
 
@@ -3394,7 +3408,7 @@
 
     _teardownBattle(hideLayer) {
       this.isOpening = false;
-      this.hudImages = [];
+      this.hudImages = new Map();
       this.sessionSeq += 1;
       this._clearPendingTimers();
       this._stopStageLoop();
@@ -3409,7 +3423,6 @@
       this._cancelHold();
       this.hudEffects?.clear();
       this.hudEffects?.discLoops.clear();
-      this._hideComboDiscs();
       this.turnView = null;
       this._lastAttackPlayerUid = 0;
       this._hideTooltip();
@@ -3562,7 +3575,7 @@
       this._syncBgImgVisibility();
 
       // Load real SD mini armatures in parallel for Stage 2A
-      await this._loadSdAvatarsForWave(seq);
+      await Promise.all([this._loadSdAvatarsForWave(seq), this._preloadSessionHud()]);
     }
 
     // =========================================================================
@@ -3953,7 +3966,7 @@
         const pt = this.armatureRenderer.getHudPlacement(av);
         const key = [pt.x.toFixed(1), pt.y.toFixed(1), pt.barOffset.toFixed(1), pt.scale.toFixed(2)].join(',');
         if (wrap.dataset.placement !== key) this._positionSdUnit(wrap, pt, key);
-        wrap.classList.toggle('is-hidden-avatar', !av.visible || av.vanished);
+        wrap.classList.toggle('is-hidden-avatar', !this.armatureRenderer.isInShot(av));
       }
     }
 
@@ -5177,6 +5190,10 @@
       this._cancelHold();
       this._cancelConnectDrag();
       this.turnView = view;
+      if (this.armatureRenderer) {
+        this.armatureRenderer.lockedTargetPos = null;
+        this.armatureRenderer.selectedActorPosSet.clear();
+      }
       if (keepSkillsOpen) this.rootEl.classList.add('is-casting-skill');
       else this.closeSkillDrawer();
       this.isAnimating = true;
@@ -5246,47 +5263,46 @@
       }
     }
 
-    _hideComboDiscs() {
-      this.els.comboDiscs.classList.add('hidden');
-      this.els.comboDiscs.replaceChildren();
+    _comboSlots(combo) {
+      const tex = getUiTex();
+      const state = this.turnView.state;
+      const slots = {};
+      const focus = combo.isPuella && this.engine.model.playerCamp.getUnitById(combo.puellaUnitUniqueId);
+      state.selectedCommands.forEach((cmd, i) => {
+        const { unit, donor, meta } = this._commandArt(cmd, state.hand);
+        if (focus) slots['sp_chara_0' + (i + 1)] = this._cutinCard(focus).art;
+        const owner = donor || unit;
+        if (!owner || !meta) return;
+        const key = 'sp_cd_0' + (i + 1);
+        slots[key + '_01'] = this._hudImage(tex.alignIconUrl(owner.align));
+        slots[key + '_02'] = this._hudImage(tex.uiSpriteUrl(meta.txFrame));
+        slots[key + '_03'] = this._hudImage(this._discPortrait(owner));
+        slots[key + '_04'] = this._hudImage(tex.uiSpriteUrl(meta.baseFrame));
+        if (owner.helper) slots[key + '_support'] = this._hudImage(tex.uiSpriteUrl('ui_support_icon.png'));
+        if (donor) {
+          slots[key + '_receiver'] = this._hudImage(this._discPortrait(unit));
+          slots[key + '_receiverAtt'] = this._hudImage(tex.alignIconUrl(unit.align));
+        }
+      });
+      return slots;
     }
 
-    async _playComboCue(combo, side, seq) {
+    async _playComboCue(combo, side) {
       const color = combo.sameColor;
-      const types = [];
-      if (combo.isPuella) types.push('PUELLA');
-      if (color !== 'NONE') types.push(color);
-      if (!types.length) return;
+      const chain = { BLAST: 'chain_range', ACCELE: 'chain_cpup', CHARGE: 'chain_support' }[color];
+      if (!combo.isPuella && !chain) return;
       this.diagnostics.comboBannerCount += 1;
       this._playSeSafe(BATTLE_SE_BY_INDEX[52]);
-      const discs = this.els.selectedQueue.querySelectorAll('.battle-sq-layers');
-      if (side === getBattleApi().CampSide.PLAYER && discs.length === 3) {
-        const strip = this.els.comboDiscs;
-        strip.replaceChildren(...Array.from(discs, (disc) => disc.cloneNode(true)));
-        for (const type of types) {
-          const clip = type === 'PUELLA' ? 'chara_combo' : 'sp_' + type.toLowerCase() + '_combo';
-          const duration = this._playHud('combo', clip, { x: 248, y: 383, scale: .88, speed: types.length === 1 ? 1.25 : 1.6 });
-          if (!duration) break;
-          const colorId = { PUELLA: '05', BLAST: '05', ACCELE: '06', CHARGE: '07' }[type];
-          const bg = getUiTex().uiSpriteUrl('ef_bt_command' + colorId + '.png');
-          strip.style.backgroundImage = `url("${bg}")`;
-          await this._sleep(duration * .17);
-          if (seq !== this.sessionSeq) return;
-          strip.classList.remove('hidden');
-          await this._sleep(duration * .66);
-          if (seq !== this.sessionSeq) return;
-          strip.classList.add('hidden');
-          await this._sleep(duration * .17);
-          if (seq !== this.sessionSeq) return;
-          if (type === types[types.length - 1]) {
-            this._hideComboDiscs();
-            return;
-          }
-        }
-        this._hideComboDiscs();
-      }
-      this._showBanner(types.map((type) => type + ' COMBO').join(' · '), 'combo-' + types[0], 640);
-      await this._sleep(300);
+      // A same-colour Puella combo has a single combined animation. A chain
+      // from different girls uses the horizontal command strip instead.
+      const clip = combo.isPuella ? (chain ? 'sp_' + color.toLowerCase() + '_combo' : 'chara_combo') : chain;
+      const duration = side === getBattleApi().CampSide.PLAYER &&
+        this._playHud(combo.isPuella ? 'combo' : 'command', clip, {
+          slots: this._comboSlots(combo), charge: combo.chargeAdded,
+        });
+      const label = chain ? color : 'PUELLA';
+      if (!duration) this._showBanner(label + ' COMBO', 'combo-' + label, 640);
+      await this._sleep(duration || 640);
     }
 
     async _playTurnReports(reports, seq) {
@@ -5301,7 +5317,7 @@
         }
 
         if (report.combo) {
-          await this._playComboCue(report.combo, report.side, seq);
+          await this._playComboCue(report.combo, report.side);
           if (seq !== this.sessionSeq) return;
         }
 
@@ -5374,12 +5390,6 @@
       this._renderAll();
       if (this.engine.isFinished()) await this._handleBattleFinished(seq);
       else if (newTurn || waveChanged) this._playTurnCue();
-    }
-
-    _focusAttackPoint(x, y, screenX, zoom, duration) {
-      const renderer = this.armatureRenderer;
-      // Keep the feet on the same baseline regardless of formation row.
-      renderer.moveCamera(x + (512 - screenX) / zoom, y + (398 - 288) / zoom, zoom, duration, false);
     }
 
     _playAttackClip(avatar, clip, fallback) {
@@ -5526,7 +5536,9 @@
               }
 
               const friendly = actorAv.side === 'player';
-              this._focusAttackPoint(actorAv.worldX, actorAv.worldY, friendly ? 432 : 560, 1.47, 0.23);
+              const field = this.armatureRenderer;
+              field.focusAttack(actorAv.side, actorAv.worldX, actorAv.worldY + 75, new Set(), actorAv, .2);
+              if (friendly) field.selectedActorPosSet = new Set([actorAv.pos]);
               await this._playAttackClip(actorAv, inClip, 210);
               if (seq !== this.sessionSeq) return;
 
@@ -5546,9 +5558,13 @@
                     this.armatureRenderer.moveAvatarTo(actorAv.id, x, targetPos.y, 0.18, mType === 2 ? 120 : 0);
                   }
                 }
-                this._focusAttackPoint(targetPos.x, targetPos.y, friendly ? 376 : 644, 1.5, 0.17);
+                const melee = mType === 1 || mType === 2;
+                const bias = melee ? 100 : 60;
+                const subjects = new Set(hits.map((hit) => hit.targetUniqueId));
+                field.selectedActorPosSet.clear();
+                field.focusAttack(friendly ? 'enemy' : 'player', targetPos.x + (friendly ? bias : -bias),
+                  targetPos.y + 50, subjects, melee ? actorAv : null, 0);
               }
-              this.rootEl.querySelector('#battleActionCutin')?.classList.add('strike');
               await this._playAttackClip(actorAv, outClip, 420);
               if (seq !== this.sessionSeq) return;
             } else {
@@ -5673,6 +5689,7 @@
             av.silhouette = false;
           }
           this.armatureRenderer.frozenField = false;
+          this.armatureRenderer.attackView = null;
           this.armatureRenderer.resetCamera(0.18, false);
         }
         if (this.battleClock) {
@@ -5696,24 +5713,11 @@
     }
 
     _showActionCutin(unit) {
-      if (this.stageMode !== 'sd' || !unit) return;
-      this._hideActionCutin();
-      const art = this.unitArtMap.get(this._unitArtKey(unit, 'portrait')) ||
-        this.unitArtMap.get(this._unitArtKey(unit, 'bust'));
-      if (!art) return;
-      const el = document.createElement('div');
-      el.id = 'battleActionCutin';
-      el.className = 'battle-action-cutin';
-      el.innerHTML =
-        `<img src="${escapeHtml(art)}" alt="" draggable="false" />` +
-        `<div class="battle-action-cutin-label">${escapeHtml(this._t(unit.name))}</div>`;
-      this.rootEl.appendChild(el);
+      if (this.stageMode === 'sd' && unit) this._playHud('cutin', 'action', { card: this._cutinCard(unit) });
     }
 
     _hideActionCutin() {
-      if (!this.rootEl) return;
-      const el = this.rootEl.querySelector('#battleActionCutin');
-      if (el && el.parentNode) el.parentNode.removeChild(el);
+      this.hudEffects?.stop('cutin');
     }
 
     _spawnChestDrop(deadUniqueId) {
@@ -6485,7 +6489,6 @@
       this._stopSkillMovie(false);
       this._hideCutinLayer();
       this._hideActionCutin();
-      this._hideComboDiscs();
       this.hudEffects?.clear();
       this.engine.retire();
       await this._handleBattleFinished(seq);

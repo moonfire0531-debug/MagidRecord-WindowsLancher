@@ -134,6 +134,49 @@ test('a slow background from a previous battle cannot replace the current field 
   assert.equal(renderer.bgScrollX, 0);
 });
 
+test('same-colour chains and Puella combos choose one scene with the correct party slots', async () => {
+  const { stage } = loadBattleHud();
+  const { CampSide } = require('@magia/battle-engine');
+  const actor = { align: 2 };
+  const donor = { align: 4 };
+  const clips = [];
+  Object.assign(stage, {
+    turnView: { state: { selectedCommands: [{ donor }, {}, {}], hand: [] } },
+    engine: { model: { playerCamp: { getUnitById: () => actor } } },
+    diagnostics: { comboBannerCount: 0 },
+    _playSeSafe() {}, _sleep: async () => {},
+    _commandArt: (cmd) => ({ unit: actor, meta: {}, donor: cmd.donor }),
+    _cutinCard: (u) => ({ art: u }), _discPortrait: (u) => u, _hudImage: (url) => url,
+    _playHud: (scene, clip, { slots }) => { clips.push(clip); return 1000; },
+  });
+  const slots = stage._comboSlots({ isPuella: true, puellaUnitUniqueId: 1 });
+  assert.equal(slots.sp_chara_01, actor);
+  assert.equal(slots.sp_cd_01_03, donor);
+  assert.equal(slots.sp_cd_01_receiver, actor);
+  for (const [isPuella, sameColor] of [[false, 'NONE'], [false, 'BLAST'], [true, 'NONE'], [true, 'ACCELE']]) {
+    await stage._playComboCue({ isPuella, sameColor }, CampSide.PLAYER);
+  }
+  assert.deepEqual(clips, ['chain_range', 'chara_combo', 'sp_accele_combo']);
+});
+
+test('attack zoom is relative to the shot and keeps the current subject in frame', () => {
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'armature-renderer.js'), 'utf8'), { window });
+  const renderer = Object.create(window.BattleArmatureRenderer.prototype);
+  renderer.camera = { x: 0, y: 0, scale: 1 };
+  const actor = { side: 'player', visible: true };
+  const target = { side: 'enemy', visible: true };
+  renderer.focusAttack(actor.side, 82, 70, new Set(), actor, 0);
+  renderer.zoomAttack(120, 0, false);
+  assert.deepEqual([renderer.camera.x, renderer.camera.y, renderer.camera.scale], [82, 70, 1.8]);
+  assert.equal(renderer.isInShot(target), false);
+  renderer.focusAttack(target.side, -120, 50, new Set([2]), actor, 0);
+  assert.equal(renderer.isInShot(actor), true, 'melee attacker must remain visible');
+  assert.equal(renderer.isInShot(target), true);
+  actor.vanished = true;
+  assert.equal(renderer.isInShot(actor), false);
+});
+
 test('field layers retain native dimensions and sprites use their untrimmed pivots', () => {
   const window = {};
   vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'armature-renderer.js'), 'utf8'), { window });

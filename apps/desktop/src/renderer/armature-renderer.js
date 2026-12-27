@@ -67,6 +67,7 @@
       this.connectEligiblePosSet = new Set();
       this.connectHoverPos = null;
       this.connectDonorPos = null;
+      this.attackView = null;
       this.selectedActorPosSet = new Set();
       // Active avatars on the field keyed by avatarId (string)
       this.avatars = new Map();
@@ -214,6 +215,7 @@
       this.connectEligiblePosSet.clear();
       this.connectHoverPos = null;
       this.connectDonorPos = null;
+      this.attackView = null;
       this.selectedActorPosSet.clear();
       this.clearAvatars();
     }
@@ -678,6 +680,24 @@
       this.camera.easeOff = Boolean(easeOff);
     }
 
+    // Attack keyframes express zoom as a percentage of the current shot.
+    // Keep the attacking girl or the victims in frame when that changes.
+    focusAttack(side, x, y, subjects, actor, duration) {
+      this.attackView = { side, x, y, subjects, actor };
+      this.moveCamera(x, y, 1.5, duration, false);
+    }
+
+    zoomAttack(scalePct, duration, easeOff) {
+      const view = this.attackView;
+      if (!view) return;
+      this.moveCamera(view.x, view.y, 1.5 * scalePct / 100, duration, easeOff);
+    }
+
+    isInShot(av) {
+      const view = this.attackView;
+      return av.visible && !av.vanished && (!view || av.side === view.side || av === view.actor);
+    }
+
     focusEnemyFormation() {
       const enemies = Array.from(this.avatars.values()).filter((av) => av.side === 'enemy' && !av.dead);
       if (!enemies.length) return;
@@ -972,7 +992,7 @@
       // 3. Collect and Z-sort all visible avatars by exact `30000 + getPriority(x, y) + zBias`
       const renderQueue = [];
       for (const av of this.avatars.values()) {
-        if (!av.visible || av.vanished) continue;
+        if (!this.isInShot(av)) continue;
         if (av.dead && av.instance.movementName !== 'dead') continue;
         const z = 30000 + core.getPriority(av.worldX, av.worldY, STAGE_H) + av.zBias;
         renderQueue.push({ kind: 'avatar', z, av });
@@ -1005,8 +1025,10 @@
         const front = pose.anchors.vfx_front;
         this.vfxPlayer.renderStance?.(ctx, av, false);
         this.vfxPlayer.renderLayer(ctx, av.id, 'rear', rear.x, -rear.y);
-        if (this.connectHoverPos != null && av.side === 'player' && av.pos !== this.connectDonorPos) {
-          this._drawConnectPose(ctx, pose, av, av.pos === this.connectHoverPos);
+        if (this.attackView && av !== this.attackView.actor && !this.attackView.subjects.has(av.uniqueId)) {
+          this._drawTintedPose(ctx, pose, av, false);
+        } else if (this.connectHoverPos != null && av.side === 'player' && av.pos !== this.connectDonorPos) {
+          this._drawTintedPose(ctx, pose, av, av.pos === this.connectHoverPos);
         } else {
           this._drawPoseSprites(ctx, pose, av.asset.imagesByAtlas);
         }
@@ -1185,6 +1207,7 @@
           { side: 'player', center: core.getGridWorldPos('player', 5), mirrorX: 1 },
         ];
         for (const c of camps) {
+          if (this.attackView && c.side !== this.attackView.side) continue;
           ctx.save();
           ctx.translate(c.center.worldX, -c.center.worldY);
           ctx.scale(c.mirrorX, 1);
@@ -1300,7 +1323,7 @@
       ctx.restore();
     }
 
-    _drawConnectPose(ctx, pose, av, highlight) {
+    _drawTintedPose(ctx, pose, av, highlight) {
       // Tint the assembled figure as one silhouette. Changing limb opacity
       // separately exposes joints and the scenery through the character.
       if (!this._connectLayer) {
