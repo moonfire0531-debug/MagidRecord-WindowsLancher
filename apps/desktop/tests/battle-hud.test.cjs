@@ -401,3 +401,25 @@ test('timed hit effects stay on the battle clock through pause and rapid mode ch
   assert.equal(removed, true);
   assert.equal(stage.presentationTimers.size, 0);
 });
+
+test('field numbers are centered on the head, follow the native slots and stagger repeated strikes', () => {
+  const window = { MagiaArmatureCore: { ArmatureInstance: class {} } };
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'battle-hud-effects.js'), 'utf8'), { window });
+  const fx = Object.create(window.BattleHudEffects.prototype);
+  const frames = new Map(Array.from({ length: 10 }, (_, i) => ['da_nm0' + i + '.png', i + 1]));
+  const movements = { get: () => ({ durationFrames: 52, speedScale: 1 }) };
+  const avatar = { lastPose: { anchors: { point_top: { x: 100, y: 240 } } } };
+  Object.assign(fx, { assets: new Map([['number', { armature: { movements, frames } }]]),
+    renderer: { getAvatar: () => avatar }, active: new Map() });
+  assert.equal(fx.playNumber(7, 50091, 'da_nm', 'weak'), true);
+  assert.equal(fx.playNumber(7, 60, 'da_nm', 'dmg'), true);
+  assert.equal(fx.playNumber(8, 70, 'da_nm', 'dmg'), true);
+  assert.equal(fx.playNumber(8, 9, 'missing', 'dmg'), false);
+  const [hit, arrow, follow, other] = [...fx.active.values()];
+  assert.deepEqual([hit.options.x, hit.options.y, arrow.clip, follow.delay, other.delay], [100, 264, 'up', .2, 0]);
+  const slots = [0, 1].map(index => ({ boneName: 'num' + index, world: { tx: 105 - 30 * index } }));
+  const drawList = fx._numberSprites(slots, hit.options.digits);
+  assert.deepEqual(Array.from(drawList, s => s.world.tx), [60, 30, 0, -30, -60]);
+  assert.deepEqual(Array.from(drawList, s => s.sprite), [2, 10, 1, 1, 6]);
+  assert.equal(slots[0].world.tx, 105);
+});

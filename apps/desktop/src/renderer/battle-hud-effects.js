@@ -9,6 +9,7 @@
     combo: 'qb_ef_sp_combo',
     connect: 'ef_qb_connect',
     charge: 'ef_qb_charge',
+    number: 'qb_number',
     cutin: 'ef_qb_cutin',
     skill: 'ef_skill_01',
     battle: 'battle_start_clear',
@@ -125,6 +126,46 @@
       const delay = options.delay || 0;
       this.active.set(options.channel || key, { key, clip, instance, asset, options, delay, elapsed: 0 });
       return (duration + delay) * 1000;
+    }
+
+    playNumber(uid, value, prefix, kind, offsetY = 0) {
+      const asset = this.assets.get('number');
+      const avatar = this.renderer.getAvatar(uid);
+      if (!asset || !avatar || !Number.isFinite(value)) return false;
+      const digits = [...String(Math.max(0, Math.round(value)))].reverse()
+        .map((d) => asset.armature.frames.get(`${prefix}0${d}.png`));
+      if (digits.some((frame) => !frame)) return false;
+      const top = avatar.lastPose?.anchors?.point_top;
+      // QbAvatar positions numbers in field space at point_top + (0, 24).
+      // Capture the point once so the number survives a lethal hit.
+      const x = top?.x ?? avatar.worldX;
+      const y = (top?.y ?? avatar.worldY + 252 * avatar.baseScale) + 24 - offsetY;
+      const clip = kind === 'heal' ? 'heal' : kind === 'resist' ? 'damage_weak' : 'damage';
+      let delay = 0;
+      for (const fx of this.active.values()) {
+        if (fx.key === 'number' && fx.options.uid === uid && fx.options.digits) {
+          delay = Math.max(delay, (fx.options.delay || 0) + .2 - fx.elapsed);
+        }
+      }
+      const options = { uid, x, y, delay, channel: Symbol(), digits };
+      if (!this.play('number', clip, options)) return false;
+      if (kind === 'weak' || kind === 'resist') {
+        this.play('number', kind === 'weak' ? 'up' : 'down', { uid, x, y, delay, channel: Symbol() });
+      }
+      return true;
+    }
+
+    _numberSprites(items, digits) {
+      // num0 is the units slot of a centered eight-digit sample. Measure
+      // its spacing each frame since the heal animation stretches the row.
+      const units = items.find((item) => item.boneName === 'num0');
+      const tens = items.find((item) => item.boneName === 'num1');
+      if (!units || !tens) return [];
+      const step = units.world.tx - tens.world.tx;
+      return digits.map((sprite, index) => {
+        const item = items.find((it) => it.boneName === 'num' + index) || units;
+        return { ...item, sprite, world: { ...item.world, tx: ((digits.length - 1) / 2 - index) * step } };
+      });
     }
 
     stop(channel) {
@@ -295,14 +336,23 @@
         x += (options.flight.x - x) * t;
         y += (options.flight.y - y) * t - 320 * t * (1 - t);
       }
+      const fieldScale = key === 'number'
+        ? this.renderer.camera.scale * root.MagiaArmatureCore.FIELD_UNIT_SCALE : 1;
+      if (key === 'number') {
+        const point = this.renderer.worldToScreen(x, y);
+        x = point.x;
+        y = point.y;
+      }
       ctx.save();
       ctx.translate(x, y);
+      ctx.scale(fieldScale, fieldScale);
 
       // Cocos Studio exports a sample character, sample discs and solid
       // placeholder rectangles. Live text and party art occupy these slots.
       const drawList = [];
       const lights = [];
-      for (const item of pose.drawList) {
+      const items = options.digits ? this._numberSprites(pose.drawList, options.digits) : pose.drawList;
+      for (const item of items) {
         const name = item.displayName;
         if (key === 'charge' && item.boneName.startsWith('qb_nm_0')) continue;
         if (clip.startsWith('chain_') && /^(ch_charo_|ui_cmd_disc)/.test(item.boneName)) continue;
@@ -328,6 +378,7 @@
       if (lights.length) {
         this.light.save();
         this.light.translate(x, y);
+        this.light.scale(fieldScale, fieldScale);
         this.renderer.drawScenePose(this.light, { drawList: lights }, asset);
         this.light.restore();
       }

@@ -5854,6 +5854,7 @@
     }
 
     _spawnSpriteNumberPopup(uniqueId, value, spritePrefix, cls, badgeText, heightPx, offsetY = 0) {
+      if (this.stageMode === 'sd' && this.hudEffects?.playNumber(uniqueId, value, spritePrefix, cls, offsetY)) return;
       const center = this._getUnitCenterLogical(uniqueId);
       if (!center || !this.els.popupsLayer) return;
       const tex = getUiTex();
@@ -5862,7 +5863,7 @@
       el.innerHTML =
         (badgeText ? `<span class="battle-float-badge">${escapeHtml(badgeText)}</span>` : '') +
         tex.renderSpriteDigitsHtml(value, spritePrefix, heightPx);
-      el.style.left = `${center.x + (Math.random() * 18 - 9)}px`;
+      el.style.left = `${center.x}px`;
       el.style.top = `${center.y + offsetY}px`;
       this.els.popupsLayer.appendChild(el);
       this._playTimedEffect(el, 720);
