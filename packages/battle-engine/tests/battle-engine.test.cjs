@@ -803,6 +803,30 @@ test('Multi-part Boss aggregates damage to body and counts killNum === 1 (not sa
   assert.equal(res.killNum, 1, 'Multi-part Boss with 3 satellite cells must count exactly killNum === 1');
 });
 
+test('disc affinity follows enemy alignment and forced advantage without consuming a combat roll', () => {
+  const data = makeMinimalBattle();
+  data.playerList[0].align = 'WATER';
+  const foe = data.waveList[0].enemyList[0];
+  foe.align = 'FIRE';
+  data.waveList[0].enemyList.push({ ...foe, pos: 2, align: 'TIMBER' }, { ...foe, pos: 3, align: 'DARK' });
+  data.artList.push({ artId: 311, code: 'CONDITION_GOOD', sub: 'IMITATE_ATTRIBUTE',
+    target: 'SELF', rate: 500, turn: 1 });
+  const eng = new BattleEngine(data, { seed: 130 });
+  const unit = eng.model.playerCamp.units[0];
+  const preview = (pos) => eng.damageCalc.computeAlignmentRate(
+    unit, eng.model.enemyCamp.getUnitByPos(pos), false, false);
+  assert.equal(preview(5), 1.5);
+  assert.equal(preview(2), 0.5);
+  assert.equal(preview(3), 1);
+  eng.artSystem.addArtActToUnit(unit, unit, unit.connectSkill, eng.model.artBaseMap.get(311));
+  const before = eng.prng.getState();
+  assert.equal(preview(2), 1.5);
+  assert.equal(preview(3), 1.5);
+  assert.equal(eng.prng.getState(), before);
+  eng.artSystem.executeTurnEnd(unit.side, () => assert.fail('no DOT expected'));
+  assert.equal(preview(2), 0.5);
+});
+
 test('STARTUP reaches allies once, counts down and survives save/load without replaying', () => {
   const data = makeMinimalBattle();
   data.playerList.push({ ...data.playerList[0], pos: 3, leader: false, memoriaList: [711, 712] });

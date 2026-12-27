@@ -111,14 +111,16 @@ export class DamageCalculator {
   public computeAlignmentRate(
     attacker: BattleUnit,
     targetBody: BattleUnit,
-    isStrongAlignment: boolean
+    isStrongAlignment: boolean,
+    rollEffects = true
   ): number {
+    // Target previews must not advance the battle RNG.
     const imitate = scanArtUnitCondition(
       attacker,
       SkillCode.CONDITION_GOOD,
       ConditionKind.GOOD,
       ConditionGoodId.IMITATE_ATTRIBUTE,
-      true,
+      rollEffects,
       this.prng
     );
     let alignRate = this.model.getAlignmentRate(

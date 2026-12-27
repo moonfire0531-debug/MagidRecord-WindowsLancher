@@ -4252,16 +4252,18 @@ body.battle-active #desktopBar .controls input {
 }
 .battle-odisc-range .battle-range-grid { padding: 5px; gap: 1px; border: 3px double #d4aa85; background: #e5a9aa; }
 .battle-odisc-range .battle-range-dot.on { background: #fffef1; }
+.battle-odisc-vs,
 .battle-odisc-arrow {
-  width: 74px;
-  transform: translate(-50%, -110px);
-  animation: battleConnectHint 1.15s ease-out infinite;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  max-width: none;
 }
-@keyframes battleConnectHint {
-  0% { opacity: .65; transform: translate(-50%, -85px); }
-  34% { opacity: 1; }
-  90%, 100% { opacity: 0; transform: translate(-50%, -120px); }
-}
+
+/* UI_DISC_ALIGNMENT_VS_POS (48,40) in upward-positive disc space. */
+.battle-odisc-vs { transform: translate(calc(-50% + 48px), calc(-50% - 40px)); }
+.battle-odisc-arrow { transform: translate(-50%, -145px); mix-blend-mode: screen; }
 
 .battle-odisc-donor {
   transform: translate(13px, -3px);

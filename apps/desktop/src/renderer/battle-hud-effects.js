@@ -2,14 +2,16 @@
 (function (root) {
   'use strict';
 
-  // The localized files include the Chinese command labels. Some APKs
-  // only ship the packaged variant, which uses the same movement names.
+  // The packaged command sheet has the same Blast caption as the Android HUD.
+  // Older downloaded sheets incorrectly label the Blast opener as an MP bonus.
   const SCENES = {
     command: 'ef_battle00',
     combo: 'qb_ef_sp_combo',
     skill: 'ef_skill_01',
     battle: 'battle_start_clear',
     mp: 'ef_qb_mpup',
+    alignment: 'z_mark',
+    arrow: 'connect_arrow',
   };
 
   class BattleHudEffects {
@@ -25,6 +27,7 @@
       this.renderer = renderer;
       this.assets = new Map();
       this.active = new Map();
+      this.discLoops = new Map();
       this.digits = [];
       this.ready = null;
     }
@@ -33,11 +36,17 @@
       if (!this.ready) {
         this.ready = Promise.all([
           ...Object.entries(SCENES).map(async ([key, name]) => {
-            const suffix = name + '/' + name + '.ExportJson';
-            const localized = ['command', 'combo', 'skill'].includes(key) &&
-              await this.renderer.loadSceneAsset('resource/image_native/scene/quest/' + suffix);
-            const asset = localized || await this.renderer.loadSceneAsset('package/quest/' + suffix);
-            if (asset?.imagesByAtlas.size) this.assets.set(key, asset);
+            const suffix = (key === 'alignment' ? name : name + '/' + name) + '.ExportJson';
+            const packaged = 'package/quest/' + suffix;
+            const localized = 'resource/image_native/scene/quest/' + suffix;
+            const sources = key === 'command' ? [packaged, localized]
+              : ['combo', 'skill'].includes(key) ? [localized, packaged] : [packaged];
+            for (const path of sources) {
+              const asset = await this.renderer.loadSceneAsset(path);
+              if (!asset?.imagesByAtlas.size) continue;
+              this.assets.set(key, asset);
+              break;
+            }
           }),
           ...Array.from({ length: 10 }, (_, digit) => {
             const img = new Image();
@@ -48,6 +57,49 @@
         ]);
       }
       return this.ready;
+    }
+
+    // Disc effects are children of the button so they dim, hide and move with
+    // the hand. Share the pose for identical discs and retain phase on redraw.
+    attachDiscLoops(row) {
+      for (const canvas of row.querySelectorAll('canvas[data-disc-loop]')) {
+        const clip = canvas.dataset.discLoop;
+        let group = this.discLoops.get(clip);
+        if (!group) {
+          const arrow = clip === 'action';
+          const asset = this.assets.get(arrow ? 'arrow' : 'alignment');
+          if (!asset?.armature.movements.has(clip)) continue;
+          const instance = new root.MagiaArmatureCore.ArmatureInstance(asset.armature, {
+            movement: clip, onlyTrackedBones: true, loop: true, scale: arrow ? 1 : .3,
+          });
+          group = { asset, instance, arrow, canvases: new Set() };
+          this.discLoops.set(clip, group);
+        }
+        group.canvases.add(canvas);
+      }
+    }
+
+    tickDiscLoops(dt) {
+      for (const [clip, group] of this.discLoops) {
+        let pose;
+        for (const canvas of group.canvases) {
+          if (!canvas.isConnected) {
+            group.canvases.delete(canvas);
+            continue;
+          }
+          if (!pose) {
+            group.instance.advance(dt);
+            pose = group.instance.evaluatePose();
+          }
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.save();
+          ctx.translate(canvas.width / 2, group.arrow ? 145 : canvas.height / 2);
+          this.renderer.drawScenePose(ctx, pose, group.asset);
+          ctx.restore();
+        }
+        if (!group.canvases.size) this.discLoops.delete(clip);
+      }
     }
 
     play(key, clip, options = {}) {

@@ -377,10 +377,14 @@ test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/
   assert.equal(gachaScene.ok, true);
   assert.ok(gachaScene.atlases.length >= 1);
 
-  // Use the same localized command/skill sheets and motion names as the HUD.
+  // Match the packaged command sheet, its fallback, and the shared disc indicators.
   const { parseExportJsonArmature } = require('@magia/stage-live2d');
   const hudScenes = [
-    ['resource/image_native/scene/quest', 'ef_battle00', [
+    ['resource/image_native/scene/quest', 'ef_battle00', ['command_blast1']],
+    ['package/quest', 'connect_arrow', ['action']],
+    ['package/quest', 'z_mark', ['z_mark_up', 'z_mark_down']],
+    ['package/quest', 'ef_battle00', [
+      'command_blast1', 'connect_cutin',
       'command_accele1', 'command_blast2', 'command_charge3', 'command_magia', 'command_doppel',
       'turn_start', 'cut_wave', 'final_wave',
     ]],
@@ -392,7 +396,8 @@ test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/
     ['package/quest', 'ef_qb_mpup', ['ef_qb_mpup01']],
   ];
   for (const [base, key, clips] of hudScenes) {
-    const query = new URLSearchParams({ path: `${base}/${key}/${key}.ExportJson` });
+    const dir = key === 'z_mark' ? base : `${base}/${key}`;
+    const query = new URLSearchParams({ path: `${dir}/${key}.ExportJson` });
     const data = JSON.parse(api.handle('/_battle/api/scene-armature', query).body.toString('utf8'));
     assert.equal(data.ok, true, key);
     const frames = Object.fromEntries(data.atlases.map((atlas) => [atlas.plist, atlas.frames]));

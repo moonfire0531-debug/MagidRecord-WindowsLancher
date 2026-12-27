@@ -1283,6 +1283,7 @@
         this.armatureRenderer.render();
         this._syncSdHudPositions();
         this._rotateStatusIcons(rawDt);
+        this.hudEffects?.tickDiscLoops(rawDt);
         this.diagnostics.armatureFramesRendered = this.armatureRenderer.framesRendered;
       }
       if (this.frameEventInterpreter) {
@@ -3400,6 +3401,7 @@
       this._cancelConnectDrag();
       this._cancelHold();
       this.hudEffects?.clear();
+      this.hudEffects?.discLoops.clear();
       this._hideComboDiscs();
       this.turnView = null;
       this._lastAttackPlayerUid = 0;
@@ -3721,7 +3723,18 @@
       return getUiTex().renderTargetRangeGridHtml(getBattleApi().ArtTarget[target] || target || 'ALL', size);
     }
 
-    _discLayers(unit, { meta, doppel = false, cp, donor, ready = false } = {}) {
+    _discAlignmentMark(unit) {
+      if (!unit || this.turnView) return '';
+      const pos = this.engine.getLockedTargetPos();
+      const target = pos != null && this.engine.model.enemyCamp.getUnitByPos(pos);
+      if (!target) return '';
+      const rate = this.engine.damageCalc.computeAlignmentRate(unit, target.getBody(), false, false);
+      if (rate === 1) return '';
+      const clip = rate > 1 ? 'z_mark_up' : 'z_mark_down';
+      return `<canvas class="battle-odisc-vs" data-disc-loop="${clip}" width="88" height="88" aria-hidden="true"></canvas>`;
+    }
+
+    _discLayers(unit, { meta, doppel = false, cp, donor, ready = false, showAlignment = false } = {}) {
       const tex = getUiTex();
       const skill = !meta && (doppel ? unit?.doppelSkill : unit?.magiaSkill);
       const base = meta ? meta.baseFrame : doppel ? 'doppel_d_01.png' : 'magia_d_01.png';
@@ -3739,7 +3752,8 @@
         sprite('tx ' + (meta?.kind || 'magia'), label) +
         (skill ? `<span class="battle-odisc-range">${this._skillRange(skill, 31)}</span>` : '') +
         (unit?.helper ? sprite('support', 'ui_support_icon.png') : '') +
-        (ready ? sprite('arrow', 'ui_arrow_cm.png') : '') +
+        (showAlignment ? this._discAlignmentMark(unit) : '') +
+        (ready ? '<canvas class="battle-odisc-arrow" data-disc-loop="action" width="88" height="160" aria-hidden="true"></canvas>' : '') +
         (donorArt ? `<span class="battle-odisc-donor">${img('donor-face', donorArt)}${img('donor-align', tex.alignIconUrl(donor.align))}</span>` : '')
       );
     }
@@ -4121,6 +4135,8 @@
               const cell = event.target.closest('[data-hit-pos]');
               this.engine.setLockedTarget(cell ? Number(cell.dataset.hitPos) : body.pos);
               this._renderSdHudLayer();
+              if (this.deckMode === 'magia') this._renderMagiaBar();
+              else if (this.deckMode === 'deck') this._renderDiscHand();
             } else {
               this.openUnitDetail(body.uniqueId);
             }
@@ -4472,7 +4488,7 @@
           discBtn.title = `${this._t(u.name)} · ${skillName}`;
           discBtn.setAttribute('aria-pressed', String(isSelected));
           discBtn.setAttribute('aria-label', discBtn.title);
-          discBtn.innerHTML = this._discLayers(u, { doppel: canDoppel });
+          discBtn.innerHTML = this._discLayers(u, { doppel: canDoppel, showAlignment: !isSelected });
           discBtn.onclick = onSelectMagia;
           strip.appendChild(discBtn);
         }
@@ -4488,6 +4504,7 @@
         }
       }
 
+      if (strip && this.stageMode === 'sd') this.hudEffects?.attachDiscLoops(strip);
       if (!anyReady && cardBar) {
         const hint = document.createElement('span');
         hint.style.cssText = 'font-size:11px;color:#b8a7cc;';
@@ -4562,7 +4579,7 @@
           if (!owner?.isEnabledArt()) card.classList.add('is-disabled');
           card.innerHTML =
             `<span class="battle-disc-type-label sr-only">${meta.label}</span>` +
-            this._discLayers(owner, { meta, cp, ready: canStartConnectDrag && selIdx < 0 });
+            this._discLayers(owner, { meta, cp, ready: canStartConnectDrag && selIdx < 0, showAlignment: selIdx < 0 });
         } else {
           const faceArtUrl = owner && (this.unitArtMap.get(this._unitArtKey(owner, 'face')) || this._discPortrait(owner));
           const align = (owner && ALIGN_META[owner.align]) || ALIGN_META[0];
@@ -4621,6 +4638,7 @@
 
         row.appendChild(card);
       });
+      if (isSd) this.hudEffects?.attachDiscLoops(row);
     }
 
     // =========================================================================
