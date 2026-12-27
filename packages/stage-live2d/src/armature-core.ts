@@ -164,7 +164,16 @@ export interface ArmatureAnchors {
   readonly vfx_front: BoneWorldPoint;
 }
 
+export interface EvaluatedParticleSlot {
+  readonly boneName: string;
+  readonly plist: string;
+  readonly world: AffineMatrix2D;
+  readonly alpha: number;
+  readonly z: number;
+}
+
 export interface EvaluatedArmaturePose {
+  readonly particleSlots: readonly EvaluatedParticleSlot[];
   readonly movementName: string;
   readonly currentFrame: number;
   readonly drawList: readonly EvaluatedDrawItem[];
@@ -938,18 +947,24 @@ export class ArmatureInstance {
       const hit = worldMats.get(name);
       if (hit) return hit;
       const st = localStates.get(name);
-      if (!st) return rootMat;
-      const parentName = st.bone.parent;
+      // An unkeyed ancestor still contributes its bind transform. Resolve
+      // only the ancestors of tracked bones so unrelated displays and
+      // anchors from other movements remain absent.
+      const bone = st?.bone ?? this.armature.boneByName.get(name);
+      if (!bone) return rootMat;
+      const parentName = bone.parent;
       const parentMat =
-        parentName && parentName !== name && depth < 32 && localStates.has(parentName)
+        parentName && parentName !== name && depth < 64
           ? getWorld(parentName, depth + 1)
           : rootMat;
-      const mat = mulAffineMatrix(parentMat, st.mat);
+      const local = st?.mat ?? makeAffineMatrix(bone.x, bone.y, bone.cX, bone.cY, bone.kX, bone.kY);
+      const mat = mulAffineMatrix(parentMat, local);
       worldMats.set(name, mat);
-      boneZMap.set(name, st.z);
+      boneZMap.set(name, st?.z ?? bone.z);
       return mat;
     };
 
+    const particleSlots: EvaluatedParticleSlot[] = [];
     const drawList: Array<EvaluatedDrawItem & { _order: number }> = [];
     let minSpriteZ = Infinity;
     let maxSpriteZ = -Infinity;
@@ -959,6 +974,10 @@ export class ArmatureInstance {
       // `dI === -1000` (or any negative dI) hides the bone display
       if (st.dI < 0 || st.alpha <= 0.002) continue;
       const disp = st.bone.displayData[st.dI];
+      if (disp?.displayType === 2 && disp.plist) {
+        particleSlots.push({ boneName: st.bone.name, plist: disp.plist, world, z: st.z, alpha: st.alpha });
+        continue;
+      }
       if (!disp || disp.displayType !== 0 || !disp.name) continue;
 
       const byBone = this._skinOverrides.get(st.bone.name);
@@ -1040,6 +1059,7 @@ export class ArmatureInstance {
       movementName: this._movementName,
       currentFrame: this._currentFrame,
       drawList,
+      particleSlots,
       boneWorldMats: worldMats,
       anchors,
       vfxRearZ: anchors.vfx_rear.found ? anchors.vfx_rear.z : safeRearZ,

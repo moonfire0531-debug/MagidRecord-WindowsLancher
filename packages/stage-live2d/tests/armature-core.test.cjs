@@ -440,3 +440,27 @@ test('attack cameras keep the entire Blast line visible independently of the sel
   assert.deepEqual(project('enemy', 7, 's'), project('enemy', 7, 'unit'));
   assert.deepEqual(project('enemy', 2, 'unit'), { x: -22, y: 20 });
 });
+
+test('a tracked particle inherits unkeyed parent transforms without displaying other skins', () => {
+  const armature = parseExportJsonArmature({
+    armature_data: [{ name: 'skill', bone_data: [
+      { name: 'streak', parent: 'tip', x: 4, y: 6, z: 9, display_data: [{ displayType: 2, plist: 'streak.plist' }] },
+      { name: 'tip', parent: 'root', x: -2, y: 8, cX: 2, cY: .5, display_data: [{ name: 'unkeyed.png' }] },
+      { name: 'point_bar', parent: '', display_data: [{ name: 'unrelated.png' }] },
+      { name: 'root', parent: '', dI: -1000, y: 2 },
+    ] }],
+    animation_data: [{ mov_data: [{ name: 'attack', dr: 60, lp: false, mov_bone_data: [
+      { name: 'streak', frame_data: [{ fi: 0, dI: 0 }, { fi: 10, dI: -1000 }] },
+      { name: 'root', frame_data: [{ fi: 0, x: 7 }] },
+    ] }] }],
+  });
+  const inst = new ArmatureInstance(armature, { movement: 'attack', x: 100, y: 200, onlyTrackedBones: true });
+  const pose = inst.evaluatePose();
+  assert.equal(pose.drawList.length, 0);
+  assert.equal(pose.anchors.point_bar.found, false);
+  assert.equal(pose.particleSlots.length, 1);
+  const { plist, world, z } = pose.particleSlots[0];
+  assert.deepEqual([plist, world.tx, world.ty, world.a, world.d, z], ['streak.plist', 113, 213, 2, .5, 9]);
+  inst.advance(11 / 60);
+  assert.equal(inst.evaluatePose().particleSlots.length, 0);
+});
