@@ -100,6 +100,7 @@ test('/_battle/api/{bg,unit-art,ui-sprite,resolve-assets} resolve real 1.8.2 ass
   const artKeys = {
     'disc:15025': 'card/image/card_15025_d',
     'bust:15024': 'card/image/card_15024_s',
+    portrait: 'card/image/card_15025_m',
     'portrait:15024': 'card/image/card_15024_m',
     'disc:999999': 'mini/image/mini_150200_d',
     disc: 'mini/image/mini_150200_d',
@@ -544,6 +545,8 @@ test('Phase 0 Android battle UI atlases, rotated-frame un-rotation, skill-icon, 
   for (const [name, width, height] of [
     ['tips_bg.png', 1024, 768],
     ['tips_window.png', 791, 356],
+    ['qus_status_name_base.png', 300, 24],
+    ['icon_status_l_1062.png', 62, 62],
     ['loading_icon.png', 542, 283],
     ['loading_char.png', 256, 256],
     ['ui_connect_bg.png', 364, 162],

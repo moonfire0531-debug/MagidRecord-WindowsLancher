@@ -445,6 +445,13 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     sheet: null as DecodedPng | null,
   }));
 
+  // quest_image1 replaces command assets, but also contains older duplicate
+  // frames for the unit detail pane. The client uses the packaged QUS sheet.
+  const detailAtlasStates = [
+    ...uiAtlasStates.filter((s) => s.spec.key === 'quest_image0'),
+    ...uiAtlasStates.filter((s) => s.spec.key !== 'quest_image0'),
+  ];
+
   // A few patched CocoStudio files (including mini_300800_r) retain the
   // native C-string terminator, both in the direct and gzipped versions.
   function decodeNativeText(data: Buffer): string {
@@ -1481,7 +1488,7 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     }
 
     // 2. Cropped (and un-rotated when rotated=true) frame from registered battle/window atlases
-    for (const st of uiAtlasStates) {
+    for (const st of clean.startsWith('qus_') ? detailAtlasStates : uiAtlasStates) {
       if (!st.loaded) {
         st.loaded = true;
         const pHit = resolver.readNativeResource(st.spec.plistPath);

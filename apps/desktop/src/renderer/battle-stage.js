@@ -3491,10 +3491,10 @@
 
     _unitArtKey(unit, kind) {
       const mini = kind === 'doppel' ? unit.raw?.miniDoppelId || unit.raw?.doppelId : unit.miniCharId;
-      // The command portrait is a separate setting. A zero diskId means
-      // SD even if the detail artwork uses a different evolution card.
+      // Full detail art uses the battle card. The skill bust follows the
+      // profile display card and command discs have their own setting.
       const visual = kind === 'disc' ? unit.raw?.diskId :
-        (kind === 'portrait' || kind === 'bust') ? unit.raw?._offlineDisplayCardId : 0;
+        kind === 'bust' ? unit.raw?._offlineDisplayCardId : 0;
       const key = `${unit.cardId || ''}:${unit.charId || ''}:${mini || ''}:${kind}`;
       return Number.isSafeInteger(visual) && visual > 0 ? `${key}:${visual}` : key;
     }
@@ -6328,7 +6328,7 @@
           overlay.querySelector('#battleQusPrevBtn').onclick = () => switchTo(-1);
           overlay.querySelector('#battleQusNextBtn').onclick = () => switchTo(1);
         }
-        this._renderDetailSkills(overlay, unit, frame, image);
+        this._renderDetailSkills(overlay, unit, snap, frame, image);
       }
       overlay.querySelector('#battleQusBackBtn').onclick = () => {
         this._playSeSafe('1003');
@@ -6336,7 +6336,7 @@
       };
     }
 
-    _renderDetailSkills(overlay, unit, frame, image) {
+    _renderDetailSkills(overlay, unit, snap, frame, image) {
       const { MemoriaDisplayType: display, MemoriaType: type } = getBattleApi();
       const tex = getUiTex();
       const grid = overlay.querySelector('.battle-qus-cards-grid');
@@ -6359,11 +6359,11 @@
         el.innerHTML = frame('card-bg', bg) + content;
         grid.appendChild(el);
       };
+      const ready = (canCast) => canCast ? frame('ready', 'skill_standby') : '';
       const skillCard = (bg, skill) => {
         if (!skill) return;
         const active = actives.indexOf(skill);
-        let state = '';
-        if (active >= 0 && this.engine.canCastActiveSkill(unit.pos, active)) state = frame('ready', 'skill_standby');
+        const state = ready(active >= 0 && this.engine.canCastActiveSkill(unit.pos, active));
         card(bg, image('skill-ico', tex.skillIconUrl(skill.icon)) + state, skill);
       };
       card('disk_base', '<div class="battle-qus-discs-row">' + unit.discs.slice(0, 5)
@@ -6373,31 +6373,43 @@
       const magia = unit.magiaSkill;
       if (magia) {
         card('magia_base', `<span class="battle-qus-magialv">${magia.level}</span>` +
-          `<span class="battle-qus-range">${this._skillRange(magia, 58)}</span>`, magia);
+          `<span class="battle-qus-range">${this._skillRange(magia, 58)}</span>` + ready(unit.canCastMagia()), magia);
       } else card('magia_base', '<span class="battle-qus-card-name">未解放</span>');
       const formation = unit.formationSkills[0];
       if (unit.doppelSkill) {
-        card('doppel_base', `<span class="battle-qus-doppel">${this._discLayers(unit, { doppel: true })}</span>`, unit.doppelSkill);
+        card('doppel_base', `<span class="battle-qus-doppel">${this._discLayers(unit, { doppel: true })}</span>` +
+          ready(unit.canCastDoppel(this.engine.model.consumeDoppelMp)), unit.doppelSkill);
       } else if (formation) skillCard('formation_base', formation);
       else card('doppel_base_none');
 
       if (unit.doppelSkill && formation) skillCard('formation_base', formation);
+      // A support's equipped memoria may precede its EX and spirit skills.
+      // Keep that order and fill only the unoccupied equipment slots.
+      let equipped = 0;
       for (const m of unit.memorias) {
         if (m.memoriaDisplay === display.EMOTION) {
           skillCard(m.memoriaType === type.SKILL ? 'emotion_skill_base' : 'emotion_ability_base', m);
         } else if (m.memoriaDisplay === display.EXTRA) skillCard('ex_ability_base', m);
+        else if (m.memoriaDisplay === display.MEMORIA) {
+          equipped++;
+          skillCard(m.memoriaType === type.SKILL ? 'skill_base' : 'ability_base', m);
+        }
       }
-      // Slots follow innate abilities and spirit enhancement in the Android
-      // list. Leaving one empty must not hide the formation or push it down.
-      const ordinary = unit.memorias.filter((m) => m.memoriaDisplay === display.MEMORIA);
-      const slots = Math.max(ordinary.length, Math.min(4, Number(unit.raw.memoriaMax) || 1));
-      for (let i = 0; i < Math.max(4, ordinary.length); i++) {
-        const m = ordinary[i];
-        if (m) skillCard(m.memoriaType === type.SKILL ? 'skill_base' : 'ability_base', m);
-        else card(i < slots ? 'skill_none' : 'memoria_notrelease');
-      }
+      const slots = Number(unit.raw.memoriaMax) || 1;
+      for (let i = equipped; i < 4; i++) card(i < slots ? 'skill_none' : 'memoria_notrelease');
 
       const pane = grid.parentElement;
+      const statuses = tex.statusDetails(snap, (key) => this._t(key));
+      if (statuses.length) {
+        const cards = statuses.map(({ id, name, duration, description }) =>
+          '<div class="battle-qus-condition">' + frame('condition-title', 'status_name_base') +
+          `<b>${escapeHtml(name)}</b><span>${escapeHtml(duration)}</span>` +
+          image('condition-icon', tex.statusIconUrl(id, true)) +
+          `<p>${escapeHtml(description)}</p></div>`).join('');
+        pane.insertAdjacentHTML('beforeend',
+          `<header>${frame('header-img', 'header_base')}<b>${escapeHtml(this._t('ステータス変化'))}</b></header>` +
+          `<div class="battle-qus-conditions">${cards}</div>`);
+      }
       let drag = null;
       const hide = () => overlay.querySelector('.battle-qus-description')?.remove();
       pane.addEventListener('scroll', () => {

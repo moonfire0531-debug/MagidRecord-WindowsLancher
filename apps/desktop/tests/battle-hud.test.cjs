@@ -15,6 +15,29 @@ function loadBattleHud() {
   return { tex: window.MagiaBattleUiTextures, stage: Object.create(window.DesktopBattleStage.prototype) };
 }
 
+test('unit details use battle artwork and keep timed effects distinct from rotating HUD icons', () => {
+  const { tex, stage } = loadBattleHud();
+  const u = { charId: 1502, cardId: 15025, miniCharId: 150200,
+    raw: { _offlineDisplayCardId: 15024, diskId: 15025 } };
+  assert.equal(stage._unitArtKey(u, 'portrait'), '15025:1502:150200:portrait');
+  assert.equal(stage._unitArtKey(u, 'disc'), '15025:1502:150200:disc:15025');
+  assert.equal(stage._unitArtKey(u, 'bust'), '15025:1502:150200:bust:15024');
+  const rows = tex.statusDetails({
+    barrierHp: 324,
+    statusEffects: [
+      { buffObject: 4, turnsLeft: null },
+      { buffObject: 4, turnsLeft: 5 },
+      { rawCode: 'IGNORE', condition: { name: 'CRITICAL' }, turnsLeft: 1 },
+      { rawCode: 'IGNORE', condition: { name: 'UNKNOWN' }, turnsLeft: 2 },
+      { condition: { name: 'BARRIER' }, turnsLeft: 0 },
+    ],
+  }, (k) => ({ '残ターン ∞': '剩余回合 ∞', '残ターン': '剩余回合', 'だけ無効化する': '点' })[k] || k);
+  assert.deepEqual(Array.from(rows, (r) => [r.id, r.duration]), [
+    [1006, '剩余回合 ∞'], [1006, '剩余回合 5'], [1062, '剩余回合 1'], [1090, '剩余回合 0'],
+  ]);
+  assert.match(rows.at(-1).description, /324点$/);
+});
+
 test('Connect swaps the acting pose only on a valid hover or a queued transfer', () => {
   const { stage } = loadBattleHud();
   const { CampSide } = require('@magia/battle-engine');
