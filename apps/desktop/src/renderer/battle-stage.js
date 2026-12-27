@@ -279,6 +279,7 @@
       this.bgUrl = null;
       this.bgLayers = { far: null, near: null, ground: null };
       this.chestDropCount = 0;
+      this.chestRarity = 0;
       this.unitArtMap = new Map(); // "cardId:charId:miniCharId:kind" -> url | null
 
       // Connect drag-and-drop state
@@ -1135,74 +1136,83 @@
       const matched = this._filterHitsBySpatial(pb.hits, mode, cmd.index || 0);
       if (matched.length === 0) return;
 
-      const av = ctx && ctx.avatar;
-      const hitRate = Math.max(0.1, Math.min(1.0, (cmd.hitRatePct || 100) / 100));
-
       for (const hit of matched) {
-        const hitIdx = pb.hits.indexOf(hit);
-        const alreadyFull = pb.emittedHitIndices.has(hitIdx);
-        const targetUid = hit.targetUniqueId;
-        if (targetUid <= 0) continue;
+        this._presentHitSegment(pb, pb.hits.indexOf(hit), cmd, ctx?.avatar);
+      }
+      if (cmd.daOn !== false) {
+        this._renderBossHpBar();
+        this._renderBattlefield();
+      }
+    }
 
-        this.hitUids.add(targetUid);
-        const tAv = this.armatureRenderer && this.armatureRenderer.getAvatar(targetUid);
-        if (tAv && !tAv.dead) {
-          if (!hit.isHeal && !hit.isMiss && !hit.isEvade && cmd.daOn !== false) {
-            this.armatureRenderer.playClip(tAv.id, 'damage', {
-              loop: false,
-              onComplete: () => this._restoreAvatarIdle(tAv.uniqueId),
-            });
-          } else if (hit.isHeal) {
-            this.armatureRenderer.playClip(tAv.id, 'reaction', {
-              loop: false,
-              onComplete: () => this._restoreAvatarIdle(tAv.uniqueId),
-            });
-          }
-          if (this.vfxPlayer && cmd.efOn !== false) {
-            this.vfxPlayer.playNamedVfx(
-              hit.isHeal ? 'resurrect' : 'hit',
-              tAv.worldX,
-              -tAv.worldY - 52,
-              'front',
-              av ? av.align : tAv.align
-            );
-          }
-        }
+    // Both frame events and the ticket-boundary flush use the same ledger.
+    // A daOff frame (e.g. the lead-in to a Doppel impact) only emits effects.
+    _presentHitSegment(pb, idx, cmd, actor) {
+      const hit = pb.hits[idx];
+      const uid = hit?.targetUniqueId;
+      if (!(uid > 0) || pb.emittedHitIndices.has(idx)) return;
+      const target = this.armatureRenderer?.getAvatar(uid);
+      if (target && !target.dead && this.vfxPlayer && cmd.efOn !== false) {
+        this.vfxPlayer.playNamedVfx(
+          hit.isHeal ? 'resurrect' : 'hit', target.worldX, -target.worldY - 52,
+          'front', actor ? actor.align : target.align
+        );
+      }
+      if (cmd.daOn === false) return;
 
-        // Incremental segmented shadow HP update (always clamped to authoritative gaugeHp)
-        if (!alreadyFull) {
-          const curShadow = this.shadowByUid.get(targetUid);
-          if (curShadow && !hit.isMiss && !hit.isEvade && hit.damage > 0) {
-            const prevApplied = pb.appliedDamageByHitIdx.get(hitIdx) || 0;
-            const segAmt = Math.min(
-              hit.damage - prevApplied,
-              Math.max(1, Math.round(hit.damage * hitRate))
-            );
-            const totalApplied = prevApplied + segAmt;
-            pb.appliedDamageByHitIdx.set(hitIdx, totalApplied);
+      this.hitUids.add(uid);
+      if (target && !target.dead && !hit.isMiss && !hit.isEvade) {
+        this.armatureRenderer.playClip(target.id, hit.isHeal ? 'reaction' : 'damage', {
+          loop: false, onComplete: () => this._restoreAvatarIdle(uid),
+        });
+      }
+      const shadow = this.shadowByUid.get(uid);
+      let amount = hit.damage;
+      let complete = true;
+      if (shadow && !hit.isMiss && !hit.isEvade && hit.damage > 0) {
+        const previous = pb.appliedDamageByHitIdx.get(idx) || 0;
+        const rate = Math.max(1, Math.min(100, cmd.hitRatePct || 100));
+        amount = Math.min(hit.damage - previous, Math.max(1, Math.round(hit.damage * rate / 100)));
+        pb.appliedDamageByHitIdx.set(idx, previous + amount);
+        complete = previous + amount >= hit.damage;
+        const hp = hit.isHeal
+          ? Math.min(shadow.maxHp, shadow.hp + amount)
+          : Math.max(hit.gaugeHp, shadow.hp - amount);
+        this.shadowByUid.set(uid, { ...shadow, hp });
+      }
+      this._emitHitPopups(amount === hit.damage ? hit : { ...hit, damage: amount }, !complete);
+      if (!complete) return;
+      pb.emittedHitIndices.add(idx);
 
-            const nextHp = hit.isHeal
-              ? Math.min(curShadow.maxHp, curShadow.hp + segAmt)
-              : Math.max(hit.gaugeHp, curShadow.hp - segAmt);
-            this.shadowByUid.set(targetUid, Object.assign({}, curShadow, { hp: nextHp }));
-            if (totalApplied >= hit.damage) {
-              pb.emittedHitIndices.add(hitIdx);
-              this._emitHitPopups(hit);
-            } else {
-              this._spawnUnitPopup(
-                targetUid,
-                hit.isHeal ? `+${formatNum(segAmt)}` : `-${formatNum(segAmt)}`,
-                hit.isHeal ? 'heal' : hit.isCritical ? 'crit' : 'dmg'
-              );
-            }
-          } else {
-            pb.emittedHitIndices.add(hitIdx);
-            this._emitHitPopups(hit);
-          }
+      // Zero HP can be followed by guts, a bar break or a revive in this ticket.
+      // Only a confirmed defeat may retire the actor before the end of the cut.
+      if (shadow && !shadow.isDead && !hit.isHeal && !hit.isEvade && !hit.isMiss && hit.gaugeHp === 0) {
+        const after = pb.ticket.afterSnapshots?.find((s) => s?.isBody && s.uniqueId === uid);
+        if (after?.isDead) {
+          this.shadowByUid.set(uid, after);
+          this._presentDefeat(uid);
         }
       }
+    }
 
-      this._renderBattlefield();
+    _presentDefeat(uid) {
+      const unit = this._findUnitByUniqueId(uid);
+      const api = getBattleApi();
+      if (unit?.side === api.CampSide.ENEMY && !this.engine.model.isArena()) {
+        for (const part of [unit, ...(unit.partUnits || [])]) {
+          if (part.raw?.dropItemType) this._spawnChestDrop(uid, part.raw.dropItemType);
+        }
+      } else if (unit?.side === api.CampSide.PLAYER) {
+        this._playUnitVoiceType(unit, 19);
+      }
+      const av = this.armatureRenderer?.getAvatar(uid);
+      if (!av) return;
+      av.dead = true;
+      this.armatureRenderer.playClip(av.id, 'dead', {
+        loop: false,
+        onComplete: () => { if (av.dead) av.vanished = true; },
+      });
+      this.vfxPlayer?.playKeyframe(av, 'dead', av.align);
     }
 
     _resolvePrimaryHitWorldPos() {
@@ -3329,6 +3339,7 @@
       this.actingUid = null;
       this.hitUids.clear();
       this.chestDropCount = 0;
+      this.chestRarity = 0;
       if (this.els && this.els.chestVal) {
         this.els.chestVal.textContent = '0';
       }
@@ -3725,7 +3736,7 @@
     _renderTreasure() {
       if (!this.els?.chestVal) return;
       this.els.chestVal.textContent = String(this.chestDropCount);
-      this.els.chestIcon.src = getUiTex().uiSpriteUrl(this.chestDropCount ? 'hd_treasure_box2.png' : 'hd_treasure_box0.png');
+      this.els.chestIcon.src = getUiTex().uiSpriteUrl(`hd_treasure_box${this.chestRarity}.png`);
     }
 
     _renderChargeWidget(chargeCount, animate = false) {
@@ -5665,35 +5676,7 @@
               hurtVoicePlayed = true;
             }
           }
-          if (!pb || !pb.emittedHitIndices.has(i)) {
-            if (hit && hit.targetUniqueId > 0) {
-              this.hitUids.add(hit.targetUniqueId);
-              this._emitHitPopups(hit);
-              const tAv = this.armatureRenderer && this.armatureRenderer.getAvatar(hit.targetUniqueId);
-              if (tAv && !tAv.dead) {
-                if (!hit.isHeal && !hit.isMiss && !hit.isEvade) {
-                  this.armatureRenderer.playClip(tAv.id, 'damage', {
-                    loop: false,
-                    onComplete: () => this._restoreAvatarIdle(tAv.uniqueId),
-                  });
-                } else if (hit.isHeal) {
-                  this.armatureRenderer.playClip(tAv.id, 'reaction', {
-                    loop: false,
-                    onComplete: () => this._restoreAvatarIdle(tAv.uniqueId),
-                  });
-                }
-                if (this.vfxPlayer) {
-                  this.vfxPlayer.playNamedVfx(
-                    hit.isHeal ? 'resurrect' : 'hit',
-                    tAv.worldX,
-                    -tAv.worldY - 52,
-                    'front',
-                    actorAv ? actorAv.align : tAv.align
-                  );
-                }
-              }
-            }
-          }
+          if (pb) this._presentHitSegment(pb, i, {}, actorAv);
         }
 
         // Detect newly defeated units to trigger `dead` clip & dissipation VFX
@@ -5705,31 +5688,23 @@
         this._emitBuffDiffPopups(ticket);
         this._applySnapshotsToShadow(ticket.afterSnapshots);
 
-        if (this.armatureRenderer) {
-          for (const snap of ticket.afterSnapshots || []) {
-            if (!snap || !snap.isBody) continue;
-            const tAv = this.armatureRenderer.getAvatar(snap.uniqueId);
-            if (snap.isDead && !prevDeadSet.has(snap.uniqueId)) {
-              const deadUnit = this._findUnitByUniqueId(snap.uniqueId);
-              if (deadUnit && deadUnit.side === api.CampSide.ENEMY && !this.engine.model.isArena()) {
-                this._spawnChestDrop(snap.uniqueId);
-              } else if (deadUnit && deadUnit.side === getBattleApi().CampSide.PLAYER) {
-                this._playUnitVoiceType(deadUnit, 19);
-              }
-              if (tAv) {
-                tAv.dead = true;
-                this.armatureRenderer.playClip(tAv.id, 'dead', { loop: false });
-                if (this.vfxPlayer) {
-                  this.vfxPlayer.playKeyframe(tAv, 'dead', tAv.align);
-                }
-              }
-            } else if (tAv && !snap.isDead) {
-              tAv.dead = false;
+        for (const snap of ticket.afterSnapshots || []) {
+          if (!snap?.isBody) continue;
+          if (snap.isDead && !prevDeadSet.has(snap.uniqueId)) {
+            this._presentDefeat(snap.uniqueId);
+          } else if (!snap.isDead && prevDeadSet.has(snap.uniqueId)) {
+            const av = this.armatureRenderer?.getAvatar(snap.uniqueId);
+            if (av) {
+              av.dead = false;
+              av.vanished = false;
+              this._restoreAvatarIdle(snap.uniqueId);
             }
           }
+        }
+        if (this.armatureRenderer) {
           if (actorAv) {
             actorAv.zBias = 0;
-            actorAv.vanished = false;
+            if (!actorAv.dead) actorAv.vanished = false;
             this.armatureRenderer.returnAvatarHome(actorAv.id, true);
             this._restoreAvatarIdle(actorAv.uniqueId);
           }
@@ -5768,7 +5743,10 @@
       this.hudEffects?.stop('cutin');
     }
 
-    _spawnChestDrop(deadUniqueId) {
+    _spawnChestDrop(deadUniqueId, dropType) {
+      const rarity = ['BOX_BRONZE', 'BOX_SILVER', 'BOX_GOLD'].indexOf(dropType);
+      if (rarity < 0) return;
+      this.chestRarity = Math.max(this.chestRarity, rarity);
       this.chestDropCount += 1;
       this._renderTreasure();
       const center = this._getUnitCenterLogical(deadUniqueId);
@@ -5777,7 +5755,7 @@
       el.className = 'battle-chest-drop';
       el.style.left = `${center.x.toFixed(1)}px`;
       el.style.top = `${center.y.toFixed(1)}px`;
-      el.innerHTML = `<img src="${getUiTex().uiSpriteUrl('lb_box01.png')}" alt="宝箱" draggable="false" />`;
+      el.innerHTML = `<img src="${getUiTex().uiSpriteUrl(`lb_box0${3 - rarity}.png`)}" alt="宝箱" draggable="false" />`;
       el.style.setProperty('--chest-x', (754 - center.x) + 'px');
       el.style.setProperty('--chest-y', (24 - center.y) + 'px');
       el.style.animationDuration = (1000 / this.speedLevel) + 'ms';
@@ -5815,7 +5793,7 @@
       }
     }
 
-    _emitHitPopups(hit) {
+    _emitHitPopups(hit, partial = false) {
       if (!hit || hit.targetUniqueId <= 0) return;
       if (hit.isMiss) {
         this._spawnUnitPopup(hit.targetUniqueId, 'MISS', 'miss');
@@ -5853,6 +5831,7 @@
         this._spawnSpriteNumberPopup(hit.targetUniqueId, hit.damage, spritePrefix, cls, prefix, heightPx);
       }
 
+      if (partial) return;
       if (hit.isGuts) this._spawnUnitPopup(hit.targetUniqueId, 'GUTS!', 'tag', 18);
       if (hit.isSurvive) this._spawnUnitPopup(hit.targetUniqueId, 'SURVIVE!', 'tag', 18);
       if (hit.isProtected) this._spawnUnitPopup(hit.targetUniqueId, 'PROTECT', 'tag', -18);

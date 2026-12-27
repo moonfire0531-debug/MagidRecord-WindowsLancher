@@ -284,3 +284,79 @@ test('field layers retain native dimensions and sprites use their untrimmed pivo
   }] }, new Map([['field', {}]]));
   assert.deepEqual(draw.at(-1), [4, 9, 60, 50, -53, 12, 60, 50]);
 });
+
+test('damage segments spend the ticket once and lethal hits retire the target on the real impact', () => {
+  const { stage } = loadBattleHud();
+  const fatal = { uniqueId: 9, isBody: true, hp: 0, isDead: true };
+  const pb = stage.activeTicketPlayback = {
+    ticket: { afterSnapshots: [fatal] },
+    hits: [{ targetUniqueId: 9, damage: 127, gaugeHp: 0, isCritical: true }],
+    emittedHitIndices: new Set(), appliedDamageByHitIdx: new Map(),
+  };
+  const amounts = [], defeated = [];
+  stage.hitUids = new Set();
+  stage.shadowByUid = new Map([[9, { hp: 100, isDead: false }]]);
+  stage._renderBattlefield = stage._renderBossHpBar = () => {};
+  stage._presentDefeat = (id) => defeated.push(id);
+  stage._spawnSpriteNumberPopup = (id, amount) => amounts.push(amount);
+  stage._handleAttackFrameEvent({ daOn: false });
+  assert.equal(stage.shadowByUid.get(9).hp, 100);
+  assert.deepEqual(amounts, []);
+  assert.equal(stage.hitUids.size, 0);
+  stage._handleAttackFrameEvent({ hitRatePct: 5 });
+  assert.equal(stage.shadowByUid.get(9).hp, 94);
+  stage._handleAttackFrameEvent({ hitRatePct: 50 });
+  assert.equal(stage.shadowByUid.get(9).hp, 30);
+  assert.deepEqual(defeated, []);
+  stage._handleAttackFrameEvent({});
+  stage._handleAttackFrameEvent({});
+  stage._presentHitSegment(pb, 0, {});
+  assert.deepEqual(amounts, [6, 64, 57]);
+  assert.deepEqual(defeated, [9]);
+  assert.equal(stage.shadowByUid.get(9), fatal);
+});
+
+test('ticket flush spends only remaining damage and preserves a surviving unit', () => {
+  const { stage } = loadBattleHud();
+  const pb = {
+    ticket: { afterSnapshots: [{ uniqueId: 3, isBody: true, hp: 1, isDead: false }] },
+    hits: [{ targetUniqueId: 3, damage: 200, gaugeHp: 0, isGuts: true }],
+    emittedHitIndices: new Set(), appliedDamageByHitIdx: new Map(),
+  };
+  stage.hitUids = new Set();
+  stage.shadowByUid = new Map([[3, { hp: 100, isDead: false }]]);
+  stage._presentDefeat = () => assert.fail('survivor must remain visible');
+  const amounts = [], tags = [];
+  stage._spawnSpriteNumberPopup = (id, amount) => amounts.push(amount);
+  stage._spawnUnitPopup = (id, tag) => tags.push(tag);
+  stage._presentHitSegment(pb, 0, { hitRatePct: 40 });
+  assert.deepEqual(tags, []);
+  stage._presentHitSegment(pb, 0, {});
+  assert.deepEqual(amounts, [80, 120]);
+  assert.deepEqual(tags, ['GUTS!']);
+  assert.equal(stage.shadowByUid.get(3).isDead, false);
+});
+
+test('treasure comes only from assigned enemy drops and retains the highest rarity', () => {
+  const { stage } = loadBattleHud();
+  const enemy = { side: require('@magia/battle-engine').CampSide.ENEMY, raw: {} };
+  stage._findUnitByUniqueId = () => enemy;
+  stage.engine = { model: { isArena: () => false } };
+  stage.chestDropCount = stage.chestRarity = 0;
+  stage._getUnitCenterLogical = () => null;
+  stage._renderTreasure = () => {};
+  stage._presentDefeat(9);
+  assert.equal(stage.chestDropCount, 0);
+  enemy.partUnits = [{ raw: { dropItemType: 'BOX_SILVER' } }];
+  stage._presentDefeat(10);
+  assert.equal(stage.chestDropCount, 1);
+  assert.equal(stage.chestRarity, 1);
+  enemy.raw.dropItemType = 'BOX_BRONZE';
+  enemy.partUnits = [];
+  stage._presentDefeat(11);
+  assert.equal(stage.chestDropCount, 2);
+  assert.equal(stage.chestRarity, 1);
+  stage.engine.model.isArena = () => true;
+  stage._presentDefeat(12);
+  assert.equal(stage.chestDropCount, 2);
+});
