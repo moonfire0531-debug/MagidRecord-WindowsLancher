@@ -6,10 +6,58 @@
  * - Renders attribute-tinted semantic dual-layer effects at exact `vfx_rear` (behind character)
  *   and `vfx_front` (in front of character) bone anchors, plus world-space named effects and
  *   persistent status loop auras (`ef_loop*`).
- * - Leaves a clean drop-in seam for any future 2D `.vfxb`/`.vfxt` backend swap.
+ * - Uses native .vfxt luminance masks and colour ramps for queued stances and outfit lights.
  */
 (function (root) {
   'use strict';
+
+  // Convert the uncompressed channels once per asset. The SparkGear colour
+  // ramps are stored as 128 BGRA texels, with brightness as the lookup key.
+  function decodeLoopTextures(source) {
+    if (!source?.masks || !source.ramps?.length) return null;
+    const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    const ramps = source.ramps.map(bytes);
+    const color = (ramp, index) => {
+      const offset = index * 4;
+      return [ramp[offset + 2], ramp[offset + 1], ramp[offset]];
+    };
+    const sprite = (width, height, ramp, strength) => {
+      const data = source.masks[width + 'x' + height];
+      if (!data) return null;
+      const mask = bytes(data);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      const pixels = ctx.createImageData(width, height);
+      for (let i = 0; i < mask.length; i++) {
+        const value = Math.min(255, Math.round(mask[i] * strength));
+        pixels.data.set(color(ramp, value >> 1), i * 4);
+        pixels.data[i * 4 + 3] = value;
+      }
+      ctx.putImageData(pixels, 0, 0);
+      return canvas;
+    };
+    return {
+      color: color(ramps[0], 2),
+      flare: sprite(128, 32, ramps[0], 1.6),
+      glint: sprite(64, 64, ramps[1], 1.5) || sprite(32, 32, ramps[0], 1.5),
+      crystal: sprite(128, 128, ramps[1], 2.65),
+    };
+  }
+
+  function glow(ctx, color, x, y, rx, ry, alpha) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(rx, ry);
+    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    gradient.addColorStop(0, `rgba(${color},${alpha})`);
+    gradient.addColorStop(.42, `rgba(${color},${alpha * .48})`);
+    gradient.addColorStop(1, `rgba(${color},0)`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
 
   const ATTR_PALETTE = {
     0: { main: '#d8e0ef', glow: '#98a6c4', core: '#ffffff' }, // VOID
@@ -85,6 +133,21 @@
       this.triggeredCount = 0;
       this._seq = 1;
       this._clockTime = 0;
+      this.stances = {};
+    }
+
+    preloadStances() {
+      if (!this.stancesReady) {
+        this.stancesReady = fetch('/_battle/api/stance-textures')
+          .then((r) => r.json()).then((data) => {
+            for (const key of ['connect', 'magia', 'doppel']) this.stances[key] = decodeLoopTextures(data[key]);
+          }).catch(() => { this.stancesReady = null; });
+      }
+      return this.stancesReady;
+    }
+
+    decodeIdleLight(source) {
+      return decodeLoopTextures(source);
     }
 
     _avatarKey(avatar) {
@@ -118,6 +181,9 @@
           ? core.getVfxEntryForKeyframe(vfxjSpec, kf)
           : null;
 
+      // A looping outfit light is drawn with the current pose, not replayed
+      // as a one-shot generic hit on each return to idle.
+      if (avatar?.asset?.idleLight && /^hg01[FR]$/.test(kf)) return;
       const semantic = classifySemantic(kf, entry);
       const palette = getAttrColors(attr !== undefined ? attr : avatar && avatar.align);
       const side = avatar && avatar.side === 'enemy' ? 'enemy' : 'player';
@@ -254,6 +320,85 @@
 
       for (const aura of this.statusAuras.values()) {
         aura.phase += dt * 2.4;
+      }
+    }
+
+    renderStance(ctx, av, front) {
+      const clip = av.instance.movementName;
+      const stance = clip === 'stance_con' && this.stances[av.queuedStance];
+      const idle = av.asset.idleLight;
+      const event = front ? 'vfx_hg01F' : 'vfx_hg01R';
+      if (!stance?.crystal && !(idle?.flare && av.asset.armature.boneEvents[clip]?.includes(event))) return;
+
+      ctx.save();
+      ctx.translate(av.worldX, -av.worldY);
+      ctx.globalCompositeOperation = 'lighter';
+      const phase = this._clockTime + av.uniqueId * .137;
+      if (stance?.crystal) this._drawCharge(ctx, stance, phase, front, av.queuedStance);
+      else this._drawIdleLight(ctx, idle, phase, front);
+      ctx.restore();
+    }
+
+    _drawIdleLight(ctx, idle, phase, front) {
+      const pulse = .86 + .14 * Math.cos(phase * 3.5);
+      if (!front) {
+        glow(ctx, idle.color, 0, -5, 56, 33, pulse * .73);
+        glow(ctx, idle.color, 0, -25, 38, 58, .46);
+        return;
+      }
+      glow(ctx, [255, 152, 191], 0, -1, 45, 18, pulse);
+      ctx.drawImage(idle.flare, 0, 0, 32, 32, -48, -18, 96, 38);
+      for (let i = 0; i < 6; i++) {
+        const t = (phase * .72 + i / 6) % 1;
+        const x = Math.sin(i * 4.1 + Math.floor(phase * .72 + i / 6) * 2.1) * 37;
+        const y = 3 - t * (72 + (i % 3) * 21);
+        ctx.globalAlpha = Math.sin(Math.PI * t) * .65;
+        if (i % 2 === 0) ctx.drawImage(idle.flare, 0, 0, 32, 32, x - 10, y - 52, 20, 106);
+        if (idle.glint) ctx.drawImage(idle.glint, 0, 0, 32, 32, x - 13, y - 13, 26, 26);
+      }
+    }
+
+    _drawCharge(ctx, effect, phase, front, kind) {
+      const dark = kind === 'doppel';
+      const color = dark ? effect.color : kind === 'magia' ? [213, 74, 255] : effect.color;
+      const pulse = .88 + .12 * Math.sin(phase * 4.6);
+      if (!front) {
+        ctx.globalCompositeOperation = 'source-over';
+        glow(ctx, [23, 9, 70], 0, 2, 93, 51, .92);
+        ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, color, 0, -10, 68, 37, pulse);
+      } else {
+        glow(ctx, color, 0, -65, 62, 101, .62 * pulse);
+        glow(ctx, [206, 170, 255], 0, -85, 43, 57, .48);
+        glow(ctx, color, 0, -4, 54, 22, pulse);
+      }
+      // Split the rotating shell at the actor's feet so the far side stays
+      // behind the pose and the near side covers the boots.
+      for (let i = 0; i < 6; i++) {
+        const a = phase * 1.5 + i * Math.PI / 3;
+        const depth = Math.sin(a);
+        if ((depth >= 0) !== front) continue;
+        const x = Math.cos(a);
+        const h = (dark ? 88 : 101) * (.86 + .14 * Math.sin(i * 4.3 + phase * 2.1));
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = .97;
+        ctx.transform(.42 + Math.abs(depth) * .13, 0, -x * .34, 1, x * 42, depth * 15);
+        ctx.drawImage(effect.crystal, -64, -h, 128, h);
+        if (!dark) {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = .46;
+          ctx.drawImage(effect.crystal, -64, -h, 128, h);
+        }
+        ctx.restore();
+      }
+      if (front && effect.glint) {
+        for (let i = 0; i < 10; i++) {
+          const t = (phase * .82 + i * .37) % 1;
+          const x = Math.cos(i * 1.8 + phase * .8) * 39;
+          ctx.globalAlpha = Math.sin(t * Math.PI);
+          ctx.drawImage(effect.glint, x - 10, -t * 143 - 10, 20, 20);
+        }
       }
     }
 

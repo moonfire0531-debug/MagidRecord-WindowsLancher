@@ -114,8 +114,9 @@
       });
       instance.speedMultiplier = options.speed || 1;
       const duration = movement.durationFrames / (60 * movement.speedScale * instance.speedMultiplier);
-      this.active.set(options.channel || key, { key, clip, instance, asset, options });
-      return duration * 1000;
+      const delay = options.delay || 0;
+      this.active.set(options.channel || key, { key, clip, instance, asset, options, delay });
+      return (duration + delay) * 1000;
     }
 
     clear() {
@@ -129,7 +130,12 @@
       this.ctx.clearRect(0, 0, 1024, 576);
       this.light.clearRect(0, 0, 1024, 576);
       for (const [channel, fx] of this.active) {
-        fx.instance.advance(dt);
+        // Delayed Connect follows the disc cue on the same clock. Cancelling
+        // the selection clears both clips, including one still waiting to start.
+        const wait = Math.min(dt, fx.delay);
+        fx.delay -= wait;
+        if (fx.delay > 0) continue;
+        fx.instance.advance(dt - wait);
         if (fx.instance.finished) this.active.delete(channel);
         else this._draw(fx);
       }

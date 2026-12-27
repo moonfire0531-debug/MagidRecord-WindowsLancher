@@ -224,6 +224,19 @@ test('/_battle/armature-core.bundle.js, /_battle/api/mini-armature & mini-textur
   assert.ok(pJson.exportJson && Array.isArray(pJson.exportJson.armature_data));
   assert.ok(Array.isArray(pJson.atlases) && pJson.atlases.length >= 1);
   assert.ok(pJson.vfxj && Array.isArray(pJson.vfxj.entries) && pJson.vfxj.entries.length >= 1);
+  assert.equal(pJson.idleLight, null, 'plain outfit has no idle spark events');
+  const dressed = JSON.parse(api.handle('/_battle/api/mini-armature',
+    new URLSearchParams('miniId=100101&side=r')).body);
+  assert.equal(Buffer.from(dressed.idleLight.masks['128x32'], 'base64').length, 128 * 32);
+  assert.equal(Buffer.from(dressed.idleLight.masks['64x64'], 'base64').length, 64 * 64);
+
+  const stances = JSON.parse(api.handle('/_battle/api/stance-textures', new URLSearchParams()).body);
+  for (const key of ['connect', 'magia', 'doppel']) {
+    assert.equal(Buffer.from(stances[key].masks['128x128'], 'base64').length, 128 * 128);
+    assert.equal(Buffer.from(stances[key].ramps[0], 'base64').length, 128 * 4);
+  }
+  assert.notEqual(stances.connect.ramps[1], stances.magia.ramps[1]);
+  assert.notEqual(stances.magia.ramps[1], stances.doppel.ramps[1]);
 
   // 3. Real enemy mini_600000_l
   const eRes = api.handle('/_battle/api/mini-armature', new URLSearchParams('miniId=600000&side=l'));
@@ -278,6 +291,22 @@ test('/_battle/armature-core.bundle.js, /_battle/api/mini-armature & mini-textur
   assert.equal(cfgStore.update({ battleStageMode: 'sd', skipMagiaInAuto: false }).skipMagiaInAuto, false);
   assert.equal(cfgStore.read().battleStageMode, 'sd');
   assert.equal(cfgStore.read().skipMagiaInAuto, false);
+});
+
+test('stance loader tolerates missing and truncated optional texture bundles', () => {
+  const { readBattleLoopTextures } = require('../dist/main/battle-loop-textures.js');
+  assert.equal(readBattleLoopTextures(), null);
+  assert.equal(readBattleLoopTextures(Buffer.alloc(11)), null);
+  const invalid = Buffer.alloc(48);
+  invalid.write('CxeT');
+  invalid.writeUInt32LE(4, 4);
+  invalid.write('xeT', 12);
+  invalid.writeUInt32LE(0xffffffff, 16);
+  assert.equal(readBattleLoopTextures(invalid), null);
+  invalid.writeUInt32LE(28, 16);
+  invalid.write('ABGR', 20);
+  invalid.writeUInt32LE(1000, 24);
+  assert.equal(readBattleLoopTextures(invalid), null);
 });
 
 test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/scene-armature', async (t) => {

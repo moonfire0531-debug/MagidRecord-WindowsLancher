@@ -4265,17 +4265,17 @@ body.battle-active #desktopBar .controls input {
 .battle-odisc-vs { transform: translate(calc(-50% + 48px), calc(-50% - 40px)); }
 .battle-odisc-arrow { transform: translate(-50%, -145px); mix-blend-mode: screen; }
 
-.battle-odisc-donor {
+.battle-odisc-receiver {
   transform: translate(13px, -3px);
   width: 51px;
   height: 51px;
   border-radius: 50%;
-  background: #ffddbc;
+  background: transparent;
   border: 2px solid #cc9c45;
 }
-.battle-odisc-donor-face { position: absolute; left: -6px; bottom: -8px; width: 59px; }
-.battle-odisc-donor-align { position: absolute; left: -8px; bottom: 0; width: 20px; }
-.is-connect-dragging .battle-odisc-arrow { display: none; }
+.battle-odisc-receiver-face { position: absolute; left: -6px; bottom: -8px; width: 59px; }
+.battle-odisc-receiver-align { position: absolute; left: -8px; bottom: 0; width: 20px; }
+.is-drag-source .battle-odisc-arrow, .battle-connect-ghost .battle-odisc-arrow { display: none; }
 
 /* The strip stays under the full-width native skill banner during a cast. */
 .battle-stage-layer.mode-sd.is-casting-skill .battle-skill-drawer,

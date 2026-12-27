@@ -66,6 +66,7 @@
       // Interactive ground marker sets driven by BattleStage
       this.connectEligiblePosSet = new Set();
       this.connectHoverPos = null;
+      this.connectDonorPos = null;
       this.selectedActorPosSet = new Set();
       // Active avatars on the field keyed by avatarId (string)
       this.avatars = new Map();
@@ -212,6 +213,7 @@
       this.lockedTargetPos = null;
       this.connectEligiblePosSet.clear();
       this.connectHoverPos = null;
+      this.connectDonorPos = null;
       this.selectedActorPosSet.clear();
       this.clearAvatars();
     }
@@ -276,6 +278,7 @@
             miniId: cleanId,
             side: cleanSide,
             mirrorX: Boolean(json.mirrorX),
+            idleLight: this.vfxPlayer.decodeIdleLight?.(json.idleLight),
             armature,
             imagesByAtlas,
             vfxj: json.vfxj || null,
@@ -1000,12 +1003,14 @@
 
         const rear = pose.anchors.vfx_rear;
         const front = pose.anchors.vfx_front;
+        this.vfxPlayer.renderStance?.(ctx, av, false);
         this.vfxPlayer.renderLayer(ctx, av.id, 'rear', rear.x, -rear.y);
-        if (this.connectHoverPos != null && av.side === 'player') {
+        if (this.connectHoverPos != null && av.side === 'player' && av.pos !== this.connectDonorPos) {
           this._drawConnectPose(ctx, pose, av, av.pos === this.connectHoverPos);
         } else {
           this._drawPoseSprites(ctx, pose, av.asset.imagesByAtlas);
         }
+        this.vfxPlayer.renderStance?.(ctx, av, true);
         this.vfxPlayer.renderLayer(ctx, av.id, 'front', front.x, -front.y);
       }
 

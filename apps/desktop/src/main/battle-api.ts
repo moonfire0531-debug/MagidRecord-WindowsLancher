@@ -15,6 +15,7 @@ import {
   type SpriteFrameRect,
 } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
+import { readBattleLoopTextures } from './battle-loop-textures';
 import { decodePng, encodeCroppedPng, type DecodedPng } from './story-sprite-atlas';
 
 export type BattleStageMode = 'sd' | 'card';
@@ -1052,6 +1053,15 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       }
     }
 
+    // This idle light belongs to the outfit. Only load it when the rear
+    // and front events reference the same native effect.
+    const spark = vfxjSpec?.byKeyframe.hg01R?.effects[0]?.name;
+    const idleLight = spark && spark === vfxjSpec?.byKeyframe.hg01F?.effects[0]?.name &&
+      /^mini_\d+_[lr]_ef\d+\.vfxb$/.test(spark)
+      ? readBattleLoopTextures(resolver.readNativeResource(
+          'resource/image_native/mini/anime_v2/' + spark.replace('.vfxb', '.mobile.vfxt')
+        )?.body)
+      : null;
     const resp = jsonResp(200, {
       ok: true,
       miniId,
@@ -1059,6 +1069,7 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       resolvedStem: foundStem,
       sourcePath: foundPath,
       mirrorX: foundMirrorX,
+      idleLight,
       exportJson,
       atlases,
       vfxj: vfxjSpec,
@@ -1640,6 +1651,13 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
         searchParams.get('side') || 'r',
         searchParams.get('skip') || '0'
       );
+    }
+
+    if (pathname === '/_battle/api/stance-textures') {
+      const stance = (id: number) => readBattleLoopTextures(resolver.readNativeResource(
+        `resource/image_native/effect/quest_v2/ef_loop000${id}.mobile.vfxt`
+      )?.body);
+      return jsonResp(200, { connect: stance(0), magia: stance(1), doppel: stance(2) });
     }
 
     if (pathname === '/_battle/api/scene-armature') {

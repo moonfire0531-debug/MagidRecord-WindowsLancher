@@ -2204,27 +2204,31 @@
       }
     }
 
-    _chooseIdleClip(unit, snap) {
+    _queuedStance(unit) {
+      if (!this.engine || this.turnView || unit.side !== getBattleApi().CampSide.PLAYER) return null;
+      // A full Connect gauge only enables dragging. Poses depend on queued
+      // actions: the receiver attacks and the donor channels the skill.
+      const drag = this.connectDrag;
+      let stance = drag?.hoveredPos != null && drag.owner === unit ? 'connect' : null;
+      if (drag?.hoveredPos === unit.pos) stance = 'attack';
+      const hand = this.engine.getHand();
+      for (const cmd of this.engine.getSelectedCommands()) {
+        if (cmd.kind === 'DISC') {
+          const owner = hand.find((d) => d.discId === cmd.discId);
+          if ((cmd.connectReceiverPos ?? owner?.ownerPos) === unit.pos) stance = 'attack';
+          else if (cmd.connectDonorPos === unit.pos && !stance) stance = 'connect';
+        } else if (cmd.casterPos === unit.pos) {
+          return cmd.kind === 'DOPPEL' ? 'doppel' : 'magia';
+        }
+      }
+      return stance;
+    }
+
+    _chooseIdleClip(unit, snap, stance) {
       if (!unit || !snap) return 'wait';
       if (snap.isDead) return 'dead';
-      const activeConds = Array.isArray(snap.activeConditions) ? snap.activeConditions : [];
-      if (
-        activeConds.some((c) => c === 'STUN' || c === 'CHARM' || c === 'RESTRAINT') ||
-        (unit.side === getBattleApi().CampSide.PLAYER && unit.canConnect())
-      ) {
-        return 'stance_con';
-      }
-      const selected = this.engine ? this.engine.getSelectedCommands() : [];
-      if (
-        selected.some(
-          (c) =>
-            (c.kind === 'DISC' &&
-              this.engine.getHand().some((d) => d.discId === c.discId && d.ownerUniqueId === unit.uniqueId)) ||
-            ((c.kind === 'MAGIA' || c.kind === 'DOPPEL') && c.casterPos === unit.pos)
-        )
-      ) {
-        return 'stance_con';
-      }
+      if (stance === 'attack') return 'stance';
+      if (stance) return 'stance_con';
       if (snap.maxHp > 0 && snap.hp / snap.maxHp < 0.2) {
         return 'flatline';
       }
@@ -2239,7 +2243,8 @@
       const snap = this.shadowByUid.get(uniqueId) || unit.toShadowSnapshot();
       av.dead = Boolean(snap.isDead);
       if (av.dead) return;
-      const clip = this._chooseIdleClip(unit, snap);
+      av.queuedStance = this._queuedStance(unit);
+      const clip = this._chooseIdleClip(unit, snap, av.queuedStance);
       if (av.instance.movementName !== clip) {
         this.armatureRenderer.playClip(av.id, clip, { loop: true });
       }
@@ -2254,7 +2259,8 @@
           this.vfxPlayer.setStatusAura(av, []);
           continue;
         }
-        const statusTags = Array.isArray(snap.activeConditions) ? snap.activeConditions.slice() : [];
+        const statusTags = (snap.activeConditions || []).filter((name) =>
+          ['STUN', 'CHARM', 'RESTRAINT', 'POISON', 'CURSE', 'BURN', 'PROVOKE'].includes(name));
         if (snap.barrierHp > 0) statusTags.push('BARRIER');
         this.vfxPlayer.setStatusAura(av, statusTags);
       }
@@ -3325,6 +3331,7 @@
         this._ensureI18nLoaded(),
         this._resolveCurrentWaveAssets(),
         this.hudEffects?.preload(),
+        this.vfxPlayer?.preloadStances?.(),
         this._preloadSessionHud(),
       ]);
       if (seq !== this.sessionSeq) return;
@@ -3734,14 +3741,14 @@
       return `<canvas class="battle-odisc-vs" data-disc-loop="${clip}" width="88" height="88" aria-hidden="true"></canvas>`;
     }
 
-    _discLayers(unit, { meta, doppel = false, cp, donor, ready = false, showAlignment = false } = {}) {
+    _discLayers(unit, { meta, doppel = false, cp, receiver, ready = false, showAlignment = false } = {}) {
       const tex = getUiTex();
       const skill = !meta && (doppel ? unit?.doppelSkill : unit?.magiaSkill);
       const base = meta ? meta.baseFrame : doppel ? 'doppel_d_01.png' : 'magia_d_01.png';
       const label = meta ? meta.txFrame : doppel ? 'ui_command_tx_06.png' : 'ui_command_tx_05.png';
       const art = (doppel && unit && this.unitArtMap.get(this._unitArtKey(unit, 'doppel'))) ||
         this._discPortrait(unit);
-      const donorArt = this._discPortrait(donor);
+      const receiverArt = this._discPortrait(receiver);
       const img = (cls, url) => `<img class="battle-odisc-${cls}" src="${escapeHtml(url)}" alt="" draggable="false" />`;
       const sprite = (cls, frame) => img(cls, tex.uiSpriteUrl(frame));
       return (
@@ -3754,7 +3761,7 @@
         (unit?.helper ? sprite('support', 'ui_support_icon.png') : '') +
         (showAlignment ? this._discAlignmentMark(unit) : '') +
         (ready ? '<canvas class="battle-odisc-arrow" data-disc-loop="action" width="88" height="160" aria-hidden="true"></canvas>' : '') +
-        (donorArt ? `<span class="battle-odisc-donor">${img('donor-face', donorArt)}${img('donor-align', tex.alignIconUrl(donor.align))}</span>` : '')
+        (receiverArt ? `<span class="battle-odisc-receiver">${img('receiver-face', receiverArt)}${img('receiver-align', tex.alignIconUrl(receiver.align))}</span>` : '')
       );
     }
 
@@ -3788,7 +3795,11 @@
         hand.find((d) => d.discId === first.discId)?.discType === getBattleApi().DiscType.ACCELE;
       const items = selected.map((cmd, i) => {
         const art = this._commandArt(cmd, hand);
-        const layers = this._discLayers(art.unit, art);
+        // The queue keeps the dragged disc as the large image and badges
+        // the ally executing it. The attack cue still belongs to the receiver.
+        const layers = art.donor
+          ? this._discLayers(art.donor, { meta: art.meta, receiver: art.unit })
+          : this._discLayers(art.unit, art);
         return (
           `<button type="button" class="battle-sq-disc" data-sel-idx="${i}" aria-label="取消第 ${i + 1} 个行动盘">` +
           `<span class="battle-sq-layers">${layers}</span>` +
@@ -4722,8 +4733,18 @@
         }
       }
       for (const { el, pos } of drag.targets) el.classList.toggle('connect-drop-hover', pos === hoveredPos);
-      if (this.armatureRenderer) this.armatureRenderer.connectHoverPos = hoveredPos;
-      drag.hoveredPos = hoveredPos;
+      if (drag.hoveredPos !== hoveredPos) {
+        const previous = drag.hoveredPos;
+        drag.hoveredPos = hoveredPos;
+        if (this.armatureRenderer) {
+          this.armatureRenderer.connectHoverPos = hoveredPos;
+          this.armatureRenderer.connectDonorPos = drag.owner.pos;
+          this._restoreAvatarIdle(drag.owner.uniqueId);
+          for (const pos of [previous, hoveredPos]) {
+            if (pos != null) this._restoreAvatarIdle(this.engine.model.playerCamp.getUnitByPos(pos).uniqueId);
+          }
+        }
+      }
     }
 
     _cancelConnectDrag() {
@@ -4740,6 +4761,12 @@
       if (this.armatureRenderer) {
         this.armatureRenderer.connectEligiblePosSet.clear();
         this.armatureRenderer.connectHoverPos = null;
+        this.armatureRenderer.connectDonorPos = null;
+        if (this.engine && drag.hoveredPos != null) {
+          this._restoreAvatarIdle(drag.owner.uniqueId);
+          const receiver = this.engine.model.playerCamp.getUnitByPos(drag.hoveredPos);
+          if (receiver) this._restoreAvatarIdle(receiver.uniqueId);
+        }
       }
     }
 
@@ -4840,11 +4867,18 @@
       this._renderAll();
       const selected = this.engine.getSelectedCommands();
       const cmd = selected[selected.length - 1];
-      const { unit, meta } = this._commandArt(cmd, this.engine.getHand());
+      const { unit, meta, donor } = this._commandArt(cmd, this.engine.getHand());
       const pt = unit && this._getUnitCenterLogical(unit.uniqueId);
       const cue = pt && this._playCommandCue(meta, selected.length,
         Math.max(200, Math.min(815, pt.x)), Math.max(154, Math.min(380, pt.y)), cmd.kind);
-      if (selected.length >= 3) void this._commitManualTurn(cue);
+      let duration = cue || 0;
+      if (donor) {
+        const from = this._getUnitCenterLogical(donor.uniqueId);
+        if (from) duration = Math.max(duration, this._playHud('command', 'connect_cutin', {
+          channel: 'connect', x: from.x, y: from.y, scale: .85, delay: .55, speed: 1.12,
+        }));
+      }
+      if (selected.length >= 3) void this._commitManualTurn(duration);
     }
 
     toggleSkillDrawer() {

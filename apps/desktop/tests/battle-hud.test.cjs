@@ -15,6 +15,32 @@ function loadBattleHud() {
   return { tex: window.MagiaBattleUiTextures, stage: Object.create(window.DesktopBattleStage.prototype) };
 }
 
+test('Connect swaps the acting pose only on a valid hover or a queued transfer', () => {
+  const { stage } = loadBattleHud();
+  const { CampSide } = require('@magia/battle-engine');
+  const donor = { side: CampSide.PLAYER, pos: 5, canConnect: () => true };
+  const receiver = { side: CampSide.PLAYER, pos: 3 };
+  const queue = [];
+  stage.engine = {
+    getHand: () => [{ discId: 3, ownerPos: 5 }],
+    getSelectedCommands: () => queue,
+  };
+  assert.equal(stage._queuedStance(donor), null, 'full CP alone must not start chanting');
+  stage.connectDrag = { owner: donor, hoveredPos: 3 };
+  assert.equal(stage._queuedStance(donor), 'connect');
+  assert.equal(stage._queuedStance(receiver), 'attack');
+  stage.connectDrag = null;
+  assert.equal(stage._queuedStance(donor), null);
+  queue.push({ kind: 'DISC', discId: 3, connectDonorPos: 5, connectReceiverPos: 3 });
+  assert.equal(stage._queuedStance(donor), 'connect');
+  assert.equal(stage._queuedStance(receiver), 'attack');
+  queue.push({ kind: 'DOPPEL', casterPos: 3 });
+  assert.equal(stage._queuedStance(receiver), 'doppel');
+  stage.turnView = {};
+  assert.equal(stage._queuedStance(donor), null);
+  assert.equal(stage._queuedStance(receiver), null);
+});
+
 test('unit indicator rotates net passives, positive effects and ailments in independent slots', () => {
   const { tex, stage } = loadBattleHud();
   const snap = {
