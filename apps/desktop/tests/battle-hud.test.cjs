@@ -360,3 +360,44 @@ test('treasure comes only from assigned enemy drops and retains the highest rari
   stage._presentDefeat(12);
   assert.equal(stage.chestDropCount, 2);
 });
+
+test('native skill panels keep each side separate and deduplicate procs by their source', () => {
+  const { stage } = loadBattleHud();
+  const { CampSide } = require('@magia/battle-engine');
+  stage.stageMode = 'sd';
+  stage.i18nExact = { 'Blast Up': 'Blast 增强' };
+  const support = { side: CampSide.PLAYER, formationSkills: [], artActs: [],
+    memorias: [{ id: 1, name: 'Blast Up', description: 'Blast MP +5' }] };
+  stage._findUnitByUniqueId = (id) => id === 7 ? support : { ...support, side: CampSide.ENEMY };
+  const panels = stage._indicateCards([
+    { indicateType: 10, unitUniqueId: 7, artUnitName: 'Puella Combo' },
+    { indicateType: 3, unitUniqueId: 7, artUnitId: 1, artUnitName: 'Blast Up' },
+    { indicateType: 4, unitUniqueId: 7, artUnitId: 1, artUnitName: 'Blast Up' },
+    { indicateType: 4, unitUniqueId: 8, artUnitId: 2, artUnitName: 'Barrier' },
+  ]);
+  assert.equal(panels.right.length, 1);
+  assert.equal(panels.right[0].name, 'Blast 增强');
+  assert.equal(panels.right[0].description, 'Blast MP +5');
+  assert.equal(panels.left[0].name, 'Barrier');
+});
+
+test('timed hit effects stay on the battle clock through pause and rapid mode changes', () => {
+  const { stage } = loadBattleHud();
+  const anim = { pause() { this.paused = true; } };
+  let removed = false;
+  Object.assign(stage, { active: true, engine: {}, speedLevel: 1, _lastTickMs: 0, presentationTimers: new Set() });
+  stage._playTimedEffect({ getAnimations: () => [anim], remove() { removed = true; } }, 400);
+  assert.equal(anim.paused, true);
+  stage._tickStage2A(100);
+  stage.presentationPaused = true;
+  stage._tickStage2A(1200);
+  assert.equal(anim.currentTime, 100);
+  stage.presentationPaused = false;
+  stage.speedLevel = 2;
+  stage._tickStage2A(1300);
+  assert.equal(anim.currentTime, 300);
+  assert.equal(removed, false);
+  stage._tickStage2A(1350);
+  assert.equal(removed, true);
+  assert.equal(stage.presentationTimers.size, 0);
+});

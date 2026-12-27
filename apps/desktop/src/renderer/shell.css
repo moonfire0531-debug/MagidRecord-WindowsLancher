@@ -3375,63 +3375,59 @@ body.battle-active #desktopBar .controls input {
 
 .battle-indicate-layer {
   position: absolute;
-  top: 52px;
-  left: 10px;
-  right: 10px;
-  height: 150px;
+  inset: 0;
   z-index: 24;
   pointer-events: none;
-}
-
-.battle-indicate-pill {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 250px;
-  padding: 4px 10px 4px 6px;
-  border-radius: 999px;
-  background: rgba(18, 13, 32, 0.86);
-  border: 1px solid rgba(255, 224, 152, 0.55);
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
-  font-size: 11px;
-  color: #fdf6e9;
-  white-space: nowrap;
   overflow: hidden;
+}
+
+.battle-indicate-group {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 7px;
+  animation: battleIndicateIn 1s linear both;
+}
+.battle-indicate-group.side-right { right: 0; text-align: right; --slide: 100%; }
+.battle-indicate-group.side-left { left: 0; text-align: left; --slide: -100%; }
+.battle-indicate-item {
+  position: relative;
+  width: 413px;
+  height: 88px;
+  color: #fff;
+  font-weight: 500;
+  text-shadow: 0 1px 2px #54143a88;
+}
+.battle-indicate-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--panel-image) center / 100% 100% no-repeat;
+  z-index: -1;
+}
+.side-left .battle-indicate-item::before { transform: scaleX(-1); }
+.battle-indicate-title {
+  font-size: 16px;
+  line-height: 42px;
+  margin: 0 40px 4px;
+  white-space: nowrap;
   text-overflow: ellipsis;
-  animation: battleCutinSlide 0.14s ease-out;
+  overflow: hidden;
 }
-
-.battle-indicate-pill.side-left {
-  left: 4px;
+.battle-indicate-description {
+  margin: 0 20px 0 68px;
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 18px;
+  max-height: 36px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
-
-.battle-indicate-pill.side-right {
-  right: 4px;
-}
-
-.battle-indicate-badge {
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 800;
-  color: #120b1e;
-  background: #ffd666;
-}
-
-.battle-indicate-pill.kind-atk .battle-indicate-badge {
-  background: #ff7e8b;
-  color: #1f060a;
-}
-
-.battle-indicate-pill.kind-def .battle-indicate-badge {
-  background: #6bc4ff;
-  color: #061729;
-}
-
-.battle-indicate-pill.kind-debuff .battle-indicate-badge {
-  background: #c58cff;
-  color: #170826;
+.side-left .battle-indicate-description { margin: 0 68px 0 20px; }
+@keyframes battleIndicateIn {
+  0%, 100% { transform: translateX(var(--slide)); }
+  14%, 86% { transform: translateX(0); }
 }
 
 @keyframes battleCutinSlide {

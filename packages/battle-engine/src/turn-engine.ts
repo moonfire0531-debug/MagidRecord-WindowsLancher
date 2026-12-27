@@ -1188,6 +1188,15 @@ export class BattleEngine {
     }) => this.addIndicateArt(actionResult, rec);
 
     const actor = ticket.actor.getBody();
+    // Report the actual rolled source. Re-evaluating a passive for the HUD
+    // would consume RNG, and a passive merely being equipped is not a proc.
+    const indicateOnHit = (source: ParsedArtUnit) => pushIndicate({
+      indicateType: 3,
+      unitUniqueId: actor.uniqueId,
+      artUnitId: source.id,
+      artUnitName: source.name,
+      artUnitIcon: source.icon,
+    });
     const camp = this.model.getCamp(actor.side);
     const isCounterOrPursue =
       ticket.ticketType === TicketType.ATTACK_COUNTER ||
@@ -1211,28 +1220,6 @@ export class BattleEngine {
           artUnitName: comboLabel,
           artUnitIcon: 0,
         });
-      }
-      // Surface up to 2 active offensive passive memorias on first command attack (read-only, zero RNG)
-      let passiveShown = 0;
-      for (const mem of actor.getPassiveMemorias()) {
-        if (!mem.enabled || !mem.name) continue;
-        const hasOffensive = mem.arts.some(
-          (a) =>
-            a.code === SkillCode.BUFF ||
-            a.code === SkillCode.CONDITION_GOOD ||
-            a.code === SkillCode.ENCHANT
-        );
-        if (hasOffensive) {
-          pushIndicate({
-            indicateType: 1,
-            unitUniqueId: actor.uniqueId,
-            artUnitId: mem.id,
-            artUnitName: mem.name,
-            artUnitIcon: mem.icon,
-          });
-          passiveShown += 1;
-          if (passiveShown >= 2) break;
-        }
       }
       if (actor.side === CampSide.PLAYER) {
         if (ticket.discType === DiscType.ACCELE) this.model.stats.diskAcceleNum += 1;
@@ -1427,7 +1414,7 @@ export class BattleEngine {
 
         // ENCHANT on normal command attack hit
         if (isCommandAttack && (calcOut.damage > 0 || calcOut.isBarrierBlocked)) {
-          const enchantHits = this.artSystem.applyEnchantOnNormalHit(actor, body);
+          const enchantHits = this.artSystem.applyEnchantOnNormalHit(actor, body, indicateOnHit);
           actionResult.results.push(...enchantHits);
         }
 
@@ -1451,7 +1438,8 @@ export class BattleEngine {
         Math.max(0, ticket.entryId),
         ticket.isFirstAccele,
         consumedChargeCount,
-        effectiveHitCellCount
+        effectiveHitCellCount,
+        indicateOnHit
       );
     }
 

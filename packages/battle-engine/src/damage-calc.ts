@@ -63,7 +63,7 @@ import {
 } from './art-system';
 import { BattleModel, BattleUnit, clampInt } from './model';
 import type { Prng } from './prng';
-import type { BattleHitRecord, BattleIndicateArtRecord, ParsedArtBase } from './types';
+import type { BattleHitRecord, BattleIndicateArtRecord, ParsedArtBase, ParsedArtUnit } from './types';
 
 export interface DamageCalcInput {
   attacker: BattleUnit;
@@ -859,7 +859,8 @@ export class DamageCalculator {
     entryIndex: number,
     isFirstAccele: boolean,
     consumedChargeCount: number,
-    effectiveHitCellCount: number
+    effectiveHitCellCount: number,
+    onBlastMp?: (source: ParsedArtUnit) => void
   ): number {
     const b = attacker.getBody();
     if (!b.isAlive()) return 0;
@@ -900,7 +901,9 @@ export class DamageCalculator {
           SkillCode.CONDITION_GOOD,
           ConditionKind.GOOD,
           ConditionGoodId.MP_PLUS_BLAST,
-          this.prng
+          this.prng,
+          undefined,
+          onBlastMp
         );
       }
       if (blastMpTotal > 0) {

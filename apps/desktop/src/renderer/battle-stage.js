@@ -121,21 +121,9 @@
     80: '3204', // Dead debuff
   };
 
-  // Exact `QbDef::IndicateType` (0..11) badges per M4_BATTLE_PRESENTATION_SPEC.md §6.4
-  const INDICATE_TYPE_META = {
-    0: { badge: '异常', cls: 'debuff' },
-    1: { badge: '起手', cls: 'atk' },
-    2: { badge: '防御', cls: 'def' },
-    3: { badge: '命中', cls: 'atk' },
-    4: { badge: '受击', cls: 'def' },
-    5: { badge: '亡语+', cls: 'buff' },
-    6: { badge: '亡语-', cls: 'debuff' },
-    7: { badge: '反击', cls: 'atk' },
-    8: { badge: '反击无效', cls: 'def' },
-    9: { badge: '追击', cls: 'atk' },
-    10: { badge: 'COMBO', cls: 'combo' },
-    11: { badge: '反射', cls: 'buff' },
-  };
+  // QbDef::IndicateType buckets for action start, contact and resolution.
+  const INDICATE_BEFORE = new Set([1, 7, 8, 9, 10]);
+  const INDICATE_ON_HIT = new Set([2, 3, 4]);
 
   const CUTIN_COLOR_MAP = {
     red: '#ff4b5c',
@@ -1159,6 +1147,10 @@
         );
       }
       if (cmd.daOn === false) return;
+      if (pb.hitIndicates?.length) {
+        this._emitIndicateCutins(pb.hitIndicates);
+        pb.hitIndicates = [];
+      }
 
       this.hitUids.add(uid);
       if (target && !target.dead && !hit.isMiss && !hit.isEvade) {
@@ -1284,7 +1276,12 @@
       // Use the same clock for the director and its skeletons. Movie guards
       // and CSS effect lifetimes are real-time but also stop while paused.
       for (const timer of this.presentationTimers) {
-        timer.remaining -= (timer.scaled ? scaledDt : rawDt) * 1000;
+        const elapsed = (timer.scaled ? scaledDt : rawDt) * 1000;
+        timer.remaining -= elapsed;
+        if (timer.animations) {
+          timer.position += elapsed;
+          for (const animation of timer.animations) animation.currentTime = timer.position;
+        }
         if (timer.remaining <= 0) {
           this.presentationTimers.delete(timer);
           timer.callback();
@@ -2203,39 +2200,50 @@
       await this._sleep(1100);
     }
 
-    _emitIndicateCutins(indicateArts) {
-      const layer = this.els && this.els.indicateLayer;
-      if (!layer || !Array.isArray(indicateArts) || indicateArts.length === 0) return;
+    _indicateCards(indicateArts) {
+      const sides = { left: [], right: [] };
       const seen = new Set();
-      let leftIdx = 0;
-      let rightIdx = 0;
-
       for (const rec of indicateArts) {
-        if (!rec) continue;
-        // The native combo scene already announced this command.
+        if (!rec?.artUnitName) continue;
         if (this.stageMode === 'sd' && rec.indicateType === 10 && !rec.artUnitId &&
             / Combo$/i.test(rec.artUnitName)) continue;
-        const key = `${rec.indicateType}:${rec.unitUniqueId}:${rec.artUnitId || rec.artUnitName}`;
+        const key = `${rec.unitUniqueId}:${rec.artUnitId || rec.artUnitName}`;
         if (seen.has(key)) continue;
         seen.add(key);
-
         const unit = rec.unitUniqueId > 0 ? this._findUnitByUniqueId(rec.unitUniqueId) : null;
-        const side = unit && unit.side === getBattleApi().CampSide.ENEMY ? 'left' : 'right';
-        const meta = INDICATE_TYPE_META[rec.indicateType] || { badge: '被动', cls: 'buff' };
-        const slot = side === 'left' ? leftIdx++ : rightIdx++;
-        if (slot >= 4) continue;
+        const items = unit?.side === getBattleApi().CampSide.ENEMY ? sides.left : sides.right;
+        if (items.length >= 3) continue;
+        const skill = rec.artUnitId && unit && [
+          ...unit.memorias, ...unit.formationSkills, unit.connectSkill, unit.magiaSkill, unit.doppelSkill,
+          ...unit.artActs.map((act) => act.artUnit),
+        ].find((m) => m?.id === rec.artUnitId);
+        items.push({
+          name: this._t(skill?.name || rec.artUnitName),
+          description: this._t(skill?.description || '').replace(/@|\\n/g, ' '),
+        });
+      }
+      return sides;
+    }
 
-        const el = document.createElement('div');
-        el.className = `battle-indicate-pill side-${side} kind-${meta.cls}`;
-        el.style.top = `${10 + slot * 32}px`;
-        const unitLabel = unit && unit.name ? `${this._t(unit.name)} · ` : '';
-        el.innerHTML =
-          `<span class="battle-indicate-badge">${escapeHtml(meta.badge)}</span>` +
-          `<span class="battle-indicate-text">${escapeHtml(unitLabel + this._t(rec.artUnitName || '被动技能'))}</span>`;
-        layer.appendChild(el);
-        this.diagnostics.indicateCutinCount += 1;
-
-        this._schedulePresentation(() => el.remove(), 1250);
+    _emitIndicateCutins(indicateArts) {
+      const layer = this.els?.indicateLayer;
+      if (!layer || !indicateArts?.length) return;
+      for (const [side, cards] of Object.entries(this._indicateCards(indicateArts))) {
+        if (!cards.length) continue;
+        const group = document.createElement('div');
+        group.className = `battle-indicate-group side-${side}`;
+        group.style.setProperty('--panel-image', `url("${getUiTex().uiSpriteUrl('ui_skill_bg.png')}")`);
+        for (const { name, description } of cards) {
+          const el = document.createElement('div');
+          el.className = 'battle-indicate-item';
+          el.innerHTML = `<div class="battle-indicate-title">${escapeHtml(name)}</div>` +
+            `<div class="battle-indicate-description">${escapeHtml(description)}</div>`;
+          group.appendChild(el);
+          this.diagnostics.indicateCutinCount += 1;
+        }
+        layer.querySelector('.side-' + side)?.remove();
+        layer.appendChild(group);
+        this._playTimedEffect(group, 1000);
       }
     }
 
@@ -2396,6 +2404,18 @@
       const timer = { callback, remaining: ms, scaled };
       this.presentationTimers.add(timer);
       return timer;
+    }
+
+    // CSS defines the motion. The battle clock drives it even when rapid
+    // mode changes during an effect or Chromium throttles the window.
+    _playTimedEffect(el, ms) {
+      const timer = this._schedulePresentation(() => el.remove(), ms, true);
+      timer.animations = el.getAnimations();
+      timer.position = 0;
+      for (const animation of timer.animations) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
     }
 
     _sleep(ms) {
@@ -5461,6 +5481,7 @@
 
       for (const ticket of tickets) {
         if (seq !== this.sessionSeq || !this.active) return;
+        if (this.els.indicateLayer) this.els.indicateLayer.replaceChildren();
         this.diagnostics.ticketsPlayed += 1;
         const ar = ticket.actionResult;
 
@@ -5480,8 +5501,10 @@
             : null;
         const hits = (ar && ar.results) || [];
 
-        // Track active ticket for frame-event-driven segmented damage sync
-        this.activeTicketPlayback = {
+        // Keep each indication on the same clock as the action it describes.
+        const allIndicates = (ar?.indicateArts || []).filter(Boolean);
+        const pb = this.activeTicketPlayback = {
+          hitIndicates: allIndicates.filter((r) => INDICATE_ON_HIT.has(r.indicateType)),
           ticket,
           actorAvatar: actorAv,
           hits,
@@ -5489,15 +5512,7 @@
           appliedDamageByHitIdx: new Map(),
         };
 
-        // Emit phased QbUiCutin passive/memoria trigger mini-pills:
-        // Phase 1 (pre-attack): IndicateType 1, 7, 8, 9, 10
-        const allIndicates = ar && Array.isArray(ar.indicateArts) ? ar.indicateArts : [];
-        if (allIndicates.length > 0) {
-          const preIndicates = allIndicates.filter(
-            (r) => r && (r.indicateType === 1 || r.indicateType === 7 || r.indicateType === 8 || r.indicateType === 9 || r.indicateType === 10)
-          );
-          if (preIndicates.length > 0) this._emitIndicateCutins(preIndicates);
-        }
+        this._emitIndicateCutins(allIndicates.filter((r) => INDICATE_BEFORE.has(r.indicateType)));
 
         // Dispatch Magia/Doppel Director, Connect Director, Skill, or Attack playback
         if (ticket.ticketType === TT.MAGIA || ticket.ticketType === TT.DOPPEL) {
@@ -5656,15 +5671,7 @@
         // Unconditionally flush any un-emitted hit popups & align ALL shadow
         // HP/MP/status/death values to authoritative `ticket.afterSnapshots`.
         // =====================================================================
-        // Phase 2 (hit-moment & death-skill): IndicateType 0, 2, 3, 4, 5, 6, 11
-        if (allIndicates.length > 0) {
-          const postIndicates = allIndicates.filter(
-            (r) => r && r.indicateType !== 1 && r.indicateType !== 7 && r.indicateType !== 8 && r.indicateType !== 9 && r.indicateType !== 10
-          );
-          if (postIndicates.length > 0) this._emitIndicateCutins(postIndicates);
-        }
-
-        const pb = this.activeTicketPlayback;
+        if (this.activeTicketPlayback !== pb) return;
         let hurtVoicePlayed = false;
         for (let i = 0; i < hits.length; i++) {
           const hit = hits[i];
@@ -5678,6 +5685,11 @@
           }
           if (pb) this._presentHitSegment(pb, i, {}, actorAv);
         }
+
+        this._emitIndicateCutins([
+          ...pb.hitIndicates,
+          ...allIndicates.filter((r) => !INDICATE_BEFORE.has(r.indicateType) && !INDICATE_ON_HIT.has(r.indicateType)),
+        ]);
 
         // Detect newly defeated units to trigger `dead` clip & dissipation VFX
         const prevDeadSet = new Set();
@@ -5758,9 +5770,8 @@
       el.innerHTML = `<img src="${getUiTex().uiSpriteUrl(`lb_box0${3 - rarity}.png`)}" alt="宝箱" draggable="false" />`;
       el.style.setProperty('--chest-x', (754 - center.x) + 'px');
       el.style.setProperty('--chest-y', (24 - center.y) + 'px');
-      el.style.animationDuration = (1000 / this.speedLevel) + 'ms';
       this.els.popupsLayer.appendChild(el);
-      this._schedulePresentation(() => el.remove(), 1020, true);
+      this._playTimedEffect(el, 1000);
     }
 
     _emitBuffDiffPopups(ticket) {
@@ -5854,7 +5865,7 @@
       el.style.left = `${center.x + (Math.random() * 18 - 9)}px`;
       el.style.top = `${center.y + offsetY}px`;
       this.els.popupsLayer.appendChild(el);
-      this._schedulePresentation(() => el.remove(), 720);
+      this._playTimedEffect(el, 720);
     }
 
     _getUnitCenterLogical(uniqueId) {
@@ -5909,7 +5920,7 @@
       el.style.left = `${Math.min(955, Math.max(69, center.x))}px`;
       el.style.top = `${center.y + offsetY}px`;
       this.els.popupsLayer.appendChild(el);
-      this._schedulePresentation(() => el.remove(), 930);
+      this._playTimedEffect(el, 900);
     }
 
     _showBanner(text, extraCls, durationMs = 680) {

@@ -1369,3 +1369,34 @@ test('connectDonorDisc transfers donor disc to receiver without requiring receiv
   assert.ok(allIndicates.some((x) => x.indicateType === 10), 'IndicateType 10 (Combo) must be recorded');
   assert.ok(allIndicates.some((x) => x.indicateType === 3), 'IndicateType 3 (Crit) must be recorded on receiver');
 });
+
+test('attack notifications reflect rolled enchants and Blast MP, once per source and ticket', () => {
+  const input = makeMinimalBattle({
+    artList: [
+      { artId: 1, code: 'BUFF', sub: 'ATTACK', target: 'SELF', effect: 50 },
+      { artId: 2, code: 'CONDITION_GOOD', sub: 'MP_PLUS_BLAST', target: 'SELF', effect: 30 },
+      { artId: 3, code: 'ENCHANT', sub: 'CHARM', target: 'SELF', turn: 1, rate: 1000 },
+    ],
+    memoriaList: [
+      { memoriaId: 11, type: 'ABILITY', name: 'Always equipped', artList: [1] },
+      { memoriaId: 12, type: 'ABILITY', name: 'Blast MP', artList: [2] },
+      { memoriaId: 13, type: 'ABILITY', name: 'Charm', artList: [3] },
+    ],
+  });
+  input.playerList[0].memoriaList = [11, 12, 13];
+  const template = input.waveList[0].enemyList[0];
+  input.waveList[0].enemyList = [2, 5, 8].map(pos => ({
+    ...template, pos, enemyKey: 'e' + pos, hp: 1000000, hpStart: 1000000,
+  }));
+  const engine = new BattleEngine(input, { seed: 110 });
+  const hand = engine.getHand();
+  for (const type of [DiscType.BLAST_HORIZONTAL, DiscType.ACCELE, DiscType.CHARGE]) {
+    assert.ok(engine.selectDisc(hand.find(d => d.discType === type).discId));
+  }
+  const attacks = engine.commitPlayerActions()[0].tickets.filter(t => t.ticketType === be.TicketType.ATTACK);
+  const ids = t => t.actionResult.indicateArts.filter(r => r.artUnitId).map(r => r.artUnitId);
+  assert.deepEqual(ids(attacks[0]), [13, 12]);
+  assert.ok(attacks[0].actionResult.indicateArts.filter(r => r.artUnitId).every(r => r.indicateType === 3));
+  assert.deepEqual(ids(attacks[1]), [13]);
+  assert.deepEqual(ids(attacks[2]), [13]);
+});

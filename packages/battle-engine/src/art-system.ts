@@ -236,7 +236,8 @@ export function getEffectParamTotalValue(
   condKind: ConditionKind,
   condId: number,
   prng: Prng,
-  filterFn?: (art: ParsedArtBase) => boolean
+  filterFn?: (art: ParsedArtBase) => boolean,
+  onApplied?: (source: ParsedArtUnit) => void
 ): number {
   const targetPacked = packCondition(condKind, condId);
   const matches = collectMatchingArts(
@@ -252,6 +253,7 @@ export function getEffectParamTotalValue(
     const rate = getEffectiveRollRate(m.artBase);
     if (isCondition1000(rate, m.artBase.condition, 0, prng)) {
       total += m.artBase.effect;
+      onApplied?.(m.artUnit);
     }
   }
   return total;
@@ -899,7 +901,8 @@ export class ArtSystem {
    */
   public applyEnchantOnNormalHit(
     attacker: BattleUnit,
-    target: BattleUnit
+    target: BattleUnit,
+    onApplied?: (source: ParsedArtUnit) => void
   ): BattleHitRecord[] {
     const targetBody = target.getBody();
     if (!targetBody.isAlive()) return [];
@@ -913,6 +916,7 @@ export class ArtSystem {
     for (const h of hits) {
       const enchantArt = h.artBase;
       if (enchantArt.condition.kind !== ConditionKind.BAD) continue;
+      onApplied?.(h.artUnit);
 
       // Check specific & general abnormal immunity
       let ignoreMatch = getArtUnitConditionBestRank(
