@@ -3880,13 +3880,17 @@
         const art = this._commandArt(cmd, hand);
         // The queue keeps the dragged disc as the large image and badges
         // the ally executing it. The attack cue still belongs to the receiver.
+        // Order bonuses follow the current disc, even after a Magia or
+        // Connect opener. The localized atlas has these two names reversed.
+        const bonus = i && art.meta?.kind === 'accele' ? ['plate_damage_up.png', 'Magia提升']
+          : i && art.meta?.kind.startsWith('blast_') ? ['plate_magia_up.png', '伤害提升'] : null;
         const layers = art.donor
           ? this._discLayers(art.donor, { meta: art.meta, receiver: art.unit })
           : this._discLayers(art.unit, art);
         return (
           `<button type="button" class="battle-sq-disc" data-sel-idx="${i}" aria-label="取消第 ${i + 1} 个行动盘">` +
           `<span class="battle-sq-layers">${layers}</span>` +
-          (accele && i ? `<img class="battle-sq-bonus-tag" src="${getUiTex().uiSpriteUrl('plate_damage_up.png')}" alt="Magia提升" />` : '') +
+          (bonus ? `<img class="battle-sq-bonus-tag" src="${getUiTex().uiSpriteUrl(bonus[0])}" alt="${bonus[1]}" draggable="false" />` : '') +
           (i ? `<img class="battle-sq-arrow" src="${getUiTex().uiSpriteUrl('ui_cm_yaji.png')}" alt="" draggable="false" />` : '') +
           '</button>'
         );

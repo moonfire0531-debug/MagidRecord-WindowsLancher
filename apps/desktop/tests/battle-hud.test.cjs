@@ -423,3 +423,27 @@ test('field numbers are centered on the head, follow the native slots and stagge
   assert.deepEqual(Array.from(drawList, s => s.sprite), [2, 10, 1, 1, 6]);
   assert.equal(slots[0].world.tx, 105);
 });
+
+test('queue bonuses follow each disc independently of the first Accele banner', () => {
+  const { stage } = loadBattleHud();
+  const { DiscType: DT } = require('@magia/battle-engine');
+  const queue = { classList: { add() {}, remove() {} }, querySelectorAll: () => [] };
+  stage.els = { selectedQueue: queue };
+  stage.stageMode = 'sd';
+  stage._discLayers = () => '';
+  const render = (...types) => {
+    stage.engine = {
+      model: { playerCamp: { getUnitById: () => ({}), getUnitByPos: () => ({}) } },
+      getHand: () => types.map((discType, discId) => ({ discType, discId })),
+      getSelectedCommands: () => types.map((type, discId) => ({ kind: type === DT.DOPPEL ? 'DOPPEL' : 'DISC', discId })),
+    };
+    stage._renderSelectedQueue();
+    return [...queue.innerHTML.matchAll(/class="battle-sq-bonus-tag"[^>]+alt="([^"]+)"/g)].map(m => m[1]);
+  };
+  assert.deepEqual(render(DT.BLAST_HORIZONTAL, DT.CHARGE, DT.ACCELE), ['Magia提升']);
+  assert.doesNotMatch(queue.innerHTML, /plate_first_mp_bonus/);
+  assert.deepEqual(render(DT.DOPPEL, DT.ACCELE, DT.BLAST_VERTICAL), ['Magia提升', '伤害提升']);
+  assert.deepEqual(render(DT.ACCELE, DT.CHARGE), []);
+  assert.match(queue.innerHTML, /plate_first_mp_bonus/);
+  assert.deepEqual(render(DT.BLAST_HORIZONTAL, DT.BLAST_SLASH, DT.BLAST_BACKSLASH), ['伤害提升', '伤害提升']);
+});
