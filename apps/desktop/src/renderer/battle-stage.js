@@ -2537,12 +2537,17 @@
       const tex = getUiTex();
       const title = this._t(String(tips?.title || ''));
       const message = this._t(String(tips?.text || '')).replace(/@/g, '\n');
+      // nativeCommand.js chooses either a text tip or a named 724×352
+      // illustration. Keep the caller's choice and the native window rim.
+      const graphic = /^tips_(\d+)\.png$/.exec(tips?.image || '');
+      const card = graphic
+        ? `<img class="battle-tips-graphic" src="${tex.tipsBgUrl(graphic[1])}" alt="${escapeHtml(title)}" draggable="false" />`
+        : title || message
+          ? `<div class="battle-tips-title">${escapeHtml(title)}</div>` +
+            `<div class="battle-tips-text">${escapeHtml(message)}</div>` : '';
       el.style.backgroundImage = `url("${tex.uiSpriteUrl('tips_bg.png')}")`;
       el.innerHTML =
-        (title || message ?
-          `<div class="battle-tips-card" style="background-image:url('${tex.uiSpriteUrl('tips_window.png')}')">` +
-          `<div class="battle-tips-title">${escapeHtml(title)}</div>` +
-          `<div class="battle-tips-text">${escapeHtml(message)}</div></div>` : '') +
+        (card ? `<div class="battle-tips-card" style="background-image:url('${tex.uiSpriteUrl('tips_window.png')}')">${card}</div>` : '') +
         `<span class="battle-tips-loading" role="status" aria-label="数据加载中" style="background-image:url('${tex.uiSpriteUrl('loading_icon.png')}')"></span>` +
         `<span class="battle-tips-runner" aria-hidden="true" style="background-image:url('${tex.uiSpriteUrl('loading_char.png')}')"></span>`;
       el.classList.remove('hidden');
@@ -3421,7 +3426,7 @@
       this.lastVoiceNumByUid.clear();
       this._cancelConnectDrag();
       this._cancelHold();
-      this.hudEffects?.clear();
+      this.hudEffects?.clear(true);
       this.hudEffects?.discLoops.clear();
       this.turnView = null;
       this._lastAttackPlayerUid = 0;
@@ -3689,7 +3694,7 @@
       this.els.chestIcon.src = getUiTex().uiSpriteUrl(this.chestDropCount ? 'hd_treasure_box2.png' : 'hd_treasure_box0.png');
     }
 
-    _renderChargeWidget(chargeCount) {
+    _renderChargeWidget(chargeCount, animate = false) {
       const el = this.els && this.els.chargePill;
       if (!el) return;
       const count = Math.max(0, Number(chargeCount) || 0);
@@ -3700,7 +3705,7 @@
         return;
       }
       el.classList.remove('is-card-pill');
-      if (count <= 0) {
+      if (this.hudEffects?.setCharge(count, animate) || count <= 0) {
         el.classList.add('hidden');
         el.innerHTML = '';
         return;
@@ -5491,6 +5496,15 @@
               const atkVoiceType = avNum >= 8 ? 7 : avNum === 7 ? 6 : 3;
               this._playUnitVoiceType(actorUnit, atkVoiceType);
               if (ticket.ticketType === TT.ATTACK) {
+                if (this.turnView && Number.isFinite(ar.chargeCountAfter)) {
+                  const before = this.turnView.state.playerChargeCount;
+                  const after = ar.chargeCountAfter;
+                  if (after !== before) {
+                    this.turnView.state.playerChargeCount = after;
+                    this._playSeSafe(BATTLE_SE_BY_INDEX[after > before ? 53 : 54]);
+                    this._renderChargeWidget(after, true);
+                  }
+                }
                 this._showActionCutin(actorUnit);
                 if (ar.entryId >= 0 && ar.entryId < 3) {
                   this._playCommandCue(discMeta(ar.discType), ar.entryId + 1, 210, 483);
@@ -6489,7 +6503,7 @@
       this._stopSkillMovie(false);
       this._hideCutinLayer();
       this._hideActionCutin();
-      this.hudEffects?.clear();
+      this.hudEffects?.clear(true);
       this.engine.retire();
       await this._handleBattleFinished(seq);
       return true;

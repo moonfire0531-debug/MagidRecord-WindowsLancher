@@ -599,6 +599,9 @@ test('Phase 0 Android battle UI atlases, rotated-frame un-rotation, skill-icon, 
   const tipsRes = api.handle('/_battle/api/tips-bg', new URLSearchParams());
   assert.ok(tipsRes && tipsRes.status === 200);
   assert.equal(tipsRes.body.readUInt32BE(0), 0x89504e47);
+  const graphic = api.handle('/_battle/api/tips-bg', new URLSearchParams('id=21001'));
+  assert.equal(graphic.status, 200);
+  assert.deepEqual([graphic.body.readUInt32BE(16), graphic.body.readUInt32BE(20)], [724, 352]);
 
   const discArt = api.handle('/_battle/api/unit-art', new URLSearchParams('cardId=10011&miniCharId=100100&kind=disc'));
   assert.ok(discArt && discArt.status === 200);

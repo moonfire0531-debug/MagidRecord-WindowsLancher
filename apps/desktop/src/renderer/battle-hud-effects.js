@@ -8,6 +8,7 @@
     command: 'ef_battle00',
     combo: 'qb_ef_sp_combo',
     connect: 'ef_qb_connect',
+    charge: 'ef_qb_charge',
     cutin: 'ef_qb_cutin',
     skill: 'ef_skill_01',
     battle: 'battle_start_clear',
@@ -31,6 +32,7 @@
       this.active = new Map();
       this.discLoops = new Map();
       this.digits = [];
+      this.chargeDigits = [];
       this.comboPortraits = new WeakMap();
       this.ready = null;
     }
@@ -55,7 +57,10 @@
             const img = new Image();
             img.src = root.MagiaBattleUiTextures.uiSpriteUrl('quest_number' + digit + '.png');
             this.digits[digit] = img;
-            return img.decode().catch(() => {});
+            const count = new Image();
+            count.src = root.MagiaBattleUiTextures.uiSpriteUrl('qb_charge_nm0' + digit + '.png');
+            this.chargeDigits[digit] = count;
+            return Promise.all([img.decode(), count.decode()]).catch(() => {});
           }),
         ]);
       }
@@ -112,7 +117,7 @@
       const instance = new root.MagiaArmatureCore.ArmatureInstance(asset.armature, {
         movement: clip,
         onlyTrackedBones: true,
-        loop: false,
+        loop: Boolean(options.loop),
         scale: options.scale ?? 1,
       });
       instance.speedMultiplier = options.speed || 1;
@@ -126,8 +131,34 @@
       if (this.active.delete(channel)) this._paint(0);
     }
 
-    clear() {
+    setCharge(count, animate = false) {
+      if (!this.assets.has('charge')) return false;
+      const current = this.active.get('charge');
+      const prev = current?.options.count || 0;
+      if (prev === count) return true;
+      if (!count && !animate) {
+        this.stop('charge');
+        return true;
+      }
+      return this._playCharge(count || prev, !count ? 'out' : animate && count > prev ? 'in' : 'stay');
+    }
+
+    _playCharge(value, phase) {
+      const clip = 'ef_qb_cg_' + (value >= 10 ? '10_' : '00_') + phase;
+      return !!this.play('charge', clip, {
+        x: 997, y: 108, value, phase, count: phase === 'out' ? 0 : value, loop: phase === 'stay',
+      });
+    }
+
+    clear(resetCharge = false) {
+      // Cancelling a disc must not hide a Charge carried over from the last turn.
+      const charge = !resetCharge && this.active.get('charge');
       this.active.clear();
+      if (charge) {
+        this.active.set('charge', charge);
+        this._paint(0);
+        return;
+      }
       this.ctx.clearRect(0, 0, 1024, 576);
       this.light.clearRect(0, 0, 1024, 576);
     }
@@ -149,7 +180,12 @@
         if (fx.delay > 0) continue;
         fx.instance.advance(dt - wait);
         if (fx.instance.finished) {
-          if (!fx.options.pair || fx.elapsed >= 2.2) this.active.delete(channel);
+          if (fx.key === 'charge' && fx.options.phase === 'in') {
+            this._playCharge(fx.options.count, 'stay');
+            const stay = this.active.get(channel);
+            if (stay !== fx) this._draw(stay);
+            else this.active.delete(channel);
+          } else if (!fx.options.pair || fx.elapsed >= 2.2) this.active.delete(channel);
         } else this._draw(fx);
       }
     }
@@ -268,6 +304,7 @@
       const lights = [];
       for (const item of pose.drawList) {
         const name = item.displayName;
+        if (key === 'charge' && item.boneName.startsWith('qb_nm_0')) continue;
         if (clip.startsWith('chain_') && /^(ch_charo_|ui_cmd_disc)/.test(item.boneName)) continue;
         if (key === 'cutin') {
           if (item.boneName === 'chara_main') this._drawSlot(item, options.card.art, false);
@@ -296,6 +333,15 @@
       }
       this.renderer.drawScenePose(ctx, { drawList }, asset);
 
+      if (key === 'charge') {
+        for (const slot of pose.drawList) {
+          const tens = slot.boneName === 'qb_nm_02_00';
+          if (tens || slot.boneName === 'qb_nm_01_00') {
+            const digit = Math.floor(options.value / (tens ? 10 : 1)) % 10;
+            this._drawSlot(slot, this.chargeDigits[digit], false);
+          }
+        }
+      }
       if (clip.startsWith('chain_')) this._drawChain(options.slots, elapsed);
       if (clip === 'sp_charge_combo' || clip === 'chain_support') {
         const slot = pose.drawList.find((item) => /^(sp_charge_combo|chain_support)_nm00$/.test(item.boneName));

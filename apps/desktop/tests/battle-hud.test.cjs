@@ -134,6 +134,42 @@ test('a slow background from a previous battle cannot replace the current field 
   assert.equal(renderer.bgScrollX, 0);
 });
 
+test('native loading tips preserve the selected picture or translated two-line text', () => {
+  const { stage } = loadBattleHud();
+  const el = { style: {}, classList: { remove() {} } };
+  stage.els = { tipsOverlay: el };
+  stage._showTipsOverlay({ type: 1, image: 'tips_21001.png' });
+  assert.match(el.innerHTML, /tips-bg\?id=21001"/);
+  assert.match(el.innerHTML, /battle-tips-runner/);
+  stage._showTipsOverlay({ type: 0, title: '提示', text: '<第一行>@第二行' });
+  assert.doesNotMatch(el.innerHTML, /battle-tips-graphic/);
+  assert.match(el.innerHTML, /&lt;第一行&gt;\n第二行/);
+});
+
+test('Charge survives selection resets, transitions to two digits and clears on release', () => {
+  class Instance {
+    constructor(_, options) { this.loop = options.loop; }
+    advance() { this.finished = !this.loop; }
+  }
+  const window = { MagiaArmatureCore: { ArmatureInstance: Instance } };
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'battle-hud-effects.js'), 'utf8'), { window });
+  const fx = Object.create(window.BattleHudEffects.prototype);
+  const movements = { get: () => ({ durationFrames: 81, speedScale: 1 }) };
+  Object.assign(fx, { assets: new Map([['charge', { armature: { movements } }]]),
+    ctx: { clearRect() {} }, light: { clearRect() {} }, active: new Map(), _draw() {} });
+  fx.setCharge(9);
+  fx.clear();
+  assert.equal(fx.active.get('charge').clip, 'ef_qb_cg_00_stay');
+  fx.setCharge(10, true);
+  assert.equal(fx.active.get('charge').clip, 'ef_qb_cg_10_in');
+  fx.tick(2);
+  assert.equal(fx.active.get('charge').clip, 'ef_qb_cg_10_stay');
+  fx.setCharge(0, true);
+  assert.equal(fx.active.get('charge').clip, 'ef_qb_cg_10_out');
+  fx.tick(2);
+  assert.equal(fx.active.size, 0);
+});
+
 test('same-colour chains and Puella combos choose one scene with the correct party slots', async () => {
   const { stage } = loadBattleHud();
   const { CampSide } = require('@magia/battle-engine');

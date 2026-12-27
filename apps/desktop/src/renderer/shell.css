@@ -2833,6 +2833,13 @@ body.battle-active #desktopBar .controls input {
   text-shadow: 0 1px 3px black;
 }
 
+.battle-tips-graphic {
+  position: absolute;
+  inset: 2px 34px;
+  width: 724px;
+  height: 352px;
+}
+
 .battle-tips-title {
   position: absolute;
   inset: 104px 24px auto;
