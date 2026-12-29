@@ -438,7 +438,7 @@
         '<div id="battleSkillMovieOverlay" class="battle-skill-movie-overlay hidden">' +
         '  <video id="battleSkillMovieVideo" class="battle-skill-movie-video" playsinline></video>' +
         '  <canvas id="battleSkillMovieFreeze" class="battle-skill-movie-freeze hidden" width="1024" height="576"></canvas>' +
-        '  <div class="battle-skill-movie-skip-hint">点击任意处跳过必杀演出</div>' +
+        '  <div class="battle-skill-movie-skip-hint">点击战场空白处跳过必杀演出</div>' +
         '</div>' +
         '<div id="battleBannerEl" class="battle-banner hidden"></div>' +
         // Bottom 3-State Official Android Command Deck (`DECK` / `MAGIA` / `SKILL`)
@@ -1737,7 +1737,7 @@
       }
 
       const o = opts || {};
-      const maxDurationMs = Math.max(400, Number(o.maxDurationMs) || 12000);
+      const maxDurationMs = Math.max(400, Number(o.maxDurationMs) || 30000);
       const mirrorX = Boolean(movieInfo.mirrorX);
 
       this._stopSkillMovie(false);
@@ -1748,6 +1748,7 @@
         resolveDone: null,
         skipped: false,
       };
+      const playback = this.skillMovieState;
       this.diagnostics.skillMoviePlayedCount += 1;
 
       video.classList.toggle('mirror-x', mirrorX);
@@ -1773,7 +1774,7 @@
             video.onplaying = null;
             resolve(skipped);
           };
-          this.skillMovieState.resolveDone = (skipped) => finish(Boolean(skipped));
+          playback.resolveDone = (skipped) => finish(Boolean(skipped));
           const guardTimer = this._schedulePresentation(() => finish(false), maxDurationMs);
           video.onplaying = () => {
             if (this.presentationPaused) video.pause();
@@ -1785,10 +1786,14 @@
           };
           video.onerror = () => finish(false);
           video.src = part.url;
+          video.playbackRate = this.speedLevel || 1;
           video.currentTime = 0;
           const p = video.play();
           if (p && typeof p.catch === 'function') {
             p.catch(() => {
+              // An interrupted play() can reject after the next clip has
+              // taken ownership of this same video element.
+              if (settled || this.skillMovieState !== playback || !playback.active || this.presentationPaused) return;
               // Retry muted if autoplay policy blocked unmuted play in headless window
               video.muted = true;
               const p2 = video.play();
@@ -1799,17 +1804,17 @@
           }
         });
 
-      for (const part of this.skillMovieState.queue) {
-        if (!this.skillMovieState.active || this.skillMovieState.skipped) break;
+      for (const part of playback.queue) {
+        if (!playback.active || this.skillMovieState !== playback) break;
         await playSinglePart(part);
       }
 
       // Brief 1-frame hold on freeze canvas to prevent black flash when returning to skeleton
-      if (this.skillMovieState.active) {
+      if (playback.active && this.skillMovieState === playback) {
         this._captureSkillMovieFreezeFrame();
         await this._sleepRaw(45);
       }
-      this._stopSkillMovie(false);
+      if (this.skillMovieState === playback) this._stopSkillMovie(false);
       return true;
     }
 
@@ -1846,9 +1851,7 @@
       if (!dir || dir.skipped || dir.moviePlayed) return;
       if (dir.movieInfo && dir.movieInfo.ok && Array.isArray(dir.movieInfo.parts) && dir.movieInfo.parts.length > 0) {
         dir.moviePlayed = true;
-        dir.moviePromise = this.playSkillMovie(dir.movieInfo, {
-          maxDurationMs: this.autoEnabled ? 2200 : 12000,
-        });
+        dir.moviePromise = this.playSkillMovie(dir.movieInfo);
       }
     }
 
@@ -2059,12 +2062,9 @@
           dir.inOverlay = inOv;
           const movDef = skillAsset.armature.movements.get('action_in');
           const rawMs = movDef ? 1000 * movDef.durationFrames / (60 * movDef.speedScale) : 900;
-          // P2-1: Manual mode plays full CocoStudio Magia/Doppel duration (tap anywhere to skip);
-          // Auto mode keeps brisk cap so farming & smoke tests stay fast.
-          const estMs = this.autoEnabled
-            ? Math.min(2400, Math.max(480, rawMs))
-            : Math.max(1200, rawMs + 800);
-          await waitOverlayOrCap(inOv, estMs);
+          // Automatic play only uses the short sequence when explicitly
+          // enabled. The timeout is a watchdog for missing completion events.
+          await waitOverlayOrCap(inOv, Math.max(1200, rawMs + 800));
           if (inOv) inOv.stop();
           if (dir.moviePromise) {
             await dir.moviePromise;
@@ -2075,7 +2075,7 @@
           this._showSkillNameBanner(unit, skillName, kind);
           if (movieInfo && movieInfo.ok) {
             dir.moviePlayed = true;
-            await this.playSkillMovie(movieInfo, { maxDurationMs: this.autoEnabled ? 2000 : 14000 });
+            await this.playSkillMovie(movieInfo);
           } else {
             await this._sleep(460);
           }
@@ -2107,10 +2107,7 @@
           dir.outOverlay = outOv;
           const movDef = skillAsset.armature.movements.get('action_out');
           const rawMs = movDef ? 1000 * movDef.durationFrames / (60 * movDef.speedScale) : 750;
-          const estMs = this.autoEnabled
-            ? Math.min(1800, Math.max(450, rawMs))
-            : Math.max(900, rawMs + 600);
-          await waitOverlayOrCap(outOv, estMs);
+          await waitOverlayOrCap(outOv, Math.max(900, rawMs + 600));
           if (outOv) outOv.stop();
         } else if (actorAv && this.armatureRenderer) {
           this.armatureRenderer.playClip(actorAv.id, 'attack_out', { loop: false });
@@ -2400,7 +2397,14 @@
       const video = this.els.skillMovieVideo;
       if (this.skillMovieState.active && video?.src) {
         if (paused) video.pause();
-        else void video.play().catch(() => this._stopSkillMovie(false));
+        else {
+          const playback = this.skillMovieState;
+          void video.play().catch(() => {
+            if (this.skillMovieState === playback && playback.active && !this.presentationPaused) {
+              this._stopSkillMovie(false);
+            }
+          });
+        }
       }
     }
 
@@ -5241,6 +5245,9 @@
         this.battleClock.setRapidScale(this.speedLevel);
       }
       this.diagnostics.speedLevel = this.speedLevel;
+      if (this.skillMovieState?.active && this.els?.skillMovieVideo) {
+        this.els.skillMovieVideo.playbackRate = this.speedLevel;
+      }
       if (this.els && this.els.speedImg) {
         this.els.speedImg.src = tex.uiSpriteUrl(
           this.speedLevel > 1 ? 'rapid_button_02.png' : 'rapid_button_01.png'

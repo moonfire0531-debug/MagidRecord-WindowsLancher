@@ -457,3 +457,35 @@ test('queue bonuses follow each disc independently of the first Accele banner', 
   assert.match(queue.innerHTML, /plate_first_mp_bonus/);
   assert.deepEqual(render(DT.BLAST_HORIZONTAL, DT.BLAST_SLASH, DT.BLAST_BACKSLASH), ['伤害提升', '伤害提升']);
 });
+
+test('a cancelled skill video cannot restart or stop the following movie, and speed changes reach the video', async () => {
+  const { stage } = loadBattleHud();
+  const classList = { add() {}, remove() {}, toggle() {} };
+  const pending = [];
+  const video = {
+    classList, load() {}, pause() {}, removeAttribute() {},
+    play: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+  };
+  Object.assign(stage, {
+    els: { skillMovieVideo: video, skillMovieOverlay: { classList } },
+    diagnostics: { skillMoviePlayedCount: 0, skillMovieSkipCount: 0 },
+    presentationTimers: new Set(), skillMovieState: { active: false },
+    speedLevel: 1, _captureSkillMovieFreezeFrame() {},
+  });
+  const first = stage.playSkillMovie({ ok: true, parts: [{ url: 'frame-1' }, { url: 'stale' }] });
+  const second = stage.playSkillMovie({ ok: true, parts: [{ url: 'frame-2' }] });
+  pending[0].reject(new Error('interrupted by a new clip'));
+  await first;
+  assert.equal(pending.length, 2);
+  assert.equal(video.src, 'frame-2');
+  assert.equal(stage.skillMovieState.active, true);
+  assert.equal(video.muted, false);
+  stage.setSpeed(3);
+  assert.equal(video.playbackRate, 3);
+  pending[1].resolve();
+  stage.skipActiveSkillPresentation();
+  await second;
+  assert.equal(stage.skillMovieState.active, false);
+  assert.equal(stage.diagnostics.skillMovieSkipCount, 1);
+  assert.equal(stage.presentationTimers.size, 0);
+});

@@ -3097,7 +3097,7 @@ body.battle-active #desktopBar .controls input {
 .battle-modal-backdrop {
   position: absolute;
   inset: 0;
-  /* Above the command deck (20/21), cut-ins (28) and movie (32).
+  /* Above the command deck (20/21), cut-ins (28) and movie (18).
      A detail screen opened from MENU still needs to cover this layer. */
   z-index: 33;
   background: rgba(0, 0, 0, 0.52);
@@ -3254,12 +3254,13 @@ body.battle-active #desktopBar .controls input {
 .battle-skill-movie-overlay {
   position: absolute;
   inset: 0;
-  z-index: 32;
+  /* Keep the queue (19) and MENU/AUTO/speed controls (22) in front. */
+  z-index: 18;
+  pointer-events: none;
   background: #05030b;
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
 }
 
 .battle-skill-movie-overlay.hidden {
