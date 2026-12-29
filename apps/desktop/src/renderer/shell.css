@@ -3305,7 +3305,7 @@ body.battle-active #desktopBar .controls input {
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .battle-cutin-layer.hidden {

@@ -317,6 +317,10 @@
       this.lastMs = nowMs;
       const dt = Math.max(0, Math.min(0.05, rawDt));
       this.step(worldX, worldY, dt);
+      this.draw(ctx, boneAlpha);
+    }
+
+    draw(ctx, boneAlpha) {
       if (this.particles.length === 0) return;
 
       const additive = this.cfg.blendFuncDestination === 1;
@@ -2613,6 +2617,7 @@
     return '';
   }
 
+  root.CocosParticleEmitter = CocosParticleEmitter;
   root.DesktopStageRuntime = DesktopStageRuntime;
   root.MagiaArchiveCaptionWrap = wrapChineseText;
 })(window);

@@ -10,7 +10,7 @@ interface TextureChunk {
   bytes: Buffer;
 }
 
-function* chunks(data: Buffer, offset = 0): Generator<TextureChunk> {
+export function* textureChunks(data: Buffer, offset = 0): Generator<TextureChunk> {
   while (offset <= data.length - 8) {
     const tag = data.toString('latin1', offset, offset + 4);
     const length = data.readUInt32LE(offset + 4);
@@ -32,9 +32,9 @@ export function readBattleLoopTextures(data: Buffer | undefined): BattleLoopText
       data.toString('ascii', 0, 4) !== 'CxeT' || data.readUInt32LE(4) !== 4) return null;
   const masks: Record<string, string> = {};
   const ramps: string[] = [];
-  for (const record of chunks(data, 12)) {
+  for (const record of textureChunks(data, 12)) {
     if (record.tag !== 'xeT\0') continue;
-    for (const { tag, bytes } of chunks(record.bytes)) {
+    for (const { tag, bytes } of textureChunks(record.bytes)) {
       if (tag !== 'ABGR' || bytes.length < 128 || bytes.toString('ascii', 0, 4) !== 'DDS ' ||
           bytes.readUInt32LE(4) !== 124 || bytes.readUInt32LE(76) !== 32) continue;
       const height = bytes.readUInt32LE(12);

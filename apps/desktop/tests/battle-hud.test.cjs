@@ -250,8 +250,18 @@ test('field cut uses the emitting skill atlas, formation center and authored cam
   const point = core.getGridWorldPos('enemy', 5);
   assert.deepEqual([opts.x, opts.y, opts.scale, opts.useCamera], [point.worldX, point.worldY, core.FIELD_UNIT_SCALE, true]);
   const owner = { ...opts, instance: { evaluatePose: () => ({ boneWorldMats: new Map([['camera', { tx: -120, ty: 325 }]]) }) } };
-  assert.equal(renderer.setSkillCamera(owner, { scalePct: 70, durationSec: 0 }), true);
-  assert.deepEqual([renderer.camera.x, renderer.camera.y, renderer.camera.scale], [-120, 325, .525]);
+  // The two 150200 field sequences share a 1.5x opening shot.
+  for (const [keys, expected] of [
+    [[50, 200, 50, 100, 70], [.75, 1.5, .75, .75, .525]],
+    [[90, 100, 80], [1.35, 1.35, 1.08]],
+  ]) {
+    renderer.moveCamera(0, 0, 1.5, 0);
+    keys.forEach((scalePct, index) => {
+      assert.equal(renderer.setSkillCamera(owner, { scalePct, durationSec: index === 1 ? .4 : 0 }), true);
+      assert.ok(Math.abs(renderer.camera.toScale - expected[index]) < .001);
+    });
+    assert.deepEqual([renderer.camera.x, renderer.camera.y], [-120, 325]);
+  }
   assert.equal(renderer.setSkillCamera(owner, { targetExpr: 'missing' }), false);
   assert.equal(renderer.setSkillCamera({ ...owner, useCamera: false }, {}), false);
 });

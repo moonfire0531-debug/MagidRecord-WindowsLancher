@@ -348,6 +348,8 @@
             armature,
             imagesByAtlas,
             vfxj: json.vfxj || null,
+            effects: root.BattleSkillEffects && json.effectBanks
+              ? new root.BattleSkillEffects(json.effectBanks) : null,
             particles: json.particles || {},
             resolvedStem: json.resolvedStem || '',
             sourcePath: json.sourcePath || '',
@@ -357,6 +359,9 @@
         }
       })();
 
+      // Decoded texture levels belong to the current party. Bound memory
+      // when cycling through many different quests or guest supports.
+      if (this.skillAssetCache.size >= 6) this.skillAssetCache.delete(this.skillAssetCache.keys().next().value);
       this.skillAssetCache.set(cacheKey, promise);
       return promise;
     }
@@ -480,9 +485,10 @@
       const target = pose.boneWorldMats.get(bone);
       if (!target) return false;
       this.skillCamera = { owner, bone };
-      // zoomSelf percentages on the skill field refer to a 768-high view.
-      // Keep sub-100% cuts intact, including 50% and 70% zooms.
-      const scale = STAGE_H / 768 * (cmd.scalePct ?? 100) / 100;
+      // zoomSelf is relative to the previous shot. A new key may interrupt
+      // the previous tween, so compose its authored target, not a transient
+      // interpolated value dependent on the display frame rate.
+      const scale = (this.camera.toScale ?? this.camera.scale) * (cmd.scalePct ?? 100) / 100;
       this.moveCamera(target.tx, target.ty, scale, cmd.durationSec, cmd.easeOff);
       return true;
     }
@@ -1142,14 +1148,28 @@
       // 5b. Camera-space skill overlays (e.g. target-side action_out)
       for (const ov of this.skillOverlays) {
         if (!ov.useCamera) continue;
-        const pose = ov.instance.evaluatePose();
-        this._drawPoseSprites(ctx, pose, ov.asset.imagesByAtlas);
+        this._drawSkillPose(ctx, ov);
       }
 
       ctx.restore();
 
       this._drawScreenOverlays(ctx);
       this.framesRendered += 1;
+    }
+
+    _drawSkillPose(ctx, overlay) {
+      const pose = overlay.instance.evaluatePose();
+      const camera = overlay.useCamera ? this.camera : null;
+      const images = overlay.asset.imagesByAtlas;
+      const effects = overlay.asset.effects;
+      // Some skills start with a solid matte behind their rear emitters.
+      // Preserve the later _BLACKWHITE flash in its own foreground slot.
+      const matte = overlay.events?.size ?
+        pose.drawList.findIndex((item) => /^(?:_BG|BG_Black)$/i.test(item.boneName)) : -1;
+      if (matte >= 0) this._drawPoseSprites(ctx, { drawList: pose.drawList.slice(0, matte + 1) }, images);
+      effects?.draw(ctx, overlay, pose, camera, 'rear');
+      this._drawPoseSprites(ctx, matte < 0 ? pose : { drawList: pose.drawList.slice(matte + 1) }, images);
+      overlay.asset.effects?.draw(ctx, overlay, pose, camera, 'front');
     }
 
     _drawScreenOverlays(ctx) {
@@ -1159,8 +1179,7 @@
         ctx.translate(STAGE_W / 2 + this.shake.x, STAGE_H / 2 + this.shake.y);
         for (const ov of this.skillOverlays) {
           if (ov.useCamera) continue;
-          const pose = ov.instance.evaluatePose();
-          this._drawPoseSprites(ctx, pose, ov.asset.imagesByAtlas);
+          this._drawSkillPose(ctx, ov);
         }
         ctx.restore();
       }

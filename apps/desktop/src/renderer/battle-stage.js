@@ -958,6 +958,7 @@
             }
           },
           onVfx: (cmd, ctx) => {
+            if (ctx?.overlay?.asset.effects?.dispatch(ctx.overlay, cmd, ctx.frameIndex)) return;
             const av = ctx && ctx.avatar;
             if (!this.vfxPlayer || !av) return;
             if (cmd.vfxAction === 'stop' || cmd.vfxAction === 'finish') {
@@ -1669,7 +1670,9 @@
     _showSkillCutin(unit, skillName, kind, colorKey) {
       const layer = this.els && this.els.cutinLayer;
       if (!layer) return;
-      const accent = CUTIN_COLOR_MAP[String(colorKey || '').toLowerCase()] || CUTIN_COLOR_MAP.default;
+      const color = String(colorKey || '').toLowerCase();
+      if (unit && this._playHud('special', 'ef_m_cutin_' + color, { card: this._cutinCard(unit) })) return;
+      const accent = CUTIN_COLOR_MAP[color] || CUTIN_COLOR_MAP.default;
       const artUrl = this._resolveUnitPortraitUrl(unit);
       const isDoppel = kind === 'd';
       const charName = this._t((unit && unit.name) || '');
@@ -1695,6 +1698,7 @@
     }
 
     _hideCutinLayer() {
+      this.hudEffects?.stop('special');
       if (this.els && this.els.cutinLayer) {
         this.els.cutinLayer.classList.add('hidden');
         this.els.cutinLayer.innerHTML = '';

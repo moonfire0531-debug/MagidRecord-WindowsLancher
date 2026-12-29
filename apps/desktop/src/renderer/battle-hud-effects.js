@@ -11,6 +11,7 @@
     charge: 'ef_qb_charge',
     number: 'qb_number',
     cutin: 'ef_qb_cutin',
+    special: 'ef_mini_m_cutin',
     skill: 'ef_skill_01',
     battle: 'battle_start_clear',
     mp: 'ef_qb_mpup',
@@ -50,6 +51,12 @@
             for (const path of sources) {
               const asset = await this.renderer.loadSceneAsset(path);
               if (!asset?.imagesByAtlas.size) continue;
+              if (key === 'special') {
+                await Promise.all(Object.values(asset.particles || {}).map(async (p) => {
+                  const url = p.textureDataUrl || p.textureUrl;
+                  if (url) p.img = await this.renderer._loadImageCached(url);
+                }));
+              }
               this.assets.set(key, asset);
               break;
             }
@@ -325,6 +332,46 @@
       ctx.restore();
     }
 
+    // This cut-in has a card placeholder between two groups of Cocos
+    // emitters. Keep emitted streaks alive after the bones stop spawning.
+    _drawSpecial(pose, asset, options, elapsed) {
+      const card = pose.drawList.find((item) => item.boneName === 'card_image');
+      const emitters = options.emitters ??= new Map();
+      const elapsedSec = Math.min(.3, Math.max(0, elapsed - (options.lastElapsed || 0)));
+      options.lastElapsed = elapsed;
+      for (const fx of emitters.values()) fx.active = false;
+      for (const slot of pose.particleSlots) {
+        const source = asset.particles?.[slot.plist];
+        if (!source?.img || !root.CocosParticleEmitter) continue;
+        const key = slot.boneName + '|' + slot.plist;
+        if (!emitters.has(key)) {
+          emitters.set(key, { emitter: new root.CocosParticleEmitter(source.config, source.img) });
+        }
+        Object.assign(emitters.get(key), { slot, active: true });
+      }
+      const groups = [[], []];
+      for (const fx of emitters.values()) {
+        const { emitter, active, slot } = fx;
+        emitter.syncActive(active, elapsed * 1000);
+        for (let dt = elapsedSec; dt > 0; dt -= 1 / 60) {
+          emitter.step(0, 0, Math.min(dt, 1 / 60));
+        }
+        groups[slot.z > (card?.z ?? 3) ? 1 : 0].push(fx);
+      }
+      const drawGroup = (group) => {
+        for (const { emitter, slot } of group) {
+          const m = slot.world;
+          this.ctx.save();
+          this.ctx.transform(m.a, -m.b, -m.c, m.d, m.tx, -m.ty);
+          emitter.draw(this.ctx, slot.alpha * .36);
+          this.ctx.restore();
+        }
+      };
+      drawGroup(groups[0]);
+      if (card) this._drawSlot(card, options.card?.art, false);
+      drawGroup(groups[1]);
+    }
+
     _draw({ key, clip, instance, asset, options, elapsed }) {
       const ctx = this.ctx;
       const pose = instance.evaluatePose();
@@ -346,6 +393,11 @@
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(fieldScale, fieldScale);
+      if (key === 'special') {
+        this._drawSpecial(pose, asset, options, elapsed);
+        ctx.restore();
+        return;
+      }
 
       // Cocos Studio exports a sample character, sample discs and solid
       // placeholder rectangles. Live text and party art occupy these slots.

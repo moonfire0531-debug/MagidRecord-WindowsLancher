@@ -16,6 +16,7 @@ import {
 } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 import { readBattleLoopTextures } from './battle-loop-textures';
+import { readSkillEffects } from './battle-skill-effects';
 import { decodePng, encodeCroppedPng, type DecodedPng } from './story-sprite-atlas';
 
 export type BattleStageMode = 'sd' | 'card';
@@ -405,6 +406,7 @@ const QUEST_UI_ATLASES: readonly QuestAtlasSource[] = [
 ];
 
 const MINI_ARMATURE_LRU_LIMIT = 64;
+const SKILL_ARMATURE_LRU_LIMIT = 6;
 const SCENE_ARMATURE_LRU_LIMIT = 32;
 const ALLOWED_MINI_TEXTURE_PREFIXES = [
   'resource/image_native/mini/',
@@ -687,7 +689,7 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
     if (!exportJsonText) {
       return cacheLru(
         skillArmatureCache,
-        MINI_ARMATURE_LRU_LIMIT,
+        SKILL_ARMATURE_LRU_LIMIT,
         cacheKey,
         jsonResp(200, {
           ok: false,
@@ -730,12 +732,27 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       }
     }
 
+    // The resource stem comes from the resolved armature, including a
+    // possible left-to-right fallback. Never use a sidecar as a path.
+    const effectBanks: Record<string, NonNullable<ReturnType<typeof readSkillEffects>>> = {};
+    if (vfxjSpec && !skip) {
+      const names = new Set(vfxjSpec.entries.flatMap((e) => e.effects.map((binding) => binding.name)));
+      for (const name of names) {
+        if (!name.startsWith(foundStem + '_') || !/^ef\d{2}\.vfxb$/.test(name.slice(foundStem.length + 1))) continue;
+        const path = foundDir + '/' + name;
+        const bank = readSkillEffects(resolver.readNativeResource(path)?.body,
+          resolver.readNativeResource(path.replace(/\.vfxb$/, '.mobile.vfxt'))?.body);
+        if (bank) effectBanks[name] = bank;
+        if (Object.keys(effectBanks).length >= 2) break;
+      }
+    }
     const resp = jsonResp(200, {
       ok: true,
       miniId,
       kind,
       side,
       skip,
+      effectBanks,
       resolvedStem: foundStem,
       sourcePath: foundPath,
       mirrorX: foundMirrorX,
@@ -744,7 +761,7 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       particles,
       vfxj: vfxjSpec,
     });
-    return cacheLru(skillArmatureCache, MINI_ARMATURE_LRU_LIMIT, cacheKey, resp);
+    return cacheLru(skillArmatureCache, SKILL_ARMATURE_LRU_LIMIT, cacheKey, resp);
   }
 
   function resolveSceneArmature(rawPath: string): BattleApiResponse {
