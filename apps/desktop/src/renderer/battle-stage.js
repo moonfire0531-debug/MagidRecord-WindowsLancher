@@ -251,7 +251,6 @@
       this.sessionMeta = null;
 
       this.autoEnabled = false;
-      this.speedLevel = 1; // 1 | 2 | 3
       this.isAnimating = false;
       this.isSettling = false;
       this.skillDrawerOpen = false;
@@ -303,6 +302,8 @@
               autoUseConnect: true,
             };
       this.stageMode = persistedCfg && persistedCfg.battleStageMode === 'card' ? 'card' : 'sd';
+      this.preferredSpeed = [2, 3].includes(persistedCfg?.battleSpeed) ? persistedCfg.battleSpeed : 1;
+      this.speedLevel = this.preferredSpeed;
       this.skipMagiaInAuto = Boolean(persistedCfg && persistedCfg.skipMagiaInAuto);
       for (const key of ['autoUseMagia', 'autoUseConnect', 'autoUseSkill']) {
         this[key] = persistedCfg?.[key] ?? true;
@@ -3411,10 +3412,8 @@
       this.els.speedBtn.classList.remove('hidden');
       this.els.skipPrologueBtn.classList.toggle('hidden', mode !== 'prologue');
 
-      if (this.battleClock) {
-        this.battleClock.reset();
-        this.battleClock.setRapidScale(this.speedLevel);
-      }
+      this.battleClock?.reset();
+      this.setSpeed(this.preferredSpeed);
       this._startStageLoop();
 
       if (mode === 'prologue') {
@@ -3740,14 +3739,7 @@
 
       // Official AUTO & Rapid Speed button states
       this._syncAutoControls();
-      if (this.els.speedImg) {
-        this.els.speedImg.src = tex.uiSpriteUrl(
-          this.speedLevel > 1 ? 'rapid_button_02.png' : 'rapid_button_01.png'
-        );
-      }
-      if (this.els.speedLabel) {
-        this.els.speedLabel.textContent = `×${this.speedLevel}.0`;
-      }
+      this._syncSpeedControl();
 
       this.diagnostics.waveIndex = st.waveIndex;
       this.diagnostics.totalWaves = st.totalWaves;
@@ -5236,14 +5228,21 @@
       }
     }
 
+    _speedLimit() {
+      // Older quest and event payloads can omit this flag. Only an explicit
+      // restriction removes the third rapid mode for this battle.
+      return this.engine?.model?.rawInput?.canTripleSpeed === false ? 2 : 3;
+    }
+
     cycleSpeed() {
-      const next = this.speedLevel === 1 ? 2 : this.speedLevel === 2 ? 3 : 1;
-      this.setSpeed(next);
+      this.setSpeed(this.speedLevel >= this._speedLimit() ? 1 : this.speedLevel + 1);
+      // Applying a quest's cap on entry must not overwrite the user's choice.
+      this.preferredSpeed = this.speedLevel;
+      root.MagiaDesktop?.setBattleStageConfig?.({ battleSpeed: this.preferredSpeed });
     }
 
     setSpeed(level) {
-      const tex = getUiTex();
-      this.speedLevel = level === 3 ? 3 : level === 2 ? 2 : 1;
+      this.speedLevel = level === 3 ? this._speedLimit() : level === 2 ? 2 : 1;
       if (this.battleClock) {
         this.battleClock.setRapidScale(this.speedLevel);
       }
@@ -5251,12 +5250,20 @@
       if (this.skillMovieState?.active && this.els?.skillMovieVideo) {
         this.els.skillMovieVideo.playbackRate = this.speedLevel;
       }
-      if (this.els && this.els.speedImg) {
+      this._syncSpeedControl();
+    }
+
+    _syncSpeedControl() {
+      const tex = getUiTex();
+      if (this.els?.speedBtn) {
+        this.els.speedBtn.setAttribute('aria-label', `战斗倍速 ×${this.speedLevel}，最高 ×${this._speedLimit()}`);
+      }
+      if (this.els?.speedImg) {
         this.els.speedImg.src = tex.uiSpriteUrl(
           this.speedLevel > 1 ? 'rapid_button_02.png' : 'rapid_button_01.png'
         );
       }
-      if (this.els && this.els.speedLabel) {
+      if (this.els?.speedLabel) {
         this.els.speedLabel.textContent = `×${this.speedLevel}.0`;
       }
     }

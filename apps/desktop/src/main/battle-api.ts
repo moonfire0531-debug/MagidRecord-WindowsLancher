@@ -26,6 +26,7 @@ export type BattleAutoUse = boolean | 'boss';
 
 export interface BattleStageSettings {
   battleStageMode: BattleStageMode;
+  battleSpeed: 1 | 2 | 3;
   skipMagiaInAuto: boolean;
   autoUseMagia: BattleAutoUse;
   autoUseSkill: BattleAutoUse;
@@ -35,11 +36,12 @@ export interface BattleStageSettings {
 export function normalizeBattleStageSettings(raw: unknown): BattleStageSettings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const mode = obj.battleStageMode === 'card' ? 'card' : 'sd';
+  const battleSpeed = obj.battleSpeed === 2 || obj.battleSpeed === 3 ? obj.battleSpeed : 1;
   const skipMagiaInAuto = obj.skipMagiaInAuto === true;
   const autoUseMagia = obj.autoUseMagia === 'boss' ? 'boss' : obj.autoUseMagia !== false;
   const autoUseSkill = obj.autoUseSkill === 'boss' ? 'boss' : obj.autoUseSkill !== false;
   const autoUseConnect = obj.autoUseConnect === 'boss' ? 'boss' : obj.autoUseConnect !== false;
-  return { battleStageMode: mode, skipMagiaInAuto, autoUseMagia, autoUseSkill, autoUseConnect };
+  return { battleStageMode: mode, battleSpeed, skipMagiaInAuto, autoUseMagia, autoUseSkill, autoUseConnect };
 }
 
 export class BattleStageSettingsStore {
@@ -70,11 +72,7 @@ export class BattleStageSettingsStore {
       existing = {};
     }
     const next = normalizeBattleStageSettings({ ...existing, ...patch });
-    existing.battleStageMode = next.battleStageMode;
-    existing.skipMagiaInAuto = next.skipMagiaInAuto;
-    existing.autoUseMagia = next.autoUseMagia;
-    existing.autoUseSkill = next.autoUseSkill;
-    existing.autoUseConnect = next.autoUseConnect;
+    Object.assign(existing, next);
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
       const tmp = `${this.filePath}.tmp.${process.pid}.${Date.now()}`;

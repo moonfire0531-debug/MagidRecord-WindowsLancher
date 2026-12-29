@@ -115,12 +115,13 @@ const desktopHostApi = {
       return JSON.parse(
         String(
           syncCall('getBattleStageConfig') ||
-            '{"battleStageMode":"sd","skipMagiaInAuto":false,"autoUseMagia":true,"autoUseSkill":true,"autoUseConnect":true}'
+            '{"battleStageMode":"sd","battleSpeed":1,"skipMagiaInAuto":false,"autoUseMagia":true,"autoUseSkill":true,"autoUseConnect":true}'
         )
       ) as BattleStageSettings;
     } catch {
       return {
         battleStageMode: 'sd' as const,
+        battleSpeed: 1 as const,
         skipMagiaInAuto: false,
         autoUseMagia: true,
         autoUseSkill: true,
@@ -133,12 +134,13 @@ const desktopHostApi = {
       return JSON.parse(
         String(
           syncCall('setBattleStageConfig', patch) ||
-            '{"battleStageMode":"sd","skipMagiaInAuto":false,"autoUseMagia":true,"autoUseSkill":true,"autoUseConnect":true}'
+            '{"battleStageMode":"sd","battleSpeed":1,"skipMagiaInAuto":false,"autoUseMagia":true,"autoUseSkill":true,"autoUseConnect":true}'
         )
       ) as BattleStageSettings;
     } catch {
       return {
         battleStageMode: 'sd' as const,
+        battleSpeed: 1 as const,
         skipMagiaInAuto: false,
         autoUseMagia: true,
         autoUseSkill: true,

@@ -161,11 +161,7 @@ async function bootstrap(): Promise<void> {
     const defaults: DesktopUserSettings = {
       downloadConfig: { voice: 1, movie: 1 },
       soundConfig: { bgm: 0.8, se: 0.8, voice: 1.0 },
-      battleStageMode: 'sd',
-      skipMagiaInAuto: false,
-      autoUseMagia: true,
-      autoUseSkill: true,
-      autoUseConnect: true,
+      ...normalizeBattleStageSettings({}),
       diagnostics: { ...DEFAULT_DIAGNOSTIC_SETTINGS },
     };
     if (isAutomatedSmoke) return defaults;
@@ -183,11 +179,7 @@ async function bootstrap(): Promise<void> {
             se: typeof raw.soundConfig?.se === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.se)) : 0.8,
             voice: typeof raw.soundConfig?.voice === 'number' ? Math.max(0, Math.min(1, raw.soundConfig.voice)) : 1.0,
           },
-          battleStageMode: battleCfg.battleStageMode,
-          skipMagiaInAuto: battleCfg.skipMagiaInAuto,
-          autoUseMagia: battleCfg.autoUseMagia,
-          autoUseSkill: battleCfg.autoUseSkill,
-          autoUseConnect: battleCfg.autoUseConnect,
+          ...battleCfg,
           diagnostics: normalizeDiagnosticSettings(raw.diagnostics),
         };
       }
@@ -1105,18 +1097,13 @@ async function bootstrap(): Promise<void> {
         return;
       }
       if (op === 'getBattleStageConfig') {
-        event.returnValue = JSON.stringify({
-          battleStageMode: userSettings.battleStageMode,
-          skipMagiaInAuto: userSettings.skipMagiaInAuto,
-          autoUseMagia: userSettings.autoUseMagia,
-          autoUseSkill: userSettings.autoUseSkill,
-          autoUseConnect: userSettings.autoUseConnect,
-        });
+        event.returnValue = JSON.stringify(normalizeBattleStageSettings(userSettings));
         return;
       }
       if (op === 'setBattleStageConfig') {
         const p = (msg.payload || {}) as {
           battleStageMode?: unknown;
+          battleSpeed?: unknown;
           skipMagiaInAuto?: unknown;
           autoUseMagia?: unknown;
           autoUseSkill?: unknown;
@@ -1125,6 +1112,10 @@ async function bootstrap(): Promise<void> {
         let changed = false;
         if (p.battleStageMode === 'sd' || p.battleStageMode === 'card') {
           userSettings.battleStageMode = p.battleStageMode;
+          changed = true;
+        }
+        if (p.battleSpeed === 1 || p.battleSpeed === 2 || p.battleSpeed === 3) {
+          userSettings.battleSpeed = p.battleSpeed;
           changed = true;
         }
         if (typeof p.skipMagiaInAuto === 'boolean') {
@@ -1141,13 +1132,7 @@ async function bootstrap(): Promise<void> {
         if (changed) {
           saveUserSettings();
         }
-        event.returnValue = JSON.stringify({
-          battleStageMode: userSettings.battleStageMode,
-          skipMagiaInAuto: userSettings.skipMagiaInAuto,
-          autoUseMagia: userSettings.autoUseMagia,
-          autoUseSkill: userSettings.autoUseSkill,
-          autoUseConnect: userSettings.autoUseConnect,
-        });
+        event.returnValue = JSON.stringify(normalizeBattleStageSettings(userSettings));
         return;
       }
       if (op === 'getFontCharWhitelist') {

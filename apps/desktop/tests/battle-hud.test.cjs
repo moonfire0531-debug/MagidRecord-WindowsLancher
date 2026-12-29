@@ -556,6 +556,33 @@ test('native skill panels keep each side separate and deduplicate procs by their
   assert.equal(panels.left[0].name, 'Barrier');
 });
 
+test('the quest speed limit clamps playback without losing the saved three-speed preference', () => {
+  const { stage } = loadBattleHud();
+  const { BattleClock } = require('@magia/stage-live2d');
+  const rawInput = { canTripleSpeed: false };
+  const video = {};
+  Object.assign(stage, { preferredSpeed: 3, diagnostics: {}, engine: { model: { rawInput } },
+    skillMovieState: { active: true }, battleClock: new BattleClock(),
+    els: { skillMovieVideo: video, speedLabel: {} } });
+  stage.setSpeed(stage.preferredSpeed);
+  assert.equal(stage.battleClock.rapidScale, 2);
+  assert.equal(video.playbackRate, 2);
+  assert.equal(stage.els.speedLabel.textContent, '×2.0');
+  assert.equal(stage.preferredSpeed, 3);
+  rawInput.canTripleSpeed = true;
+  stage.setSpeed(stage.preferredSpeed);
+  assert.equal(video.playbackRate, 3);
+  rawInput.canTripleSpeed = false;
+  stage.setSpeed(2);
+  stage.cycleSpeed();
+  assert.equal(stage.preferredSpeed, 1);
+  assert.equal(stage.battleClock.rapidScale, 1);
+  delete rawInput.canTripleSpeed;
+  stage.cycleSpeed();
+  stage.cycleSpeed();
+  assert.equal(stage.battleClock.rapidScale, 3);
+});
+
 test('timed hit effects stay on the battle clock through pause and rapid mode changes', () => {
   const { stage } = loadBattleHud();
   const anim = { pause() { this.paused = true; } };

@@ -286,9 +286,13 @@ test('/_battle/armature-core.bundle.js, /_battle/api/mini-armature & mini-textur
   const cfgStore = new BattleStageSettingsStore(settingsFile);
   assert.equal(cfgStore.read().battleStageMode, 'sd');
   assert.equal(cfgStore.read().skipMagiaInAuto, false);
+  assert.equal(cfgStore.read().battleSpeed, 1);
+  assert.equal(cfgStore.update({ battleSpeed: 0 }).battleSpeed, 1);
+  assert.equal(cfgStore.update({ battleSpeed: 3 }).battleSpeed, 3);
   assert.equal(cfgStore.update({ battleStageMode: 'card', skipMagiaInAuto: true }).battleStageMode, 'card');
   assert.equal(cfgStore.read().battleStageMode, 'card');
   assert.equal(cfgStore.read().skipMagiaInAuto, true);
+  assert.equal(cfgStore.read().battleSpeed, 3);
   assert.equal(cfgStore.update({ battleStageMode: 'sd', skipMagiaInAuto: false }).skipMagiaInAuto, false);
   assert.equal(cfgStore.read().battleStageMode, 'sd');
   assert.equal(cfgStore.read().skipMagiaInAuto, false);
@@ -628,6 +632,7 @@ test('Phase 0 Android battle UI atlases, rotated-frame un-rotation, skill-icon, 
   store.update({ battleStageMode: 'card' });
   assert.deepEqual(store.read(), {
     battleStageMode: 'card',
+    battleSpeed: 1,
     autoUseSkill: 'boss',
     autoUseMagia: 'boss',
     autoUseConnect: false,
