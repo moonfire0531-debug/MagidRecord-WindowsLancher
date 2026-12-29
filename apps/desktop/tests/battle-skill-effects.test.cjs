@@ -159,6 +159,12 @@ test('a common effect uses its own start time, lifetime and opacity keys', () =>
 test('status captions keep the localized art, arrow offsets and the emitter fade', (t) => {
   const { json } = fixture(t);
   const read = (id) => json('art-caption', { id: String(id) }).caption;
+  const miss = read('miss');
+  assert.equal(miss.label.width, 512);
+  assert.deepEqual(miss.alpha.at(-1), [40, 0]);
+  for (const id of [1301, 1302, 1303, 1304, 1310, 1323, 1325, 1337, 1341, 1345, 1346]) {
+    assert.equal(read(id).label.format, 'rgba');
+  }
   const atk = read(1100);
   assert.deepEqual([atk.label.width, atk.label.height, atk.arrow.texture.width], [512, 128, 32]);
   assert.ok(Math.abs(atk.arrow.x - 1.2) < .001);

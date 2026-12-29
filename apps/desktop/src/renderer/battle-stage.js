@@ -119,6 +119,9 @@
     78: '3202', // Resurrect
     79: '3203', // Dead buff
     80: '3204', // Dead debuff
+    91: '3215', // Passive invocation
+    92: '3220', // Ignored effect
+    93: '3221', // Avoid / miss
   };
 
   // QbDef::IndicateType buckets for action start, contact and resolution.
@@ -1143,6 +1146,7 @@
       const target = this.armatureRenderer?.getAvatar(uid);
       const flags = getBattleApi().ResultOption;
       const animate = !(hit.options & flags.NO_DAMAGE_ANIME) && !hit.isMiss && !hit.isEvade &&
+        !hit.isProtected && !hit.isResisted && !hit.isReflected && !hit.isBarrierBlocked &&
         (!hit.isHeal || hit.damage > 0 || hit.healMp > 0);
       if (animate && !(hit.options & flags.NO_NUMBER_NO_HITFX) &&
           target && !target.dead && this.vfxPlayer && cmd.efOn !== false) {
@@ -1151,6 +1155,14 @@
           target.worldX, -target.worldY - 52,
           'front', actor ? actor.align : target.align
         );
+      }
+      const cues = pb.hitCues?.get(hit) || this._hitCues(hit, pb.ticket?.actionResult, idx);
+      if (cues.length && (cmd.efOn !== false || cmd.daOn !== false)) {
+        const shown = pb.shownCues ??= new Set();
+        if (!shown.has(idx)) {
+          for (const cue of cues) if (!cue.finish) this._playHitCue(pb, cue);
+          shown.add(idx);
+        }
       }
       if (cmd.daOn === false) return;
       if (pb.hitIndicates?.length) {
@@ -1181,6 +1193,7 @@
       this._emitHitPopups(amount === hit.damage ? hit : { ...hit, damage: amount }, !complete);
       if (!complete) return;
       pb.emittedHitIndices.add(idx);
+      for (const cue of cues) if (cue.finish) this._playHitCue(pb, cue);
 
       // Zero HP can be followed by guts, a bar break or a revive in this ticket.
       // Only a confirmed defeat may retire the actor before the end of the cut.
@@ -5479,6 +5492,85 @@
       return this._sleep(Math.min(5000, Math.max(100, duration)));
     }
 
+    // A result can have an impact and a separate last-hit survival reaction.
+    // The recipient of a reflected debuff is the caster. The preceding
+    // resisted result identifies the unit that actually reflected it.
+    _hitCues(hit, action, index) {
+      const cues = [];
+      const add = (id, text, sound = 91, uid = hit.targetUniqueId, effect) =>
+        cues.push({ id, text, sound, uid, effect });
+      if (hit.isMiss) add('miss', 'MISS', 93);
+      else if (hit.isEvade) add(1304, 'EVADE', 93);
+      else if (hit.isProtected) add(1323, 'PROTECT', 0, action?.protectUnitUniqueId ?? hit.targetUniqueId);
+      else if (hit.isBarrierBlocked) add(1345, 'BARRIER', 91, hit.targetUniqueId, 'barrier');
+      else if (hit.isResisted) {
+        const next = action?.results?.[index + 1];
+        const code = getBattleApi().SkillCode;
+        if (next?.isReflected && next.artId === hit.artId) {
+          add(1346, 'REFLECT', 91, hit.targetUniqueId, 'reflect');
+        } else if (hit.artIdIgnored && hit.artCode === code.CONDITION_BAD) {
+          add(1341, '状态异常无效', 92);
+        } else if (hit.artIdIgnored && hit.artCode === code.DEBUFF) {
+          add(1337, '减益无效', 92);
+        } else add(0, '抵抗', 92);
+      } else if (hit.isReflected) {
+        const prev = action?.results?.[index - 1];
+        if (!prev?.isResisted || prev.artId !== hit.artId) add(1346, 'REFLECT');
+      } else if (hit.isCritical && hit.damage > 0) add(1301, 'CRIT');
+      if (hit.isGuts) cues.push({ uid: hit.targetUniqueId, id: 1310, text: 'GUTS!', sound: 91, finish: true });
+      if (hit.isSurvive) cues.push({ uid: hit.targetUniqueId, id: 1325, text: 'SURVIVE!', sound: 91, finish: true });
+      return cues;
+    }
+
+    async _prepareHitCues(tickets) {
+      const TT = getBattleApi().TicketType;
+      const labels = new Map();
+      const loads = new Map();
+      const remember = (key, cues) => {
+        labels.set(key, cues);
+        if (this.stageMode !== 'sd' || !this.hudEffects) return;
+        for (const { id } of cues) {
+          if (id && !loads.has(id)) loads.set(id, this.hudEffects.loadCaption(id));
+        }
+      };
+      for (const ticket of tickets) {
+        const action = ticket.actionResult;
+        if (action?.actorUniqueId && [TT.ATTACK_COUNTER, TT.ATTACK_PURSUE].includes(ticket.ticketType)) {
+          const counter = ticket.ticketType === TT.ATTACK_COUNTER;
+          remember(ticket, [{ uid: action.actorUniqueId, id: counter ? 1302 : 1303, text: counter ? 'COUNTER!' : 'PURSUE!' }]);
+        }
+        action?.results?.forEach((hit, index) => {
+          if (hit?.targetUniqueId > 0) remember(hit, this._hitCues(hit, action, index));
+        });
+      }
+      // Load only labels that occur in this batch. Frame callbacks stay
+      // synchronous, even if a virtual impact precedes the damage frame.
+      await Promise.all([...loads].map(async ([id, promise]) => loads.set(id, await promise)));
+      for (const cues of labels.values()) {
+        for (const cue of cues) cue.asset = loads.get(cue.id);
+      }
+      return labels;
+    }
+
+    _playHitCue(pb, cue) {
+      const { uid, sound, effect, asset, text } = cue;
+      const played = pb.playedSounds ??= new Set();
+      if (sound && !played.has(sound)) {
+        played.add(sound);
+        this._playSeSafe(BATTLE_SE_BY_INDEX[sound]);
+      }
+      const avatar = effect && this.armatureRenderer?.getAvatar(uid);
+      if (avatar && !avatar.dead) {
+        const name = effect === 'barrier' ? 'ef_hit0017' : avatar.side === 'player' ? 'ef_hit0018' : 'ef_hit0019';
+        const x = avatar.worldX + (avatar.side === 'player' ? -46 : 46);
+        this.vfxPlayer?.playNamedVfx(name, x, -avatar.worldY - 52, 'front', avatar.align);
+      }
+      if (this.stageMode === 'sd' && asset && this.hudEffects?.playCaption(uid, asset)) return;
+      // The compact card-mode damage badge already includes CRIT.
+      if (cue.id === 1301 && this.stageMode !== 'sd') return;
+      this._spawnUnitPopup(uid, text, sound === 93 || sound === 92 ? 'miss' : 'tag', cue.finish ? 18 : 0);
+    }
+
     async _playSkillCue(ticket, avatar, hasCaptions, seq) {
       const name = this._t(ticket.artUnitName);
       const duration = this._playHud('skill', 'action', { name });
@@ -5511,6 +5603,7 @@
       const api = getBattleApi();
       const TT = api.TicketType;
       const DT = api.DiscType;
+      const hitCues = await this._prepareHitCues(tickets);
 
       for (const ticket of tickets) {
         if (seq !== this.sessionSeq || !this.active) return;
@@ -5538,6 +5631,7 @@
         const allIndicates = (ar?.indicateArts || []).filter(Boolean);
         const pb = this.activeTicketPlayback = {
           hitIndicates: allIndicates.filter((r) => INDICATE_ON_HIT.has(r.indicateType)),
+          hitCues,
           ticket,
           actorAvatar: actorAv,
           hits,
@@ -5558,10 +5652,8 @@
           if (ticket.ticketType === TT.SKILL && ticket.artUnitName) {
             skillDuration = await this._playSkillCue(ticket, actorAv, captions.length > 0, seq);
             if (seq !== this.sessionSeq || !this.active) return;
-          } else if (ticket.ticketType === TT.ATTACK_COUNTER) {
-            this._spawnUnitPopup(ar.actorUniqueId, 'COUNTER!', 'tag');
-          } else if (ticket.ticketType === TT.ATTACK_PURSUE) {
-            this._spawnUnitPopup(ar.actorUniqueId, 'PURSUE!', 'tag');
+          } else if (hitCues.has(ticket)) {
+            for (const cue of hitCues.get(ticket)) this._playHitCue(pb, cue);
           }
 
           // Play player normal/counter/pursue attack voice in BOTH SD & Card modes
@@ -5888,18 +5980,7 @@
 
     _emitHitPopups(hit, partial = false) {
       if (!hit || hit.targetUniqueId <= 0) return;
-      if (hit.isMiss) {
-        this._spawnUnitPopup(hit.targetUniqueId, 'MISS', 'miss');
-        return;
-      }
-      if (hit.isEvade) {
-        this._spawnUnitPopup(hit.targetUniqueId, 'EVADE', 'miss');
-        return;
-      }
-      if (hit.isBarrierBlocked && hit.damage <= 0) {
-        this._spawnUnitPopup(hit.targetUniqueId, 'BARRIER', 'tag');
-        return;
-      }
+      if (hit.isMiss || hit.isEvade || hit.isProtected || (hit.isBarrierBlocked && hit.damage <= 0)) return;
       if (hit.isHeal && hit.damage > 0) {
         this._spawnSpriteNumberPopup(hit.targetUniqueId, hit.damage, 'kai_nm', 'heal', '+', 24);
       } else if (!hit.isHeal && hit.damage > 0) {
@@ -5925,11 +6006,6 @@
       }
 
       if (partial) return;
-      if (hit.isGuts) this._spawnUnitPopup(hit.targetUniqueId, 'GUTS!', 'tag', 18);
-      if (hit.isSurvive) this._spawnUnitPopup(hit.targetUniqueId, 'SURVIVE!', 'tag', 18);
-      if (hit.isProtected) this._spawnUnitPopup(hit.targetUniqueId, 'PROTECT', 'tag', -18);
-      if (hit.isReflected) this._spawnUnitPopup(hit.targetUniqueId, 'REFLECT', 'tag', -18);
-      if (hit.isResisted) this._spawnUnitPopup(hit.targetUniqueId, 'RESIST', 'miss', -18);
       if (hit.healMp > 0) {
         this._spawnSpriteNumberPopup(hit.targetUniqueId, Math.round(hit.healMp / 10), 'da_mp_nm', 'tag', 'MP+', 18, 22);
       }

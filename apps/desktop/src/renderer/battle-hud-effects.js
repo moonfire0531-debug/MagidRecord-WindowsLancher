@@ -160,7 +160,13 @@
 
     playCaption(uid, asset) {
       if (!asset || !this.renderer.getAvatar(uid)) return false;
-      this.active.set(Symbol(), { key: 'caption', elapsed: 0, options: { uid }, asset });
+      // QbAvatar spaces successive hit effects on one unit by half a
+      // second. Other recipients of the same Blast still react together.
+      let elapsed = 0;
+      for (const fx of this.active.values()) {
+        if (fx.key === 'caption' && fx.options.uid === uid) elapsed = Math.min(elapsed, fx.elapsed - .5);
+      }
+      this.active.set(Symbol(), { key: 'caption', elapsed, options: { uid }, asset });
       return true;
     }
 
@@ -254,7 +260,7 @@
         if (fx.key === 'caption') {
           const avatar = this.renderer.getAvatar(fx.options.uid);
           if (!avatar || fx.elapsed >= 40 / 60) this.active.delete(channel);
-          else root.BattleSkillEffects.drawCaption(this.ctx, this.light, fx.asset,
+          else if (fx.elapsed >= 0) root.BattleSkillEffects.drawCaption(this.ctx, this.light, fx.asset,
             this.renderer.worldToScreen(avatar.worldX, avatar.worldY), this.renderer.camera.scale, fx.elapsed);
           continue;
         }

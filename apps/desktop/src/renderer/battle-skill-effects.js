@@ -137,6 +137,35 @@
       return level && canvasTexture(level, rgb || [255, 255, 255], kind, false);
     }
 
+    // The shield materials store the radial profile as a four-pixel-wide
+    // strip. Project it from the rim to the centre once per texture.
+    static radialTexture(level) {
+      if (!level || level.format !== 'rgba') return null;
+      const { width, height } = level;
+      const size = Math.max(width, height);
+      const bytes = atob(level.pixels);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const image = ctx.createImageData(size, size);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const r = Math.hypot(2 * x + 1 - size, 2 * y + 1 - size) / size;
+          if (r > 1) continue;
+          const sample = Math.round((1 - r) * (size - 1));
+          const index = width > height ? (height >> 1) * width + sample : sample * width + (width >> 1);
+          const dst = (y * size + x) * 4;
+          for (let c = 0; c < 4; c++) image.data[dst + c] = bytes.charCodeAt(index * 4 + c);
+        }
+      }
+      ctx.putImageData(image, 0, 0);
+      return canvas;
+    }
+
+    static cueScale(cue, frame) {
+      return cue?.scale?.length ? colorAt(cue.scale, frame - cue.start)[0] : 1;
+    }
+
     static cueOpacity(cue, frame) {
       if (!cue || frame < cue.start || frame >= cue.start + cue.life) return 0;
       const age = frame - cue.start;

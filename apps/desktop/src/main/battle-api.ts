@@ -1679,8 +1679,8 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
 
     if (pathname === '/_battle/api/art-caption') {
       const id = searchParams.get('id') || '';
-      if (!/^1[123]\d{2}$/.test(id)) return jsonResp(400, { ok: false });
-      const path = 'resource/image_native/effect/quest_v2/ef_art' + id;
+      if (id !== 'miss' && !/^1[123]\d{2}$/.test(id)) return jsonResp(400, { ok: false });
+      const path = 'resource/image_native/effect/quest_v2/' + (id === 'miss' ? 'ef_hit0016' : 'ef_art' + id);
       const caption = readArtCaption(
         resolver.readNativeResource(path + '.vfxb')?.body,
         resolver.readNativeResource(path + '.mobile.vfxt')?.body
@@ -1694,7 +1694,8 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       )?.body);
       const effects: Record<string, ReturnType<typeof readSkillEffects>> = {};
       for (const name of ['ef_battle1000', 'ef_battle1001', 'ef_battle1002', 'ef_battle1003',
-        'ef_battle1004', 'ef_battle1005', 'ef_hit0000', 'ef_art2000', 'ef_art2001', 'ef_art2002']) {
+        'ef_battle1004', 'ef_battle1005', 'ef_hit0000', 'ef_hit0017', 'ef_hit0018', 'ef_hit0019',
+        'ef_art2000', 'ef_art2001', 'ef_art2002']) {
         const path = 'resource/image_native/effect/quest_v2/' + name;
         effects[name] = readSkillEffects(
           resolver.readNativeResource(path + '.vfxb')?.body,

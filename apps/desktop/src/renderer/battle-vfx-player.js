@@ -149,6 +149,10 @@
                 name === 'ef_battle1000' ? [255, 181, 200] : [255, 197, 81];
               const images = {};
               for (const [id, level] of Object.entries(bank.textures)) {
+                if (/^ef_hit001[789]$/.test(name) && Math.min(level.width, level.height) === 4) {
+                  images[id] = root.BattleSkillEffects.radialTexture(level);
+                  continue;
+                }
                 const line = (name === 'ef_battle1003' && id === '9') || (name === 'ef_battle1004' && id === '8');
                 const glow = (name === 'ef_battle1003' && id === '8') || (name === 'ef_battle1004' && id === '0');
                 images[id] = root.BattleSkillEffects.texture(level, palette, line ? 'shockwave' : glow ? 'light' : 'ui');
@@ -475,6 +479,27 @@
           stamp(images[3], -size / 2, -size / 2, size, size, 1 - t);
           stamp(images[6], -size * .24, -size * .24, size * .8, size * .8, .75 * (1 - t));
         }
+        ctx.restore();
+        return;
+      }
+
+      if (/^ef_hit001[789]$/.test(effect.resource)) {
+        // Barriers add a hexagonal surface. Both reflection directions use
+        // the same radial material layout with their respective native banks.
+        const hexa = tracks.get('hexa');
+        const ring = tracks.get('Ring');
+        const inner = tracks.get('IN_Ring');
+        const glow = tracks.get('glo_ring_60f');
+        const span = (ring?.size || 1.4) * 88;
+        const size = span * Math.min(1, (frame + 1) / 5);
+        const alpha = .55 * Math.min(1, (1 - t) * 2);
+        stamp(images[glow?.texture], 0, 0, size * .78, size * 1.28, alpha);
+        if (hexa) {
+          const h = span * root.BattleSkillEffects.cueScale(hexa, frame);
+          stamp(images[hexa.texture], 0, 0, h * .59, h, root.BattleSkillEffects.cueOpacity(hexa, frame));
+        }
+        stamp(images[ring?.texture], 0, 0, size * .65, size, alpha * .65);
+        stamp(images[inner?.texture], 0, 0, size * .95, size * 1.6, alpha * .55);
         ctx.restore();
         return;
       }

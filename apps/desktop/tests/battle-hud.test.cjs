@@ -406,6 +406,60 @@ test('field layers retain native dimensions and sprites use their untrimmed pivo
   assert.deepEqual(draw.at(-1), [4, 9, 60, 50, -53, 12, 60, 50]);
 });
 
+test('avoidance is visible on virtual contact only once, with no normal hit or damage pose', async () => {
+  const { stage } = loadBattleHud();
+  const { SkillCode } = require('@magia/battle-engine');
+  const hits = [
+    { targetUniqueId: 8, isMiss: true },
+    { targetUniqueId: 7, isEvade: true },
+    { targetUniqueId: 6, isProtected: true },
+    { targetUniqueId: 5, isBarrierBlocked: true },
+    { targetUniqueId: 4, isResisted: true, artId: 66, artCode: SkillCode.DEBUFF },
+    { targetUniqueId: 1, isReflected: true, artId: 66 },
+    { targetUniqueId: 2, isResisted: true, artIdIgnored: 12, artCode: SkillCode.CONDITION_BAD },
+  ];
+  const ticket = { actionResult: { results: hits, protectUnitUniqueId: 5 } };
+  const labels = [], effects = [], sounds = [];
+  Object.assign(stage, {
+    stageMode: 'sd', hitUids: new Set(), shadowByUid: new Map(),
+    hudEffects: { loadCaption: async id => id, playCaption: (uid, id) => labels.push([uid, id]) },
+    vfxPlayer: { playNamedVfx: name => effects.push(name) },
+    armatureRenderer: { getAvatar: () => ({ worldX: 0, worldY: 0, side: 'enemy' }),
+      playClip: () => assert.fail('no flinch on a blocked hit') },
+    _playSeSafe: sound => sounds.push(sound),
+    _spawnSpriteNumberPopup: () => assert.fail('no damage number on a blocked hit'),
+  });
+  const pb = { hits, ticket, hitCues: await stage._prepareHitCues([ticket]),
+    emittedHitIndices: new Set(), appliedDamageByHitIdx: new Map() };
+  for (const command of [{ daOn: false }, { daOn: false }, {}, {}]) {
+    hits.forEach((_, i) => stage._presentHitSegment(pb, i, command));
+    assert.deepEqual(labels, [[8, 'miss'], [7, 1304], [5, 1323], [5, 1345], [4, 1346], [2, 1341]]);
+    assert.equal(pb.emittedHitIndices.size, command.daOn === false ? 0 : hits.length);
+  }
+  assert.deepEqual(effects, ['ef_hit0017', 'ef_hit0019']);
+  assert.deepEqual(sounds, ['3221', '3215', '3220']);
+  assert.equal(stage.hitUids.size, 0);
+});
+
+test('simultaneous hit captions stagger per recipient and never render before their own start', () => {
+  const draws = [];
+  const window = { BattleSkillEffects: { drawCaption: (_c, _l, asset) => draws.push(asset) } };
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'battle-hud-effects.js'), 'utf8'), { window });
+  const fx = Object.create(window.BattleHudEffects.prototype);
+  Object.assign(fx, { renderer: { getAvatar: () => ({}), camera: { scale: 1 }, worldToScreen: () => ({}) },
+    active: new Map(), ctx: { clearRect() {} }, light: { clearRect() {} } });
+  fx.playCaption(2, 'protect');
+  fx.playCaption(2, 'barrier');
+  fx.playCaption(3, 'miss');
+  fx.tick(.25);
+  assert.deepEqual(draws, ['protect', 'miss']);
+  draws.length = 0;
+  fx.tick(.45);
+  assert.deepEqual(draws, ['barrier']);
+  fx.tick(.55);
+  assert.equal(fx.active.size, 0);
+});
+
 test('damage segments spend the ticket once and lethal hits retire the target on the real impact', () => {
   const { stage } = loadBattleHud();
   const fatal = { uniqueId: 9, isBody: true, hp: 0, isDead: true };
