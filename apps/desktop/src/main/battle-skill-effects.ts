@@ -23,6 +23,12 @@ interface EffectCue {
   mirror: boolean;
   scale: number[][];
   size: number;
+  caption?: {
+    offsetX: number;
+    offsetY: number;
+    lift: number[][];
+    alpha: number[][];
+  };
 }
 interface EffectBank {
   textures: Record<number, ImageLevel>;
@@ -151,6 +157,7 @@ function readTracks(binary: Buffer): Record<number, EffectCue[]> {
   if (!data) return tracks;
   const root = fields(data);
   const units = (root.get('Unit') || []).slice(0, 512).map(fields);
+  const uiEmitter = units.find((unit) => unitName(unit.get('Name')?.[0]) === 'E_ui');
   const timelines = root.get('Tmln') || [];
   const schedules = root.get('SchT') || [];
   let budget = 2048;
@@ -165,8 +172,17 @@ function readTracks(binary: Buffer): Record<number, EffectCue[]> {
       if (u.has('Ptcl')) {
         const particle = child(u, 'Ptcl');
         const sampler = child(particle, 'TCo1');
+        const name = unitName(u.get('Name')?.[0]);
+        const pos = name === 'ui' || name === 'ui_arrow' ? child(u, 'Pos') : null;
+        const parent = uiEmitter && !colorKeys(u).length ? uiEmitter : u;
         cues.push({
-          name: unitName(u.get('Name')?.[0]),
+          name,
+          caption: pos ? {
+            offsetX: curve(child(pos, 'X'))[0]?.[1] ?? 0,
+            offsetY: curve(child(pos, 'Y'))[0]?.[1] ?? 0,
+            lift: curve(child(child(parent, 'Pos'), 'Y')),
+            alpha: colorKeys(parent).map(([frame, , , , a]) => [frame, a]),
+          } : undefined,
           priority: int(particle, 'DPri'),
           mirror: int(sampler, 'TBUT') === 2 && int(sampler, 'TBVT') === 2,
           scale: curve(child(child(u, 'Scl'), 'X')),
@@ -270,4 +286,27 @@ export function readSkillEffects(binary?: Buffer, atlas?: Buffer): EffectBank | 
     }
   }
   return used ? { tracks, textures } : null;
+}
+
+/** quest_v2/ef_art* uses a localized UI texture and a separate moving arrow. */
+export function readArtCaption(binary?: Buffer, atlas?: Buffer) {
+  const bank = readSkillEffects(binary, atlas);
+  const track = bank?.tracks[2];
+  const ui = track?.find((cue) => cue.name === 'ui');
+  if (!bank || !ui?.caption) return null;
+  const label = bank.textures[ui.texture];
+  if (label?.format !== 'rgba') return null;
+  const arrow = track?.find((cue) => cue.name === 'ui_arrow');
+  const flash = track?.find((cue) => cue.name === 'flash');
+  return {
+    label,
+    alpha: ui.caption.alpha,
+    lift: ui.caption.lift,
+    arrow: arrow && bank.textures[arrow.texture] ? {
+      texture: bank.textures[arrow.texture],
+      x: arrow.caption?.offsetX ?? 0,
+      y: arrow.caption?.offsetY ?? 0,
+    } : null,
+    flash: flash ? bank.textures[flash.texture] : undefined,
+  };
 }

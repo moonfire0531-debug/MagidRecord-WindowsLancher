@@ -134,6 +134,7 @@
       this._seq = 1;
       this._clockTime = 0;
       this.stances = {};
+      this.common = new Map();
     }
 
     preloadStances() {
@@ -141,6 +142,16 @@
         this.stancesReady = fetch('/_battle/api/stance-textures')
           .then((r) => r.json()).then((data) => {
             for (const key of ['connect', 'magia', 'doppel']) this.stances[key] = decodeLoopTextures(data[key]);
+            for (const [name, bank] of Object.entries(data.effects || {})) {
+              if (!bank || !root.BattleSkillEffects) continue;
+              const palette = name === 'ef_battle1004' ? [210, 117, 255] :
+                name === 'ef_battle1001' ? [134, 222, 255] : [255, 197, 81];
+              const images = {};
+              for (const [id, level] of Object.entries(bank.textures)) {
+                images[id] = root.BattleSkillEffects.texture(level, palette);
+              }
+              this.common.set(name, images);
+            }
           }).catch(() => { this.stancesReady = null; });
       }
       return this.stancesReady;
@@ -228,7 +239,8 @@
       const semantic = classifySemantic(cleanName, null);
       const palette = getAttrColors(attr);
       const resolvedLayer = layer === 'rear' ? 'rear' : 'front';
-      const duration =
+      const resource = cleanName === 'hit' ? 'ef_hit0000' : cleanName;
+      const duration = this.common.has(resource) ? (resource === 'ef_hit0000' ? .36 : 1) :
         semantic === 'resurrect' || semantic === 'cast'
           ? 0.75
           : semantic === 'blast_h' || semantic === 'blast_v'
@@ -241,6 +253,7 @@
       this.worldEffects.push({
         id: this._seq++,
         keyframe: cleanName,
+        resource,
         semantic,
         layer: resolvedLayer,
         palette,
@@ -426,8 +439,80 @@
       if (this.worldEffects.length === 0) return;
       for (const ef of this.worldEffects) {
         if (layer && ef.layer !== layer) continue;
-        this._drawEffect(ctx, ef.x, ef.y, ef);
+        const images = this.common.get(ef.resource);
+        if (!images) this._drawEffect(ctx, ef.x, ef.y, ef);
+        else this._drawCommon(ctx, ef, images);
       }
+    }
+
+    // Common quest_v2 effects use the world transform from the active
+    // field camera. Keep the light and particle paths tied to battle time.
+    _drawCommon(ctx, effect, images) {
+      const t = Math.min(1, effect.age / effect.duration);
+      const frame = effect.age * 60;
+      const stamp = (image, x, y, w, h, a) => {
+        if (!image || a <= 0) return;
+        ctx.globalAlpha = Math.min(1, a);
+        ctx.drawImage(image, x - w / 2, y - h / 2, w, h);
+      };
+      ctx.save();
+      ctx.translate(effect.x, effect.y);
+      ctx.globalCompositeOperation = 'lighter';
+      if (effect.resource === 'ef_hit0000') {
+        // Cutout rays and a mirrored quarter flare share a single impact.
+        const size = 58 + 80 * Math.sqrt(t);
+        for (let i = 0; i < 4; i++) {
+          ctx.rotate(Math.PI / 2);
+          stamp(images[3], -size / 2, -size / 2, size, size, 1 - t);
+          stamp(images[6], -size * .24, -size * .24, size * .8, size * .8, .75 * (1 - t));
+        }
+        ctx.restore();
+        return;
+      }
+
+      const up = effect.resource === 'ef_battle1003';
+      const down = effect.resource === 'ef_battle1004';
+      const boost = up || down;
+      const recovery = effect.resource.startsWith('ef_art');
+      const fade = Math.min(1, frame / 7) * Math.pow(1 - t, .86);
+      const glow = up ? images[8] : images[down ? 0 : 2];
+      if (boost) {
+        stamp(glow, 0, 22, 180, 152, .54 * fade);
+        const glyph = images[up ? 1 : 2];
+        for (let i = 0; i < 11; i++) {
+          const s = (i * .618 + t * 1.6) % 1;
+          const angle = i * 2.4 + t;
+          const y = down ? s * 102 - 62 : 40 - s * 102;
+          const w = 9 + 8 * Math.cos(angle) ** 2;
+          stamp(glyph, Math.sin(angle) * 44, y, w, w * 1.1, fade * Math.sin(s * Math.PI));
+        }
+      } else if (recovery) {
+        stamp(images[0], 0, -12, 180, 240, fade * .7);
+      } else {
+        const enemy = effect.resource === 'ef_battle1002';
+        const beam = images[effect.resource === 'ef_battle1005' ? 4 : 2];
+        stamp(images[enemy ? 5 : 0] || glow, 0, 3, 184, 264, fade * .86);
+        if (enemy) stamp(images[6], 0, -5, 158, 196, fade);
+        else {
+          ctx.save();
+          if (beam?.width > beam?.height) ctx.rotate(-Math.PI / 2);
+          for (let i = 0; i < 13; i++) {
+            const p = (i * .618 + t) % 1;
+            const width = 5 + 16 * (i % 4) / 3;
+            const x = 54 * Math.sin(i * 2.4);
+            if (beam?.width > beam?.height) stamp(beam, p * 70, x, 190, width, fade);
+            else stamp(beam, x, -p * 70, width, 190, fade);
+          }
+          ctx.restore();
+        }
+      }
+      const glint = images[up ? 0 : down ? 1 : recovery ? 1 : 0];
+      for (let i = 0; i < 17; i++) {
+        const p = (i * .383 + t) % 1;
+        const w = (i % 3 ? 11 : 29) * Math.sin(Math.PI * p);
+        stamp(glint, 63 * Math.cos(i * 2.4), 41 - p * 145, w, w, fade);
+      }
+      ctx.restore();
     }
 
     _drawStatusAura(ctx, cx, cy, layer, aura) {

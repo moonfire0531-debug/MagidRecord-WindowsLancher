@@ -142,3 +142,18 @@ test('effect keys live on their own overlay, run at 30 Hz, and honor stop and fi
   assert.ok(effects.dispatch(b, { ...cmd, vfxAction: 'finish' }));
   assert.equal(b.events.size, 0);
 });
+
+test('status captions keep the localized art, arrow offsets and the emitter fade', (t) => {
+  const { json } = fixture(t);
+  const read = (id) => json('art-caption', { id: String(id) }).caption;
+  const atk = read(1100);
+  assert.deepEqual([atk.label.width, atk.label.height, atk.arrow.texture.width], [512, 128, 32]);
+  assert.ok(Math.abs(atk.arrow.x - 1.2) < .001);
+  assert.ok(Math.abs(atk.arrow.y - .2) < .001);
+  assert.deepEqual(atk.alpha.at(-1), [40, 0]);
+  assert.ok(atk.lift.at(-1)[1] > .5);
+  assert.equal(read(1104).arrow.y, 0);
+  assert.equal(read(1200).label.height, 512);
+  assert.equal(read(1341).arrow, null);
+  assert.equal(read(1199), null);
+});

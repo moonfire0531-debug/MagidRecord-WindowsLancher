@@ -1141,9 +1141,14 @@
       const uid = hit?.targetUniqueId;
       if (!(uid > 0) || pb.emittedHitIndices.has(idx)) return;
       const target = this.armatureRenderer?.getAvatar(uid);
-      if (target && !target.dead && this.vfxPlayer && cmd.efOn !== false) {
+      const flags = getBattleApi().ResultOption;
+      const animate = !(hit.options & flags.NO_DAMAGE_ANIME) && !hit.isMiss && !hit.isEvade &&
+        (!hit.isHeal || hit.damage > 0 || hit.healMp > 0);
+      if (animate && !(hit.options & flags.NO_NUMBER_NO_HITFX) &&
+          target && !target.dead && this.vfxPlayer && cmd.efOn !== false) {
         this.vfxPlayer.playNamedVfx(
-          hit.isHeal ? 'resurrect' : 'hit', target.worldX, -target.worldY - 52,
+          hit.isHeal ? (hit.damage > 0 ? 'ef_art2000' : 'ef_art2001') : 'hit',
+          target.worldX, -target.worldY - 52,
           'front', actor ? actor.align : target.align
         );
       }
@@ -1153,8 +1158,8 @@
         pb.hitIndicates = [];
       }
 
-      this.hitUids.add(uid);
-      if (target && !target.dead && !hit.isMiss && !hit.isEvade) {
+      if (animate) this.hitUids.add(uid);
+      if (animate && target && !target.dead) {
         this.armatureRenderer.playClip(target.id, hit.isHeal ? 'reaction' : 'damage', {
           loop: false, onComplete: () => this._restoreAvatarIdle(uid),
         });
@@ -1973,26 +1978,24 @@
             allowTapSkip: true,
             skipResolve: null,
           };
-          this._showSkillNameBanner(unit, skillName, kind);
           if (skipAsset && this.armatureRenderer) {
-            if (skipAsset.armature.movements.has('action_in')) {
-              this.armatureRenderer.playSkillOverlay(skipAsset, 'action_in', {
-                zOrder: 200,
+            // The short clip has an empty name animation. Its attack marker
+            // and recovery frames already define the light presentation.
+            for (const clip of ['action_in', 'action_out']) {
+              const movement = skipAsset.armature.movements.get(clip);
+              if (!movement) continue;
+              this.armatureRenderer.playSkillOverlay(skipAsset, clip, {
+                zOrder: clip === 'action_in' ? 200 : 210,
                 sourceAvatar: actorAv,
                 loop: false,
               });
+              await this._sleep(1000 * movement.durationFrames / (60 * movement.speedScale));
+              if (seq !== this.sessionSeq || !this.active || this.activeSkillDirector?.skipped) return;
             }
-            await this._sleep(160);
-            if (seq !== this.sessionSeq || !this.active) return;
-            if (skipAsset.armature.movements.has('action_out')) {
-              this.armatureRenderer.playSkillOverlay(skipAsset, 'action_out', {
-                zOrder: 210,
-                sourceAvatar: actorAv,
-                loop: false,
-              });
-            }
+          } else {
+            this._showSkillNameBanner(unit, skillName, kind);
+            await this._sleep(460);
           }
-          await this._sleep(240);
           return;
         }
 
@@ -4162,7 +4165,11 @@
           if (isMultiPart) wrap.classList.add('boss-multi');
           if (snap.isDead) wrap.classList.add('is-dead');
           if (isFallback) wrap.classList.add('is-fallback');
-          if (this.actingUid === body.uniqueId) wrap.classList.add('is-acting');
+          // The donor keeps her gauges throughout the Connect hand-off.
+          if (this.actingUid === body.uniqueId &&
+              this.activeTicketPlayback?.ticket.ticketType !== getBattleApi().TicketType.CONNECT) {
+            wrap.classList.add('is-acting');
+          }
           if (this.hitUids.has(body.uniqueId)) wrap.classList.add('is-hit');
 
           this._positionSdUnit(wrap, screenPt);
@@ -5527,6 +5534,7 @@
           appliedDamageByHitIdx: new Map(),
         };
 
+        const captions = this._prepareArtCaptions(ticket);
         this._emitIndicateCutins(allIndicates.filter((r) => INDICATE_BEFORE.has(r.indicateType)));
 
         // Dispatch Magia/Doppel Director, Connect Director, Skill, or Attack playback
@@ -5715,7 +5723,6 @@
           if (s && s.isDead) prevDeadSet.add(uid);
         }
 
-        this._emitBuffDiffPopups(ticket);
         this._applySnapshotsToShadow(ticket.afterSnapshots);
 
         for (const snap of ticket.afterSnapshots || []) {
@@ -5727,6 +5734,7 @@
             if (av) {
               av.dead = false;
               av.vanished = false;
+              this.vfxPlayer?.playNamedVfx('ef_art2002', av.worldX, -av.worldY - 45, 'front', av.align);
               this._restoreAvatarIdle(snap.uniqueId);
             }
           }
@@ -5743,13 +5751,14 @@
           }
           this.armatureRenderer.frozenField = false;
           this.armatureRenderer.attackView = null;
-          this.armatureRenderer.resetCamera(0.18, false);
+          if (!captions.length) this.armatureRenderer.resetCamera(0.18, false);
         }
         if (this.battleClock) {
           this.battleClock.cancelSlow();
         }
 
         this.activeTicketPlayback = null;
+        if (captions.length) this.actingUid = null;
         this._hideActionCutin();
         if (this.turnView && ar?.actorSide === api.CampSide.PLAYER && Number.isFinite(ar.chargeCountAfter)) {
           this.turnView.state.playerChargeCount = ar.chargeCountAfter;
@@ -5757,6 +5766,11 @@
         }
         this._renderBossHpBar();
         this._renderBattlefield();
+        if (captions.length) {
+          await this._emitBuffDiffPopups(ticket, captions, seq);
+          if (seq !== this.sessionSeq || !this.active) return;
+          this.armatureRenderer?.resetCamera(0.18, false);
+        }
         await this._sleep(100);
         this._clearFxSvg();
       }
@@ -5792,9 +5806,11 @@
       this._playTimedEffect(el, 1000);
     }
 
-    _emitBuffDiffPopups(ticket) {
+    _prepareArtCaptions(ticket) {
       const TT = getBattleApi().TicketType;
-      if (![TT.SKILL, TT.CONNECT, TT.MAGIA, TT.DOPPEL].includes(ticket.ticketType)) return;
+      if (![TT.SKILL, TT.CONNECT, TT.MAGIA, TT.DOPPEL].includes(ticket.ticketType)) return [];
+      const rows = [];
+      const tex = getUiTex();
       const beforeMap = new Map(ticket.beforeSnapshots.map((snap) => [snap.uniqueId, snap]));
       for (const after of ticket.afterSnapshots) {
         if (!after.isBody || after.isDead) continue;
@@ -5802,24 +5818,74 @@
         if (!before) continue;
         const existing = new Set(before.statusEffects.map((effect) => effect.instanceId));
         const labels = new Map();
-        if (after.barrierHp > before.barrierHp) labels.set('护盾 UP↑', 'buff-up');
+        const add = (id, text, cls) => {
+          const asset = this.stageMode === 'sd' ? this.hudEffects?.loadCaption(id) : null;
+          labels.set(id || text, { text, cls, asset });
+        };
+        if (after.barrierHp > before.barrierHp) add(1345, '护盾 UP↑', 'buff-up');
         for (const effect of after.statusEffects) {
           if (existing.has(effect.instanceId) || effect.condition.name === 'BARRIER') continue;
           const label = describeEffect(effect);
-          if (label) labels.set(label.name, label.cls === 'buff' ? 'buff-up' : 'debuff-down');
+          if (label) add(tex.artCaptionId(effect), label.name, label.cls === 'buff' ? 'buff-up' : 'debuff-down');
         }
         if (before.statusEffects.some((b) => b.rawCode === 'CONDITION_BAD' &&
             !after.activeConditions.includes(b.condition.name))) {
-          labels.set('异常解除', 'buff-up');
+          add(0, '异常解除', 'buff-up');
         }
-        let delay = 0;
-        for (const [text, cls] of labels) {
-          const show = () => this._spawnUnitPopup(after.uniqueId, text, cls, -16);
-          if (delay) this._schedulePresentation(show, delay, true);
-          else show();
-          delay += 650;
+        if (labels.size) rows.push({ uid: after.uniqueId, side: after.side, labels: [...labels.values()] });
+      }
+      return rows;
+    }
+
+    async _emitBuffDiffPopups(ticket, rows, seq) {
+      const api = getBattleApi();
+      const field = this.stageMode === 'sd' && this.armatureRenderer;
+      const focus = field && ticket.ticketType !== api.TicketType.SKILL;
+      const actorSide = ticket.actionResult.actorSide;
+      const groups = focus
+        ? [rows.filter((r) => r.side !== actorSide), rows.filter((r) => r.side === actorSide)]
+        : [rows];
+      // Dispatch one column of labels at a time. Units affected by the
+      // same art react together. Finish before a new ticket or wave begins.
+      for (const group of groups) {
+        if (!group.length) continue;
+        if (focus) {
+          const ally = group[0].side === api.CampSide.PLAYER;
+          const x = ally ? 258 : -258;
+          const shift = Math.abs(field.camera.x - x) > 1 || Math.abs(field.camera.scale - 1.5) > .01;
+          // Support reactions keep the rest of the camp at full brightness.
+          // The darkening used to indicate attack targets belongs to strikes.
+          const camp = new Set((ticket.afterSnapshots || []).filter((s) => s.side === group[0].side)
+            .map((s) => s.uniqueId));
+          field.focusAttack(ally ? 'player' : 'enemy', x, 20, camp, null, shift ? .2 : 0);
+          if (shift) await this._sleep(200);
+          if (seq !== this.sessionSeq || !this.active) return;
+        }
+        const count = Math.max(...group.map((r) => r.labels.length));
+        for (let index = 0; index < count; index++) {
+          const assets = await Promise.all(group.map((r) => r.labels[index]?.asset));
+          if (seq !== this.sessionSeq || !this.active) return;
+          group.forEach(({ uid, labels }, i) => {
+            const label = labels[index];
+            if (!label) return;
+            const avatar = field && field.getAvatar(uid);
+            if (avatar && !avatar.dead && index === 0) {
+              const clip = label.cls === 'buff-up' ? 'reaction' : 'flatline';
+              field.playClip(avatar.id, clip, { loop: false, onComplete: () => this._restoreAvatarIdle(uid) });
+            }
+            if (avatar && !avatar.dead && this.vfxPlayer) {
+              this.vfxPlayer.playNamedVfx(label.cls === 'buff-up' ? 'ef_battle1003' : 'ef_battle1004',
+                avatar.worldX, -avatar.worldY - 42, 'front', avatar.align);
+            }
+            if (!assets[i] || !this.hudEffects?.playCaption(uid, assets[i])) {
+              this._spawnUnitPopup(uid, label.text, label.cls, -16);
+            }
+          });
+          await this._sleep(1000 * 40 / 60);
+          if (seq !== this.sessionSeq || !this.active) return;
         }
       }
+      if (field) field.attackView = null;
     }
 
     _emitHitPopups(hit, partial = false) {
@@ -5948,7 +6014,7 @@
       this.els.banner.textContent = text;
       this._schedulePresentation(() => {
         if (this.els.banner.textContent === text) this.els.banner.classList.add('hidden');
-      }, durationMs);
+      }, durationMs, true);
     }
 
     async _playMidBattleStories(storyIds, seq) {

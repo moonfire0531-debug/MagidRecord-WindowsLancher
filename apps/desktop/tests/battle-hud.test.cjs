@@ -489,3 +489,66 @@ test('a cancelled skill video cannot restart or stop the following movie, and sp
   assert.equal(stage.diagnostics.skillMovieSkipCount, 1);
   assert.equal(stage.presentationTimers.size, 0);
 });
+
+test('buff captions are grouped by recipient and end before the next action', async () => {
+  const { tex, stage } = loadBattleHud();
+  const { TicketType, CampSide } = require('@magia/battle-engine');
+  assert.equal(tex.artCaptionId({ rawCode: 'IGNORE', condition: { name: 'AVOID' } }), 1305);
+  assert.equal(tex.artCaptionId({ rawCode: 'CONDITION_GOOD', condition: { name: 'AVOID' } }), 1304);
+  assert.equal(tex.artCaptionId({ condition: { name: 'AUTO_HEAL' }, param: 1 }), 1326);
+  assert.equal(tex.artCaptionId({ condition: { name: 'AUTO_HEAL' }, param: 0 }), 1309);
+  assert.equal(tex.artCaptionId({ debuffObject: 1 }), 1200);
+  assert.equal(tex.artCaptionId({ buffObject: 8 }), 1104);
+  const events = [];
+  Object.assign(stage, {
+    stageMode: 'sd', sessionSeq: 1, active: true,
+    hudEffects: {
+      loadCaption: async id => id,
+      playCaption(uid, caption) { events.push([uid, caption]); return true; },
+    },
+    armatureRenderer: {
+      camera: { x: -258, scale: 1.5 },
+      focusAttack(side, x, y, scale) { events.push([side, x, y]); },
+      getAvatar() { return null; },
+    },
+    _sleep: async ms => { events.push(Math.round(ms)); },
+  });
+  const buff = (id) => ({ instanceId: id, buffObject: id, condition: { name: 'NONE' } });
+  const beforeSnapshots = [1, 2].map(uniqueId => ({
+    uniqueId, side: CampSide.PLAYER, isBody: true, isDead: false, activeConditions: [], statusEffects: [buff(3)],
+  }));
+  const ticket = {
+    ticketType: TicketType.MAGIA, actionResult: { actorSide: CampSide.PLAYER }, beforeSnapshots,
+    afterSnapshots: beforeSnapshots.map(s => ({ ...s, statusEffects: [buff(3), buff(1), buff(2), buff(8)] })),
+  };
+  const rows = stage._prepareArtCaptions(ticket);
+  await stage._emitBuffDiffPopups(ticket, rows, 1);
+  assert.deepEqual(events, [
+    ['player', 258, 20], 200, [1, 1100], [2, 1100], 667, [1, 1101], [2, 1101], 667, [1, 1104], [2, 1104], 667,
+  ]);
+  events.length = 0;
+  stage._sleep = async () => { stage.sessionSeq++; };
+  await stage._emitBuffDiffPopups(ticket, rows, 1);
+  assert.deepEqual(events, [['player', 258, 20]]);
+});
+
+test('a non-damaging status result never plays an attack effect or damage pose on a teammate', () => {
+  const { stage } = loadBattleHud();
+  const { ResultOption } = require('@magia/battle-engine');
+  const calls = [];
+  Object.assign(stage, {
+    armatureRenderer: { getAvatar: () => ({ id: '2' }), playClip: () => calls.push('pose') },
+    vfxPlayer: { playNamedVfx: () => calls.push('hit') },
+    hitUids: new Set(), shadowByUid: new Map(),
+  });
+  const pb = {
+    hits: [{ targetUniqueId: 2, damage: 0, options: ResultOption.NO_DAMAGE_ANIME }],
+    emittedHitIndices: new Set(), appliedDamageByHitIdx: new Map(),
+  };
+  stage._presentHitSegment(pb, 0, { daOn: false });
+  assert.equal(pb.emittedHitIndices.size, 0);
+  stage._presentHitSegment(pb, 0, {});
+  assert.ok(pb.emittedHitIndices.has(0));
+  assert.equal(stage.hitUids.size, 0);
+  assert.deepEqual(calls, []);
+});

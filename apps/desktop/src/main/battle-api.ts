@@ -16,7 +16,7 @@ import {
 } from '@magia/stage-live2d';
 import { getMimeType, type AssetResolver } from '@magia/web-middleware';
 import { readBattleLoopTextures } from './battle-loop-textures';
-import { readSkillEffects } from './battle-skill-effects';
+import { readArtCaption, readSkillEffects } from './battle-skill-effects';
 import { decodePng, encodeCroppedPng, type DecodedPng } from './story-sprite-atlas';
 
 export type BattleStageMode = 'sd' | 'card';
@@ -1677,11 +1677,31 @@ export function createBattleApiHandler(options: BattleApiHandlerOptions): Battle
       );
     }
 
+    if (pathname === '/_battle/api/art-caption') {
+      const id = searchParams.get('id') || '';
+      if (!/^1[123]\d{2}$/.test(id)) return jsonResp(400, { ok: false });
+      const path = 'resource/image_native/effect/quest_v2/ef_art' + id;
+      const caption = readArtCaption(
+        resolver.readNativeResource(path + '.vfxb')?.body,
+        resolver.readNativeResource(path + '.mobile.vfxt')?.body
+      );
+      return jsonResp(200, { ok: Boolean(caption), caption });
+    }
+
     if (pathname === '/_battle/api/stance-textures') {
       const stance = (id: number) => readBattleLoopTextures(resolver.readNativeResource(
         `resource/image_native/effect/quest_v2/ef_loop000${id}.mobile.vfxt`
       )?.body);
-      return jsonResp(200, { connect: stance(0), magia: stance(1), doppel: stance(2) });
+      const effects: Record<string, ReturnType<typeof readSkillEffects>> = {};
+      for (const name of ['ef_battle1000', 'ef_battle1001', 'ef_battle1002', 'ef_battle1003',
+        'ef_battle1004', 'ef_battle1005', 'ef_hit0000', 'ef_art2000', 'ef_art2001', 'ef_art2002']) {
+        const path = 'resource/image_native/effect/quest_v2/' + name;
+        effects[name] = readSkillEffects(
+          resolver.readNativeResource(path + '.vfxb')?.body,
+          resolver.readNativeResource(path + '.mobile.vfxt')?.body
+        );
+      }
+      return jsonResp(200, { connect: stance(0), magia: stance(1), doppel: stance(2), effects });
     }
 
     if (pathname === '/_battle/api/scene-armature') {

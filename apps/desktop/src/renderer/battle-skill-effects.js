@@ -133,6 +133,55 @@
   }
 
   class BattleSkillEffects {
+    static texture(level, rgb) {
+      return level && canvasTexture(level, rgb || [255, 255, 255], 'ui', false);
+    }
+
+    static async loadCaption(id) {
+      try {
+        const response = await fetch('/_battle/api/art-caption?id=' + id, { cache: 'no-store' });
+        if (!response.ok) return null;
+        const { caption } = await response.json();
+        if (!caption?.label) return null;
+        const texture = (image) => canvasTexture(image, [255, 255, 255], 'ui', false);
+        return {
+          ...caption,
+          label: texture(caption.label),
+          arrow: caption.arrow && { ...caption.arrow, texture: texture(caption.arrow.texture) },
+          flash: caption.flash && texture(caption.flash),
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    static drawCaption(ctx, light, asset, position, zoom, elapsed) {
+      const frame = elapsed * 60;
+      const opacity = asset.alpha?.length ? clamp(colorAt(asset.alpha, frame)[0]) : clamp((40 - frame) / 13);
+      const lift = asset.lift?.length ? colorAt(asset.lift, frame)[0] : 0;
+      // The 512-pixel sheet spans four local units. One effect unit on
+      // the standard board is 55 field pixels. Labels follow the camera.
+      const unit = 55 * zoom;
+      const scale = unit * 4 / 512;
+      const x = position.x, y = position.y - (1.35 + lift) * unit;
+      const stamp = (dst, image, cx, cy, size) => {
+        const w = image.width * size, h = image.height * size;
+        dst.drawImage(image, cx - w / 2, cy - h / 2, w, h);
+      };
+      if (asset.flash && frame < 20) {
+        light.save();
+        light.globalAlpha = .65 * Math.sin(Math.PI * frame / 20);
+        stamp(light, asset.flash, x, y - .25 * unit, scale);
+        light.restore();
+      }
+      ctx.save();
+      ctx.globalAlpha = opacity;
+      stamp(ctx, asset.label, x, y, scale);
+      const arrow = asset.arrow;
+      if (arrow) stamp(ctx, arrow.texture, x + unit * arrow.x, y - unit * arrow.y, 1.25 * zoom);
+      ctx.restore();
+    }
+
     constructor(banks) {
       this.banks = banks;
       this.cache = new Map();

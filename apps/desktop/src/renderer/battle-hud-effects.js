@@ -31,6 +31,7 @@
       this.light = light.getContext('2d');
       this.renderer = renderer;
       this.assets = new Map();
+      this.artCaptions = new Map();
       this.active = new Map();
       this.discLoops = new Map();
       this.digits = [];
@@ -135,6 +136,21 @@
       return (duration + delay) * 1000;
     }
 
+    loadCaption(id) {
+      if (!id || !root.BattleSkillEffects) return null;
+      if (!this.artCaptions.has(id)) {
+        if (this.artCaptions.size >= 32) this.artCaptions.delete(this.artCaptions.keys().next().value);
+        this.artCaptions.set(id, root.BattleSkillEffects.loadCaption(id));
+      }
+      return this.artCaptions.get(id);
+    }
+
+    playCaption(uid, asset) {
+      if (!asset || !this.renderer.getAvatar(uid)) return false;
+      this.active.set(Symbol(), { key: 'caption', elapsed: 0, options: { uid }, asset });
+      return true;
+    }
+
     playNumber(uid, value, prefix, kind, offsetY = 0) {
       const asset = this.assets.get('number');
       const avatar = this.renderer.getAvatar(uid);
@@ -222,6 +238,13 @@
         // Delayed Connect follows the disc cue on the same clock. Cancelling
         // the selection clears both clips, including one still waiting to start.
         fx.elapsed += dt;
+        if (fx.key === 'caption') {
+          const avatar = this.renderer.getAvatar(fx.options.uid);
+          if (!avatar || fx.elapsed >= 40 / 60) this.active.delete(channel);
+          else root.BattleSkillEffects.drawCaption(this.ctx, this.light, fx.asset,
+            this.renderer.worldToScreen(avatar.worldX, avatar.worldY), this.renderer.camera.scale, fx.elapsed);
+          continue;
+        }
         if (fx.options.pair) this._drawPair(fx.options.pair, fx.elapsed);
         const wait = Math.min(dt, fx.delay);
         fx.delay -= wait;

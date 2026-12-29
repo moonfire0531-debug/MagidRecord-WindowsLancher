@@ -142,6 +142,43 @@
     PROVOKE: 1069, DEBUFF: 1068, CONDITION_BAD: 1081,
   };
 
+  // The floating captions in quest_v2/ef_art* are separate from iconStatus.
+  // Some conditions share an icon but use different captions and arrows.
+  const ART_BUFF = {
+    1: 1100, 2: 1101, 3: 1102, 4: 1105, 5: 1107, 6: 1106, 7: 1103, 8: 1104,
+    9: 1108, 10: 1109, 11: 1110, 12: 1111,
+    21: 1119, 22: 1120, 23: 1121, 24: 1122, 25: 1123,
+  };
+  const ART_DEBUFF = {
+    1: 1200, 2: 1201, 3: 1202, 4: 1205, 5: 1207, 6: 1206, 7: 1203, 8: 1204,
+    9: 1208, 10: 1209, 13: 1211, 14: 1213, 15: 1214, 16: 1218, 17: 1217,
+    18: 1215, 19: 1216, 26: 1220,
+  };
+  const ART_CONDITION = {
+    DAMAGE_UP: 1102, DAMAGE_DOWN: 1300, CRITICAL: 1301, COUNTER: 1302, PURSUE: 1303,
+    AVOID: 1304, DEFENSE_IGNORED: 1307, SKILL_QUICK: 1308, SKILL_QUICK_WEAKED: 1308,
+    AUTO_HEAL: 1309, GUTS: 1310, PROVOKE: 1311, CHARM: 1312, STUN: 1313,
+    RESTRAINT: 1314, POISON: 1315, BURN: 1316, CURSE: 1317, FOG: 1318,
+    DARKNESS: 1319, BLINDNESS: 1320, BAN_SKILL: 1321, BAN_MAGIA: 1322, PROTECT: 1323,
+    DAMAGE_UP_BAD: 1324, SURVIVE: 1325, INVALID_HEAL_HP: 1327, INVALID_HEAL_MP: 1328,
+    C_COMBO_PLUS: 1336, MP_PLUS_BLAST: 1339, IMITATE_ATTRIBUTE: 1340,
+    NO_COST_CHARGE: 1342, BARRIER: 1345, REFLECT_DEBUFF: 1346,
+  };
+  const ART_IGNORE = {
+    AVOID: 1305, COUNTER: 1306, DAMAGE_DOWN: 1329, CRITICAL: 1335,
+    DEBUFF: 1337, PROVOKE: 1338, CONDITION_BAD: 1341,
+  };
+
+  function artCaptionId(effect) {
+    const name = effect.condition?.name;
+    if (effect.rawCode === 'IGNORE') return ART_IGNORE[name] || 0;
+    if (effect.rawCode === 'BUFF_DYING') return ({ 1: 1125, 2: 1126 })[effect.buffObject] || 0;
+    if (effect.buffObject) return ART_BUFF[effect.buffObject] || 0;
+    if (effect.debuffObject) return ART_DEBUFF[effect.debuffObject] || 0;
+    if (name === 'AUTO_HEAL' && effect.param === 1) return 1326;
+    return ART_CONDITION[name] || 0;
+  }
+
   function resolveStatusIconId(b) {
     if (!b) return 0;
     const name = b.condition?.name;
@@ -464,6 +501,7 @@
     statusIconUrl,
     statusDetails,
     resolveStatusIconId,
+    artCaptionId,
     statusIconGroups,
     getDiscTextureSpec,
     questEmblemFrame,
