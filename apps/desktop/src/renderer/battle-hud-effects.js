@@ -52,12 +52,10 @@
             for (const path of sources) {
               const asset = await this.renderer.loadSceneAsset(path);
               if (!asset?.imagesByAtlas.size) continue;
-              if (key === 'special') {
-                await Promise.all(Object.values(asset.particles || {}).map(async (p) => {
-                  const url = p.textureDataUrl || p.textureUrl;
-                  if (url) p.img = await this.renderer._loadImageCached(url);
-                }));
-              }
+              await Promise.all(Object.values(asset.particles || {}).map(async (p) => {
+                const url = p.textureDataUrl || p.textureUrl;
+                if (url) p.img = await this.renderer._loadImageCached(url);
+              }));
               this.assets.set(key, asset);
               break;
             }
@@ -76,11 +74,11 @@
       return this.ready;
     }
 
-    // Disc effects are children of the button so they dim, hide and move with
-    // the hand. Share the pose for identical discs and retain phase on redraw.
+    // Keep an anchor on each card. Share the pose for identical discs and
+    // retain phase on a redraw of the hand.
     attachDiscLoops(row) {
-      for (const canvas of row.querySelectorAll('canvas[data-disc-loop]')) {
-        const clip = canvas.dataset.discLoop;
+      for (const anchor of row.querySelectorAll('[data-disc-loop]')) {
+        const clip = anchor.dataset.discLoop;
         let group = this.discLoops.get(clip);
         if (!group) {
           const arrow = clip === 'action';
@@ -89,33 +87,48 @@
           const instance = new root.MagiaArmatureCore.ArmatureInstance(asset.armature, {
             movement: clip, onlyTrackedBones: true, loop: true, scale: arrow ? 1 : .3,
           });
-          group = { asset, instance, arrow, canvases: new Set() };
+          group = { asset, instance, arrow, anchors: new Set() };
           this.discLoops.set(clip, group);
         }
-        group.canvases.add(canvas);
+        group.anchors.add(anchor);
       }
     }
 
     tickDiscLoops(dt) {
       for (const [clip, group] of this.discLoops) {
-        let pose;
-        for (const canvas of group.canvases) {
-          if (!canvas.isConnected) {
-            group.canvases.delete(canvas);
+        let pose, field;
+        for (const anchor of group.anchors) {
+          if (!anchor.isConnected) {
+            group.anchors.delete(anchor);
             continue;
           }
           if (!pose) {
             group.instance.advance(dt);
             pose = group.instance.evaluatePose();
           }
-          const ctx = canvas.getContext('2d');
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          // connect_arrow uses ONE + ONE. A canvas inside the deck's stacking
+          // context cannot add to the field behind it. Paint it onto the field
+          // just before compositing the disc portraits.
+          if (group.arrow) {
+            if (!anchor.checkVisibility({ visibilityProperty: true })) continue;
+            field ??= this.renderer.canvas.getBoundingClientRect();
+            if (!field.width || !field.height) continue;
+            const p = anchor.getBoundingClientRect();
+            const ctx = this.renderer.ctx;
+            ctx.save();
+            ctx.translate((p.left - field.left) * 1024 / field.width, (p.top - field.top) * 576 / field.height);
+            this.renderer.drawScenePose(ctx, pose, group.asset);
+            ctx.restore();
+            continue;
+          }
+          const ctx = anchor.getContext('2d');
+          ctx.clearRect(0, 0, anchor.width, anchor.height);
           ctx.save();
-          ctx.translate(canvas.width / 2, group.arrow ? 145 : canvas.height / 2);
+          ctx.translate(anchor.width / 2, anchor.height / 2);
           this.renderer.drawScenePose(ctx, pose, group.asset);
           ctx.restore();
         }
-        if (!group.canvases.size) this.discLoops.delete(clip);
+        if (!group.anchors.size) this.discLoops.delete(clip);
       }
     }
 
@@ -257,7 +270,7 @@
             if (stay !== fx) this._draw(stay);
             else this.active.delete(channel);
           } else if (!fx.options.pair || fx.elapsed >= 2.2) this.active.delete(channel);
-        } else this._draw(fx);
+        } else this._draw(fx, dt - wait);
       }
     }
 
@@ -355,47 +368,45 @@
       ctx.restore();
     }
 
-    // This cut-in has a card placeholder between two groups of Cocos
-    // emitters. Keep emitted streaks alive after the bones stop spawning.
-    _drawSpecial(pose, asset, options, elapsed) {
-      const card = pose.drawList.find((item) => item.boneName === 'card_image');
-      const emitters = options.emitters ??= new Map();
-      const elapsedSec = Math.min(.3, Math.max(0, elapsed - (options.lastElapsed || 0)));
-      options.lastElapsed = elapsed;
-      for (const fx of emitters.values()) fx.active = false;
-      for (const slot of pose.particleSlots) {
-        const source = asset.particles?.[slot.plist];
-        if (!source?.img || !root.CocosParticleEmitter) continue;
+    // Cocos emitters live for one cue. End of a bone track stops spawning,
+    // but previously emitted particles can still finish their lifetime.
+    _updateParticles(fx, slots, dt) {
+      if (!root.CocosParticleEmitter || (!slots?.length && !fx.emitters)) return;
+      const emitters = fx.emitters ??= new Map();
+      for (const entry of emitters.values()) entry.active = false;
+      for (const slot of slots || []) {
+        const source = fx.asset.particles?.[slot.plist];
+        if (!source?.img) continue;
         const key = slot.boneName + '|' + slot.plist;
         if (!emitters.has(key)) {
-          emitters.set(key, { emitter: new root.CocosParticleEmitter(source.config, source.img) });
+          const emitter = new root.CocosParticleEmitter(source.config, source.img);
+          emitters.set(key, { emitter });
         }
         Object.assign(emitters.get(key), { slot, active: true });
       }
-      const groups = [[], []];
-      for (const fx of emitters.values()) {
-        const { emitter, active, slot } = fx;
-        emitter.syncActive(active, elapsed * 1000);
-        for (let dt = elapsedSec; dt > 0; dt -= 1 / 60) {
-          emitter.step(0, 0, Math.min(dt, 1 / 60));
+      for (const { emitter, active } of emitters.values()) {
+        emitter.syncActive(active, fx.elapsed * 1000);
+        for (let t = Math.min(.3, dt); t > 0; t -= 1 / 60) {
+          emitter.step(0, 0, Math.min(t, 1 / 60));
         }
-        groups[slot.z > (card?.z ?? 3) ? 1 : 0].push(fx);
       }
-      const drawGroup = (group) => {
-        for (const { emitter, slot } of group) {
-          const m = slot.world;
-          this.ctx.save();
-          this.ctx.transform(m.a, -m.b, -m.c, m.d, m.tx, -m.ty);
-          emitter.draw(this.ctx, slot.alpha * .36);
-          this.ctx.restore();
-        }
-      };
-      drawGroup(groups[0]);
-      if (card) this._drawSlot(card, options.card?.art, false);
-      drawGroup(groups[1]);
     }
 
-    _draw({ key, clip, instance, asset, options, elapsed }) {
+    _drawParticles(fx, lower, upper) {
+      if (!fx.emitters) return;
+      const ctx = this.ctx;
+      for (const { emitter, slot } of fx.emitters.values()) {
+        if (slot.z <= lower || slot.z > upper) continue;
+        const m = slot.world;
+        ctx.save();
+        ctx.transform(m.a, -m.b, -m.c, m.d, m.tx, -m.ty);
+        emitter.draw(ctx, slot.alpha * (fx.key === 'special' ? .36 : 1));
+        ctx.restore();
+      }
+    }
+
+    _draw(fx, dt = 0) {
+      const { key, clip, instance, asset, options, elapsed } = fx;
       const ctx = this.ctx;
       const pose = instance.evaluatePose();
       let x = options.x ?? 512;
@@ -416,8 +427,15 @@
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(fieldScale, fieldScale);
+      this._updateParticles(fx, pose.particleSlots, dt);
+      // Both kinds of cut-in place live character art between emitter bones.
+      const split = key === 'special' ? 'card_image' : key === 'cutin' ? 'chara_main' : null;
+      const card = split && pose.drawList.find((item) => item.boneName === split);
+      const cardZ = split ? (card?.z ?? (key === 'special' ? 3 : 4)) : -Infinity;
+      if (split) this._drawParticles(fx, -Infinity, cardZ);
       if (key === 'special') {
-        this._drawSpecial(pose, asset, options, elapsed);
+        if (card) this._drawSlot(card, options.card?.art, false);
+        this._drawParticles(fx, cardZ, Infinity);
         ctx.restore();
         return;
       }
@@ -458,6 +476,7 @@
         this.light.restore();
       }
       this.renderer.drawScenePose(ctx, { drawList }, asset);
+      this._drawParticles(fx, cardZ, Infinity);
 
       if (key === 'charge') {
         for (const slot of pose.drawList) {

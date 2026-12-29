@@ -4162,7 +4162,6 @@ body.battle-active #desktopBar .controls input {
 
 /* UI_DISC_ALIGNMENT_VS_POS (48,40) in upward-positive disc space. */
 .battle-odisc-vs { transform: translate(calc(-50% + 48px), calc(-50% - 40px)); }
-.battle-odisc-arrow { transform: translate(-50%, -145px); mix-blend-mode: screen; }
 
 .battle-odisc-receiver {
   transform: translate(13px, -3px);

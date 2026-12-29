@@ -3854,7 +3854,7 @@
         (skill ? `<span class="battle-odisc-range">${this._skillRange(skill, 31)}</span>` : '') +
         (unit?.helper ? sprite('support', 'ui_support_icon.png') : '') +
         (showAlignment ? this._discAlignmentMark(unit) : '') +
-        (ready ? '<canvas class="battle-odisc-arrow" data-disc-loop="action" width="88" height="160" aria-hidden="true"></canvas>' : '') +
+        (ready ? '<span class="battle-odisc-arrow" data-disc-loop="action" aria-hidden="true"></span>' : '') +
         (receiverArt ? `<span class="battle-odisc-receiver">${img('receiver-face', receiverArt)}${img('receiver-align', tex.alignIconUrl(receiver.align))}</span>` : '')
       );
     }
@@ -5479,6 +5479,33 @@
       return this._sleep(Math.min(5000, Math.max(100, duration)));
     }
 
+    async _playSkillCue(ticket, avatar, hasCaptions, seq) {
+      const name = this._t(ticket.artUnitName);
+      const duration = this._playHud('skill', 'action', { name });
+      const lead = Math.min(1000, duration);
+      if (lead) {
+        // QbAutoPlayUnitSkill shows the name one second before the cast.
+        // Both the actor and the HUD have to stop on the same pause frame.
+        await this._sleep(lead);
+        if (seq !== this.sessionSeq || !this.active) return 0;
+      } else {
+        this._showBanner('SKILL · ' + name, 'combo-ACCELE', 440);
+      }
+
+      const uid = ticket.actionResult?.actorUniqueId;
+      const unit = uid > 0 ? this._findUnitByUniqueId(uid) : null;
+      const enemy = avatar?.side === 'enemy' || unit?.side === getBattleApi().CampSide.ENEMY;
+      this._playSeSafe(BATTLE_SE_BY_INDEX[enemy ? 76 : 68]);
+      this._playUnitVoiceType(unit, 4);
+      if (avatar) {
+        this.vfxPlayer?.playNamedVfx(enemy ? 'ef_battle1002' : 'ef_battle1000',
+          avatar.worldX, -avatar.worldY - 36, 'front', avatar.align);
+      }
+      // Cast for .5s and return to the idle pose over .2s. Reactions can
+      // overlap the exit of the skill name, which runs for 151 frames.
+      return hasCaptions && lead ? 700 : duration - lead;
+    }
+
     async _playTickets(tickets, seq) {
       if (!Array.isArray(tickets) || tickets.length === 0) return;
       const api = getBattleApi();
@@ -5529,21 +5556,8 @@
         } else {
           let skillDuration = 0;
           if (ticket.ticketType === TT.SKILL && ticket.artUnitName) {
-            this._playSeSafe(actorAv && actorAv.side === 'enemy' ? BATTLE_SE_BY_INDEX[76] : BATTLE_SE_BY_INDEX[68]);
-            const actorUnit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
-            const name = this._t(ticket.artUnitName);
-            skillDuration = this._playHud('skill', 'action', { name });
-            if (!skillDuration) this._showBanner('SKILL · ' + name, 'combo-ACCELE', 440);
-            this._playUnitVoiceType(actorUnit, 4);
-            if (actorAv && this.vfxPlayer) {
-              this.vfxPlayer.playNamedVfx(
-                actorAv.side === 'player' ? 'ef_battle1000' : 'ef_battle1002',
-                actorAv.worldX,
-                -actorAv.worldY - 36,
-                'rear',
-                actorAv.align
-              );
-            }
+            skillDuration = await this._playSkillCue(ticket, actorAv, captions.length > 0, seq);
+            if (seq !== this.sessionSeq || !this.active) return;
           } else if (ticket.ticketType === TT.ATTACK_COUNTER) {
             this._spawnUnitPopup(ar.actorUniqueId, 'COUNTER!', 'tag');
           } else if (ticket.ticketType === TT.ATTACK_PURSUE) {

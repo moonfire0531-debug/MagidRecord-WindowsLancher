@@ -133,8 +133,15 @@
   }
 
   class BattleSkillEffects {
-    static texture(level, rgb) {
-      return level && canvasTexture(level, rgb || [255, 255, 255], 'ui', false);
+    static texture(level, rgb, kind = 'ui') {
+      return level && canvasTexture(level, rgb || [255, 255, 255], kind, false);
+    }
+
+    static cueOpacity(cue, frame) {
+      if (!cue || frame < cue.start || frame >= cue.start + cue.life) return 0;
+      const age = frame - cue.start;
+      if (cue.colors?.length) return clamp(colorAt(cue.colors, age)[3]);
+      return clamp((cue.life - age) / 12);
     }
 
     static async loadCaption(id) {

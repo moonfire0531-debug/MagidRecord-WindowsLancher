@@ -143,6 +143,19 @@ test('effect keys live on their own overlay, run at 30 Hz, and honor stop and fi
   assert.equal(b.events.size, 0);
 });
 
+test('a common effect uses its own start time, lifetime and opacity keys', () => {
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'battle-skill-effects.js'), 'utf8'), { window });
+  const opacity = window.BattleSkillEffects.cueOpacity;
+  const cue = { start: 4, life: 40, colors: [[0, 1, 1, 1, 0], [6, 1, 1, 1, 1], [24, 1, 1, 1, 1], [40, 1, 1, 1, 0]] };
+  assert.equal(opacity(null, 4), 0);
+  assert.equal(opacity(cue, 3), 0);
+  assert.equal(opacity(cue, 7), .5);
+  assert.equal(opacity(cue, 23), 1);
+  assert.equal(opacity(cue, 36), .5);
+  assert.equal(opacity(cue, 44), 0);
+});
+
 test('status captions keep the localized art, arrow offsets and the emitter fade', (t) => {
   const { json } = fixture(t);
   const read = (id) => json('art-caption', { id: String(id) }).caption;

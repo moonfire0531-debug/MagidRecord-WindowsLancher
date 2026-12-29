@@ -200,6 +200,63 @@ test('native loading tips preserve the selected picture or translated two-line t
   assert.match(el.innerHTML, /&lt;第一行&gt;\n第二行/);
 });
 
+test('skill name leads the cast and a replaced session cannot emit the old voice or light', async () => {
+  const { stage } = loadBattleHud();
+  const events = [];
+  const ticket = { artUnitName: 'test', actionResult: { actorUniqueId: 5 } };
+  const avatar = { side: 'player', worldX: 30, worldY: 22, align: 2 };
+  const unit = { side: require('@magia/battle-engine').CampSide.PLAYER };
+  let resume;
+  Object.assign(stage, {
+    active: true, sessionSeq: 2, _t: text => text,
+    _playHud(key, clip, options) { events.push([key, clip, options.name]); return 2517; },
+    _sleep(ms) { events.push(ms); return new Promise(resolve => { resume = resolve; }); },
+    _playSeSafe() { events.push('se'); },
+    _findUnitByUniqueId() { return unit; },
+    _playUnitVoiceType(actor) { assert.equal(actor, unit); events.push('voice'); },
+    vfxPlayer: { playNamedVfx(...args) { events.push(args); } },
+  });
+  const first = stage._playSkillCue(ticket, avatar, true, 2);
+  assert.deepEqual(events, [['skill', 'action', 'test'], 1000]);
+  resume();
+  assert.equal(await first, 700);
+  assert.deepEqual(events.slice(2), ['se', 'voice', ['ef_battle1000', 30, -58, 'front', 2]]);
+  const stale = stage._playSkillCue(ticket, avatar, true, 2);
+  stage.sessionSeq++;
+  events.length = 0;
+  resume();
+  assert.equal(await stale, 0);
+  assert.deepEqual(events, []);
+});
+
+test('HUD particles respect the portrait layer, freeze on redraw and outlive their emitting bone', () => {
+  const seen = [];
+  class Emitter {
+    constructor(config) { this.id = config.id; this.time = 0; }
+    syncActive(value) { this.active = value; }
+    step(x, y, dt) { this.time += dt; }
+    draw() { seen.push([this.id, this.active, Math.round(this.time * 60)]); }
+  }
+  const window = { CocosParticleEmitter: Emitter };
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'battle-hud-effects.js'), 'utf8'), { window });
+  const hud = Object.create(window.BattleHudEffects.prototype);
+  hud.ctx = { save() {}, transform() {}, restore() {} };
+  const fx = { key: 'cutin', elapsed: .1, asset: { particles: {
+    back: { config: { id: 'back' }, img: {} }, front: { config: { id: 'front' }, img: {} },
+  } } };
+  const slots = ['front', 'back'].map((plist, i) => ({
+    boneName: 'emit' + i, plist, world: {}, alpha: 1, z: i ? 2 : 6,
+  }));
+  hud._updateParticles(fx, slots, .1);
+  hud._updateParticles(fx, slots, 0);
+  hud._drawParticles(fx, -Infinity, 4);
+  hud._drawParticles(fx, 4, Infinity);
+  assert.deepEqual(seen, [['back', true, 6], ['front', true, 6]]);
+  hud._updateParticles(fx, [], .1);
+  hud._drawParticles(fx, 4, Infinity);
+  assert.deepEqual(seen.at(-1), ['front', false, 12]);
+});
+
 test('Charge survives selection resets, transitions to two digits and clears on release', () => {
   class Instance {
     constructor(_, options) { this.loop = options.loop; }
