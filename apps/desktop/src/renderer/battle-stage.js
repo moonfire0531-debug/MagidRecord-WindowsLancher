@@ -271,7 +271,7 @@
       this.unitArtMap = new Map(); // "cardId:charId:miniCharId:kind" -> url | null
 
       // Connect drag-and-drop state
-      this.connectDrag = null;
+      this.discGesture = null;
       this.pendingHold = null;
       this._lastAttackPlayerUid = 0;
       this.pendingTimers = new Set();
@@ -575,7 +575,7 @@
       const syncInputLayer = () => {
         const top = overlayLayers.find((layer) => !layer.classList.contains('hidden'));
         if (top) {
-          this._cancelConnectDrag();
+          this._cancelDiscGesture();
           this._cancelHold();
           this._hideTooltip();
         }
@@ -610,7 +610,7 @@
         consumed = false;
       }, true);
       el.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || e.isPrimary === false || this.connectDrag) return;
+        if (e.button !== 0 || e.isPrimary === false || this.discGesture) return;
         this._cancelHold();
         consumed = false;
         const hold = {
@@ -630,7 +630,7 @@
 
     _bindUnitDetailGesture(el, unit) {
       const inspect = () => {
-        if (!this._canChooseAction() || this.connectDrag || unit.isDead) return;
+        if (!this._canChooseAction() || this.discGesture || unit.isDead) return;
         this._playSeSafe('1002');
         this.openUnitDetail(unit.uniqueId);
       };
@@ -655,21 +655,21 @@
       window.addEventListener('pointerrawupdate', checkHoldMovement, true);
       window.addEventListener('pointermove', (e) => {
         checkHoldMovement(e);
-        if (this.connectDrag?.pointerId === e.pointerId) this._updateConnectDrag(e);
+        if (this.discGesture?.pointerId === e.pointerId) this._updateConnectDrag(e);
       }, true);
       window.addEventListener('pointerup', (e) => {
         checkHoldMovement(e);
         if (this.pendingHold?.pointerId === e.pointerId) this._cancelHold(false);
-        if (this.connectDrag?.pointerId === e.pointerId) this._finishConnectDrag(e);
+        if (this.discGesture?.pointerId === e.pointerId) this._finishDiscGesture(e);
       }, true);
       const cancelGesture = (e) => {
         if (this.pendingHold?.pointerId === e.pointerId) this._cancelHold();
-        if (this.connectDrag?.pointerId === e.pointerId) this._cancelConnectDrag();
+        if (this.discGesture?.pointerId === e.pointerId) this._cancelDiscGesture();
       };
       const cancelAll = () => {
         this.els.unitDetailOverlay?.querySelector('.battle-qus-description')?.remove();
         this._cancelHold();
-        this._cancelConnectDrag();
+        this._cancelDiscGesture();
       };
       window.addEventListener('pointercancel', cancelGesture, true);
       window.addEventListener('lostpointercapture', cancelGesture, true);
@@ -688,8 +688,8 @@
 
         if (e.key === 'Escape') {
           e.preventDefault();
-          if (this.connectDrag) {
-            this._cancelConnectDrag();
+          if (this.discGesture) {
+            this._cancelDiscGesture();
           } else if (this.unitDetailOpen) {
             this.closeUnitDetail();
           } else if (['auto', 'help', 'retire'].includes(this.subModalKind)) {
@@ -705,7 +705,7 @@
           }
           return;
         }
-        if (this.pauseModalOpen || this.unitDetailOpen || this.subModalKind || this.connectDrag || this.isSettling) return;
+        if (this.pauseModalOpen || this.unitDetailOpen || this.subModalKind || this.discGesture || this.isSettling) return;
         if (this.mode === 'mirror') return;
 
         if (e.key === 'm' || e.key === 'M') {
@@ -1315,7 +1315,7 @@
 
     setStageMode(mode, persist = true) {
       const next = mode === 'card' ? 'card' : 'sd';
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       this.stageMode = next;
       this.diagnostics.stageMode = next;
       if (persist && root.MagiaDesktop && typeof root.MagiaDesktop.setBattleStageConfig === 'function') {
@@ -1375,7 +1375,7 @@
     setDeckMode(mode) {
       const next = mode === 'magia' || mode === 'skill' ? mode : 'deck';
       if (next !== 'deck' && !this._canChooseAction()) return;
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       this.deckMode = next;
       this.skillDrawerOpen = next === 'skill';
       this._syncDeckModeUi();
@@ -2165,7 +2165,7 @@
       const from = field.getAvatarScreenPoint(actorAv.id, 'point_mid');
       const to = field.getAvatarScreenPoint(recvAv.id, 'point_mid');
       this._playSeSafe(BATTLE_SE_BY_INDEX[69]);
-      if (actorAv.side === 'player') field.selectedActorPosSet = new Set([actorAv.pos, recvAv.pos]);
+      if (actorAv.side === 'player') field.connectPairPosSet = new Set([actorAv.pos, recvAv.pos]);
       const caption = this._playHud('connect', 'ef_qb_connect_03', {
         channel: 'connect-title', delay: .5,
         pair: [this._cutinCard(donorUnit, true), this._cutinCard(recvUnit)],
@@ -2189,7 +2189,7 @@
 
       await this._sleep(3200);
       if (seq !== this.sessionSeq || !this.active) return;
-      field.selectedActorPosSet.clear();
+      field.connectPairPosSet.clear();
       field.playClip(actorAv.id, 'activate', { loop: false });
       this.vfxPlayer?.playNamedVfx('ef_battle1001', actorAv.worldX, -actorAv.worldY - 40, 'front', actorAv.align);
       await this._sleep(1000);
@@ -2255,7 +2255,7 @@
       if (!this.engine || this.turnView || unit.side !== getBattleApi().CampSide.PLAYER) return null;
       // A full Connect gauge only enables dragging. Poses depend on queued
       // actions: the receiver attacks and the donor channels the skill.
-      const drag = this.connectDrag;
+      const drag = this.discGesture;
       let stance = drag?.hoveredPos != null && drag.owner === unit ? 'connect' : null;
       if (drag?.hoveredPos === unit.pos) stance = 'attack';
       const hand = this.engine.getHand();
@@ -3500,7 +3500,7 @@
       this.activeTicketPlayback = null;
       this.activeSkillDirector = null;
       this.lastVoiceNumByUid.clear();
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       this._cancelHold();
       this.hudEffects?.clear(true);
       this.hudEffects?.discLoops.clear();
@@ -3914,7 +3914,7 @@
       this._markPlayedCommands();
       el.querySelectorAll('.battle-sq-disc').forEach((btn) => {
         btn.addEventListener('click', () => {
-          if (!this._canChooseAction() || this.connectDrag) return;
+          if (!this._canChooseAction() || this.discGesture) return;
           if (this.engine.cancelDisc(Number(btn.dataset.selIdx))) {
             this._playSeSafe('1003');
             this.hudEffects?.clear();
@@ -4072,33 +4072,7 @@
       hudLayer.innerHTML = '';
 
       const lockedPos = this.turnView ? null : this.engine.getLockedTargetPos();
-      const selected = this.turnView ? [] : this.engine.getSelectedCommands();
-      const hand = this.turnView?.state.hand || this.engine.getHand();
-      const activePlayerPosSet = new Set();
-      for (const cmd of selected) {
-        if (cmd.kind === 'DISC') {
-          if (cmd.connectReceiverPos !== undefined) {
-            activePlayerPosSet.add(cmd.connectReceiverPos);
-          } else {
-            const d = hand.find((x) => x.discId === cmd.discId);
-            if (d) {
-              const owner = this.engine.model.playerCamp.getUnitById(d.ownerUniqueId);
-              if (owner) activePlayerPosSet.add(owner.pos);
-            }
-          }
-        } else if (cmd.kind === 'MAGIA' || cmd.kind === 'DOPPEL') {
-          activePlayerPosSet.add(cmd.casterPos);
-        }
-      }
-      if (this.actingUid && !this.turnView) {
-        const actor = this.engine.model.playerCamp.getUnitById(this.actingUid);
-        if (actor) activePlayerPosSet.add(actor.pos);
-      }
-
-      if (this.armatureRenderer) {
-        this.armatureRenderer.lockedTargetPos = lockedPos;
-        this.armatureRenderer.selectedActorPosSet = activePlayerPosSet;
-      }
+      if (this.armatureRenderer) this.armatureRenderer.lockedTargetPos = lockedPos;
 
       let livingEnemy = 0;
       let livingPlayer = 0;
@@ -4242,7 +4216,7 @@
           }
 
           const onUnitClick = (event) => {
-            if (!this._canChooseAction() || this.connectDrag || snap.isDead) return;
+            if (!this._canChooseAction() || this.discGesture || snap.isDead) return;
             this._playSeSafe('1002');
             if (side === 'enemy') {
               const cell = event.target.closest('[data-hit-pos]');
@@ -4510,7 +4484,7 @@
 
       this._bindUnitDetailGesture(card, unit);
       card.addEventListener('click', () => {
-        if (!this._canChooseAction() || this.connectDrag || snap.isDead) return;
+        if (!this._canChooseAction() || this.discGesture || snap.isDead) return;
         if (opts.side === 'enemy') {
           this.engine.setLockedTarget(unit.pos);
           this._playSeSafe('1002');
@@ -4574,7 +4548,7 @@
         const skillObj = canDoppel ? u.doppelSkill : u.magiaSkill;
         const skillName = this._t((skillObj && skillObj.name) || (canDoppel ? '魔女化身' : 'Magia'));
         const onSelectMagia = () => {
-          if (!this._canChooseAction() || this.connectDrag) return;
+          if (!this._canChooseAction() || this.discGesture) return;
           if (isSelected) {
             const idx = selected.findIndex(
               (c) => (c.kind === 'MAGIA' || c.kind === 'DOPPEL') && c.casterPos === u.pos
@@ -4630,7 +4604,7 @@
     _renderDiscHand() {
       const row = this.els.discRow;
       if (!row || !this.engine) return;
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       const tex = getUiTex();
       row.innerHTML = '';
 
@@ -4728,25 +4702,28 @@
 
         // Capture on the original card so leaving the stage cannot strand a drag.
         // Only suppress the click generated by this pointer, never the next disc.
-        let dragged = false;
+        let consumeClick = false;
         card.addEventListener('pointerdown', (e) => {
-          if (e.button !== 0 || e.isPrimary === false || this.connectDrag) return;
-          dragged = false;
-          if (!this._canChooseAction() || selIdx >= 0 || !canStartConnectDrag) return;
+          if (e.button !== 0 || e.isPrimary === false || this.discGesture) return;
+          consumeClick = false;
+          if (!this._canChooseAction() || selIdx >= 0) return;
+          // Releasing a normal disc over the field still selects it. Only a
+          // Connect-ready disc can turn that pointer sequence into a transfer.
+          if (e.isTrusted) card.setPointerCapture(e.pointerId);
           const r = this.rootEl.getBoundingClientRect();
           this._hideTooltip();
-          this.connectDrag = {
-            disc, owner, card, pointerId: e.pointerId,
+          this.discGesture = {
+            disc, owner, card, canStartConnectDrag, pointerId: e.pointerId,
             startX: (e.clientX - r.left) * 1024 / r.width,
             startY: (e.clientY - r.top) * 576 / r.height,
             moved: false, hoveredPos: null,
-            suppressClick: () => { dragged = true; },
+            suppressClick: () => { consumeClick = true; },
           };
-          if (e.isTrusted) card.setPointerCapture(e.pointerId);
         });
 
-        card.addEventListener('click', () => {
-          if (!dragged && !this.connectDrag) this.selectDiscById(disc.discId);
+        card.addEventListener('click', (event) => {
+          if ((!consumeClick || event.detail === 0) && !this.discGesture) this.selectDiscById(disc.discId);
+          consumeClick = false;
         });
 
         row.appendChild(card);
@@ -4805,8 +4782,8 @@
     }
 
     _updateConnectDrag(e) {
-      const drag = this.connectDrag;
-      if (!drag || !this.engine) return;
+      const drag = this.discGesture;
+      if (!drag?.canStartConnectDrag || !this.engine) return;
       const stage = this.rootEl.getBoundingClientRect();
       const x = (e.clientX - stage.left) * 1024 / stage.width;
       const y = (e.clientY - stage.top) * 576 / stage.height;
@@ -4840,7 +4817,6 @@
         drag.hoveredPos = hoveredPos;
         if (this.armatureRenderer) {
           this.armatureRenderer.connectHoverPos = hoveredPos;
-          this.armatureRenderer.connectDonorPos = drag.owner.pos;
           this._restoreAvatarIdle(drag.owner.uniqueId);
           for (const pos of [previous, hoveredPos]) {
             if (pos != null) this._restoreAvatarIdle(this.engine.model.playerCamp.getUnitByPos(pos).uniqueId);
@@ -4849,10 +4825,10 @@
       }
     }
 
-    _cancelConnectDrag() {
-      const drag = this.connectDrag;
+    _cancelDiscGesture() {
+      const drag = this.discGesture;
       if (!drag) return;
-      this.connectDrag = null;
+      this.discGesture = null;
       drag.suppressClick();
       if (drag.card.hasPointerCapture(drag.pointerId)) drag.card.releasePointerCapture(drag.pointerId);
       drag.preview?.remove();
@@ -4863,7 +4839,6 @@
       if (this.armatureRenderer) {
         this.armatureRenderer.connectEligiblePosSet.clear();
         this.armatureRenderer.connectHoverPos = null;
-        this.armatureRenderer.connectDonorPos = null;
         if (this.engine && drag.hoveredPos != null) {
           this._restoreAvatarIdle(drag.owner.uniqueId);
           const receiver = this.engine.model.playerCamp.getUnitByPos(drag.hoveredPos);
@@ -4872,15 +4847,23 @@
       }
     }
 
-    _finishConnectDrag(e) {
-      const drag = this.connectDrag;
+    _finishDiscGesture(e) {
+      const drag = this.discGesture;
       if (!drag) return;
       this._updateConnectDrag(e);
       if (!drag.moved) {
-        this.connectDrag = null;
-        return; // let a normal click choose the donor's own action
+        this.discGesture = null;
+        drag.suppressClick();
+        // Chromium can deliver the subsequent click to the common ancestor
+        // of the card and the release point. Resolve the original press here.
+        const bounds = this.rootEl.getBoundingClientRect();
+        if (e.clientX >= bounds.left && e.clientX < bounds.right &&
+            e.clientY >= bounds.top && e.clientY < bounds.bottom) {
+          this.selectDiscById(drag.disc.discId);
+        }
+        return;
       }
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       if (drag.hoveredPos === null || !this._canChooseAction()) return;
       const targetUnit = this.engine.model.playerCamp.getUnitByPos(drag.hoveredPos);
       if (!targetUnit?.isEnabledArt() || targetUnit.isDead || !drag.owner.canConnect()) return;
@@ -4907,7 +4890,7 @@
     // =========================================================================
 
     selectDiscByIndex(handIndex) {
-      if (!this._canChooseAction() || this.deckMode !== 'deck' || this.connectDrag) return false;
+      if (!this._canChooseAction() || this.deckMode !== 'deck' || this.discGesture) return false;
       const hand = this.engine.getHand();
       const disc = hand[handIndex];
       if (!disc) return false;
@@ -4915,7 +4898,7 @@
     }
 
     selectDiscById(discId) {
-      if (!this._canChooseAction() || this.deckMode !== 'deck' || this.connectDrag) return false;
+      if (!this._canChooseAction() || this.deckMode !== 'deck' || this.discGesture) return false;
       const selected = this.engine.getSelectedCommands();
       const existingIdx = selected.findIndex((c) => c.kind === 'DISC' && c.discId === discId);
       if (existingIdx >= 0) {
@@ -4940,7 +4923,7 @@
     }
 
     cancelLastDisc() {
-      if (this.connectDrag) { this._cancelConnectDrag(); return true; }
+      if (this.discGesture) { this._cancelDiscGesture(); return true; }
       if (!this._canChooseAction()) return false;
       if (this.engine.cancelDisc()) {
         this._playSeSafe('1003');
@@ -4995,7 +4978,7 @@
 
     openSkillDrawer(focusPos) {
       if (!this._canChooseAction()) return;
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       this.deckMode = 'skill';
       this.skillDrawerOpen = true;
       this._syncDeckModeUi();
@@ -5231,7 +5214,7 @@
 
     setAuto(enabled) {
       if (enabled && !this._autoAllowed()) return;
-      if (enabled) this._cancelConnectDrag();
+      if (enabled) this._cancelDiscGesture();
       this.autoEnabled = Boolean(enabled);
       this.diagnostics.autoEnabled = this.autoEnabled;
       this._syncAutoControls();
@@ -5280,11 +5263,12 @@
 
     _beginPlayback(view, keepSkillsOpen = false) {
       this._cancelHold();
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       this.turnView = view;
       if (this.armatureRenderer) {
         this.armatureRenderer.lockedTargetPos = null;
-        this.armatureRenderer.selectedActorPosSet.clear();
+        this.armatureRenderer.attackMarkerPos = null;
+        this.armatureRenderer.connectPairPosSet.clear();
       }
       if (keepSkillsOpen) this.rootEl.classList.add('is-casting-skill');
       else this.closeSkillDrawer();
@@ -5636,7 +5620,7 @@
               const field = this.armatureRenderer;
               field.focusAttack(actorAv.side, actorAv.worldX + (friendly ? 60 : -60),
                 actorAv.worldY + 50, new Set(), actorAv, .2);
-              if (friendly) field.selectedActorPosSet = new Set([actorAv.pos]);
+              if (friendly) field.attackMarkerPos = actorAv.pos;
               await this._playAttackClip(actorAv, inClip, 210);
               if (seq !== this.sessionSeq) return;
 
@@ -5662,7 +5646,7 @@
                 const pattern = isBlastH ? 'h' : isBlastV ? 'v' : isBlastS ? 's' : isBlastB ? 'b' : 'unit';
                 const pos = ar?.targetPos ?? hits[0]?.targetPos ?? 5;
                 const shot = root.MagiaArmatureCore.getAttackCameraTarget(side, pos, pattern);
-                field.selectedActorPosSet.clear();
+                field.attackMarkerPos = null;
                 field.focusAttack(side, shot.x, shot.y, subjects, melee ? actorAv : null, 0);
               }
               await this._playAttackClip(actorAv, outClip, 420);
@@ -6046,7 +6030,7 @@
     // =========================================================================
 
     _showUnitTooltip(unit, snap, e) {
-      if (this.connectDrag || !this._canChooseAction()) return;
+      if (this.discGesture || !this._canChooseAction()) return;
       const tip = this.els.tooltip;
       if (!tip) return;
       const align = ALIGN_META[snap.align] || ALIGN_META[0];
@@ -6131,7 +6115,7 @@
     openPauseModal() {
       if (!this.engine) return;
       const tex = getUiTex();
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       this._hideTooltip();
       this.pauseModalOpen = true;
       this.subModalKind = 'pause';
@@ -6377,7 +6361,7 @@
       const target = (initialUid != null && this._findUnitByUniqueId(initialUid)) ||
         allies.find((u) => !u.isDead) || allies[0];
       if (!target) return;
-      this._cancelConnectDrag();
+      this._cancelDiscGesture();
       this._hideTooltip();
       this.unitDetailOpen = true;
       this.unitDetailUid = target.uniqueId;

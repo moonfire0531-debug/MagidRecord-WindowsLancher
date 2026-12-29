@@ -50,25 +50,18 @@
       this.fieldEffects = null;
       this.bgScrollX = 0;
       this.bgScrollTween = null;
-      this.effectFrame = 0;
       // Official `magicsqbase.png` formation floor decal & `unit_marker0.plist` (red/blue/green reticles)
       this.magicSqImg = null;
       this.magicSqCells = new Map();
-      this.markerImgs = {
-        blueRing: null,
-        blueGlow: null,
-        redRing: null,
-        redGlow: null,
-        greenRing: null,
-        greenGlow: null,
-      };
+      this.markerAsset = null;
+      this.groundMarkers = new Map();
       this._magicSqRequested = false;
       // Interactive ground marker sets driven by BattleStage
       this.connectEligiblePosSet = new Set();
       this.connectHoverPos = null;
-      this.connectDonorPos = null;
+      this.connectPairPosSet = new Set();
+      this.attackMarkerPos = null;
       this.attackView = null;
-      this.selectedActorPosSet = new Set();
       // Active avatars on the field keyed by avatarId (string)
       this.avatars = new Map();
       // Ephemeral sub-effects spawned by `playUnit` / `playField`
@@ -149,19 +142,9 @@
           if (img) this.magicSqCells.set(pos, img);
         });
       }
-      const markerMap = [
-        ['blueRing', 'ef_battle_mark00.png'],
-        ['blueGlow', 'ef_battle_mark02.png'],
-        ['redRing', 'ef_battle_mark01.png'],
-        ['redGlow', 'ef_battle_mark03.png'],
-        ['greenRing', 'ef_battle_mark04.png'],
-        ['greenGlow', 'ef_battle_mark05.png'],
-      ];
-      for (const [prop, frame] of markerMap) {
-        void this._loadImageCached(`/_battle/api/ui-sprite?frame=${frame}`).then((img) => {
-          if (img) this.markerImgs[prop] = img;
-        });
-      }
+      void this.loadSceneAsset('package/quest/avatar/unit_marker.ExportJson').then((asset) => {
+        this.markerAsset = asset;
+      });
     }
 
     /**
@@ -210,13 +193,6 @@
       this.fieldEffects = null;
       this.bgScrollX = 0;
       this.bgScrollTween = null;
-      this.effectFrame = 0;
-      this.lockedTargetPos = null;
-      this.connectEligiblePosSet.clear();
-      this.connectHoverPos = null;
-      this.connectDonorPos = null;
-      this.attackView = null;
-      this.selectedActorPosSet.clear();
       this.clearAvatars();
     }
 
@@ -602,6 +578,12 @@
 
     clearAvatars() {
       this.avatars.clear();
+      this.groundMarkers.clear();
+      this.lockedTargetPos = null;
+      this.attackMarkerPos = null;
+      this.connectPairPosSet.clear();
+      this.connectEligiblePosSet.clear();
+      this.connectHoverPos = null;
       this.formationAlpha = 1;
       this.subEffects.length = 0;
       this.clearSkillOverlays();
@@ -835,7 +817,7 @@
       if (!Number.isFinite(dtSec) || dtSec <= 0) return;
       const core = root.MagiaArmatureCore;
 
-      this.effectFrame += dtSec * 60;
+      if (this.markerAsset && !this.frozenField) this._updateGroundMarkers(dtSec);
       if (this.fieldEffects) {
         for (const clip of this.fieldEffects.clips.values()) clip.instance.advance(dtSec);
       }
@@ -1259,35 +1241,60 @@
       ctx.restore();
     }
 
-    _drawGroundMarker(ctx, worldX, worldY, ringImg, glowImg, radius, pulseAmp, rotSpeed, fallbackColor) {
-      const pulse = 1.0 + Math.sin(this.effectFrame * 0.12) * pulseAmp;
-      const angle = this.effectFrame * rotSpeed;
-      ctx.save();
-      ctx.translate(worldX, -worldY);
-      ctx.scale(1, 0.42);
-      if (glowImg && glowImg.naturalWidth > 0) {
+    // The field owns one marker per square. Keep the same instance through
+    // HUD rebuilds, and only restart a clip when that square changes roles.
+    _showGroundMarker(side, pos, type, variant) {
+      const key = side + ':' + pos;
+      const movement = type + '_marker_0' + variant;
+      let marker = this.groundMarkers.get(key);
+      if (!marker) {
+        const instance = new root.MagiaArmatureCore.ArmatureInstance(this.markerAsset.armature, {
+          movement, loop: true, onlyTrackedBones: true,
+        });
+        marker = { side, pos, instance };
+        this.groundMarkers.set(key, marker);
+      } else if (marker.instance.movementName !== movement) {
+        marker.instance.play(movement, { loop: true });
+      }
+      marker.type = type;
+      marker.active = true;
+    }
+
+    _updateGroundMarkers(dtSec) {
+      for (const marker of this.groundMarkers.values()) marker.active = false;
+      if (this.lockedTargetPos != null) this._showGroundMarker('enemy', this.lockedTargetPos, 'enemy', 1);
+      if (this.attackMarkerPos != null) this._showGroundMarker('player', this.attackMarkerPos, 'player', 1);
+      for (const pos of this.connectEligiblePosSet) {
+        this._showGroundMarker('player', pos, 'connect', this.connectHoverPos === pos ? 1 : 2);
+      }
+      for (const pos of this.connectPairPosSet) this._showGroundMarker('player', pos, 'connect', 1);
+
+      for (const [key, marker] of this.groundMarkers) {
+        const { instance, type } = marker;
+        if (!marker.active) {
+          // Retarget immediately. Connect and attack have an authored exit.
+          if (type === 'enemy') {
+            this.groundMarkers.delete(key);
+            continue;
+          }
+          instance.play(type + '_marker_03', { loop: false, reset: false });
+        }
+        instance.advance(dtSec);
+        if (instance.finished) this.groundMarkers.delete(key);
+      }
+    }
+
+    _drawGroundMarkers(ctx, core) {
+      for (const { side, pos, instance } of this.groundMarkers.values()) {
+        if (this.attackView && side !== this.attackView.side) continue;
+        const gp = core.getGridWorldPos(side, pos);
         ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.72 + Math.sin(this.effectFrame * 0.14) * 0.18;
-        const gSize = radius * 1.95 * pulse;
-        ctx.drawImage(glowImg, -gSize / 2, -gSize / 2, gSize, gSize);
+        ctx.translate(gp.worldX, -gp.worldY);
+        // QbFieldManager::createAvatarMaker uses the same scale for all colors.
+        ctx.scale(.52, .18);
+        this._drawPoseSprites(ctx, instance.evaluatePose(), this.markerAsset.imagesByAtlas);
         ctx.restore();
       }
-      if (ringImg && ringImg.naturalWidth > 0) {
-        ctx.save();
-        ctx.rotate(angle);
-        ctx.globalAlpha = 0.96;
-        const rSize = radius * 2.15 * pulse;
-        ctx.drawImage(ringImg, -rSize / 2, -rSize / 2, rSize, rSize);
-        ctx.restore();
-      } else {
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * pulse, 0, Math.PI * 2);
-        ctx.strokeStyle = fallbackColor;
-        ctx.lineWidth = 4;
-        ctx.stroke();
-      }
-      ctx.restore();
     }
 
     _drawParallelogramGridPads(ctx, core) {
@@ -1323,56 +1330,7 @@
         }
       }
 
-      // Enemy locked target: official rotating pink-red reticle (`ef_battle_mark01` + `03`)
-      if (this.lockedTargetPos !== null && this.lockedTargetPos >= 1 && this.lockedTargetPos <= 9) {
-        const gp = core.getGridWorldPos('enemy', this.lockedTargetPos);
-        this._drawGroundMarker(
-          ctx,
-          gp.worldX,
-          gp.worldY,
-          this.markerImgs.redRing,
-          this.markerImgs.redGlow,
-          74,
-          0.05,
-          0.025,
-          'rgba(255, 88, 138, 0.95)'
-        );
-      }
-
-      // Connect drag eligible living allies: official bright green magic circles (`ef_battle_mark04` + `05`)
-      if (this.connectEligiblePosSet && this.connectEligiblePosSet.size > 0) {
-        for (const pos of this.connectEligiblePosSet) {
-          const gp = core.getGridWorldPos('player', pos);
-          const isHover = this.connectHoverPos === pos;
-          this._drawGroundMarker(
-            ctx,
-            gp.worldX,
-            gp.worldY,
-            this.markerImgs.greenRing,
-            this.markerImgs.greenGlow,
-            isHover ? 84 : 72,
-            isHover ? 0.08 : 0.04,
-            isHover ? 0.045 : 0.022,
-            'rgba(96, 255, 136, 0.95)'
-          );
-        }
-      } else if (this.selectedActorPosSet && this.selectedActorPosSet.size > 0) {
-        // Acting / selected allies: official blue rotating magic circle (`ef_battle_mark00` + `02`)
-        for (const pos of this.selectedActorPosSet) {
-          const gp = core.getGridWorldPos('player', pos);
-          this._drawGroundMarker(
-            ctx,
-            gp.worldX,
-            gp.worldY,
-            this.markerImgs.blueRing,
-            this.markerImgs.blueGlow,
-            56,
-            0.035,
-            -0.02,
-            'rgba(104, 186, 255, 0.92)'
-          );
-        }
-      }
+      this._drawGroundMarkers(ctx, core);
 
       // Fallback faint grid pads only if `magicsqbase.png` failed to load
       if (!this.magicSqImg) {

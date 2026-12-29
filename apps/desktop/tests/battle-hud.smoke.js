@@ -36,7 +36,15 @@
   for (const scene of ['command', 'skill', 'combo', 'mp', 'battle', 'alignment', 'arrow', 'cutin', 'connect', 'charge']) {
     check(bs.hudEffects.assets.has(scene), 'unavailable scene ' + scene);
   }
-  click('#battleDiscRow [data-disc-idx="0"]');
+  check(bs.armatureRenderer.markerAsset?.armature.movements.has('connect_marker_03'), 'missing grid markers');
+  const enemy = query('.battle-sd-unit-hud.side-enemy .battle-sd-hitbox');
+  press(discs[0], 'pointerdown');
+  press(discs[0], 'pointercancel');
+  press(enemy, 'pointerup');
+  check(!bs.discGesture && !bs.getDiagnostics().selectedCount, 'cancelled disc was selected');
+  press(discs[0], 'pointerdown');
+  press(enemy, 'pointerup');
+  check(bs.getDiagnostics().selectedCount === 1 && !bs.discGesture, 'normal disc release over the field');
   check(bs.hudEffects.active.get('command')?.clip.endsWith('1'), 'missing first disc bonus');
   click('#battleDiscRow [data-disc-idx="1"]');
   check(bs.hudEffects.active.get('command')?.clip.endsWith('2'), 'missing second disc bonus');

@@ -49,10 +49,10 @@ test('Connect swaps the acting pose only on a valid hover or a queued transfer',
     getSelectedCommands: () => queue,
   };
   assert.equal(stage._queuedStance(donor), null, 'full CP alone must not start chanting');
-  stage.connectDrag = { owner: donor, hoveredPos: 3 };
+  stage.discGesture = { owner: donor, hoveredPos: 3 };
   assert.equal(stage._queuedStance(donor), 'connect');
   assert.equal(stage._queuedStance(receiver), 'attack');
-  stage.connectDrag = null;
+  stage.discGesture = null;
   assert.equal(stage._queuedStance(donor), null);
   queue.push({ kind: 'DISC', discId: 3, connectDonorPos: 5, connectReceiverPos: 3 });
   assert.equal(stage._queuedStance(donor), 'connect');
@@ -132,6 +132,60 @@ test('a slow background from a previous battle cannot replace the current field 
   assert.equal(renderer.bgLayers.near, image);
   assert.equal(renderer.lockedTargetPos, null);
   assert.equal(renderer.bgScrollX, 0);
+});
+
+test('ground markers reuse their timeline, switch on hover and clear across waves', () => {
+  const core = require('@magia/stage-live2d');
+  const window = { MagiaArmatureCore: core };
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'armature-renderer.js'), 'utf8'), {
+    window, document: { createElement: () => ({ getContext: () => null }) },
+  });
+  const renderer = new window.BattleArmatureRenderer({
+    showGridPads: false, vfxPlayer: { clear() {}, update() {} },
+  });
+  const movements = ['enemy_marker_01', 'connect_marker_02', 'connect_marker_01',
+    'connect_marker_03', 'player_marker_01', 'player_marker_03'];
+  renderer.markerAsset = { armature: core.parseExportJsonArmature({
+    armature_data: [{ name: 'marker', bone_data: [{ name: 'root', display_data: [] }] }],
+    animation_data: [{ mov_data: movements.map(name => ({ name, dr: 60, sc: 1, mov_bone_data: [] })) }],
+  }, {}) };
+  const markers = renderer.groundMarkers;
+  const clip = (key) => markers.get(key)?.instance;
+  renderer.lockedTargetPos = 2;
+  renderer.connectEligiblePosSet.add(3);
+  renderer.update(.1);
+  const candidate = clip('player:3');
+  assert.equal(clip('enemy:2').movementName, 'enemy_marker_01');
+  assert.equal(candidate.movementName, 'connect_marker_02');
+  renderer.update(0);
+  assert.equal(candidate.elapsedFrames, 6);
+  renderer.update(.1);
+  assert.equal(candidate.elapsedFrames, 12);
+  renderer.connectHoverPos = 3;
+  renderer.lockedTargetPos = 7;
+  renderer.update(.1);
+  assert.equal(clip('enemy:2'), undefined);
+  assert.equal(clip('enemy:7').movementName, 'enemy_marker_01');
+  assert.equal(clip('player:3'), candidate);
+  assert.equal(candidate.movementName, 'connect_marker_01');
+  assert.equal(candidate.elapsedFrames, 6);
+  renderer.connectEligiblePosSet.clear();
+  renderer.update(.1);
+  assert.equal(candidate.movementName, 'connect_marker_03');
+  renderer.update(.5);
+  renderer.update(.5);
+  assert.equal(markers.size, 1);
+  renderer.connectPairPosSet.add(3).add(5);
+  renderer.update(.1);
+  assert.equal(clip('player:3').movementName, 'connect_marker_01');
+  assert.equal(clip('player:5').movementName, 'connect_marker_01');
+  renderer.connectPairPosSet.clear();
+  renderer.attackMarkerPos = 5;
+  renderer.update(.1);
+  assert.equal(clip('player:5').movementName, 'player_marker_01');
+  renderer.clearAvatars();
+  renderer.update(.1);
+  assert.equal(markers.size, 0);
 });
 
 test('native loading tips preserve the selected picture or translated two-line text', () => {
