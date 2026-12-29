@@ -1432,7 +1432,7 @@
         if (u.isDead) continue;
         const actives = u.getActiveMemorias();
         for (let i = 0; i < actives.length; i++) {
-          if (u.canCastActiveSkill(i)) return true;
+          if (this.engine.canCastActiveSkill(u.pos, i)) return true;
         }
       }
       return false;
@@ -1470,6 +1470,8 @@
               ? 'magia_b.png'
               : 'magia_disable.png';
         this.els.magiaOrbImg.src = tex.uiSpriteUrl(frame);
+        if (isSd) this.hudEffects?.setOrb(this.els.magiaOrbBtn, 'magiaButton',
+          mode === 'magia' ? 'return' : anyMagia ? 'active' : 'disable');
       }
       if (this.els.skillDrawerBtn && this.els.skillOrbImg) {
         const hideSkillOrb = isSd && mode === 'magia';
@@ -1483,6 +1485,8 @@
               ? 'skill_b02.png'
               : 'skill_b01.png';
         this.els.skillOrbImg.src = tex.uiSpriteUrl(frame);
+        if (isSd) this.hudEffects?.setOrb(this.els.skillDrawerBtn, 'skillButton',
+          mode === 'skill' ? 'return' : anySkill ? 'active' : 'stay');
       }
     }
 
@@ -3515,7 +3519,6 @@
       this._cancelDiscGesture();
       this._cancelHold();
       this.hudEffects?.clear(true);
-      this.hudEffects?.discLoops.clear();
       this.turnView = null;
       this._lastAttackPlayerUid = 0;
       this._hideTooltip();
@@ -5039,12 +5042,16 @@
                 '</div>'
               );
             }
+            // Cooldown greys out an icon. A ready cleanse with no valid
+            // target keeps its colour but does not pulse or allow activation.
             const canCast = u.canCastActiveSkill(idx);
+            const playable = canCast && this.engine.canCastActiveSkill(u.pos, idx);
             const cd = Math.max(0, Number(sk.cooldown) || 0);
             return (
               `<button type="button" class="battle-skill-slot ${canCast ? 'is-ready' : 'is-cd'} ${extraCls || ''}" ` +
               `data-pos="${u.pos}" data-skill-idx="${idx}" title="${escapeHtml(this._t(sk.name || '主动技能'))}">` +
               `  <img class="battle-skill-slot-img" src="${tex.skillIconUrl(sk.icon)}" alt="" draggable="false" />` +
+              (playable ? '<canvas class="battle-skill-pulse" data-disc-loop="skill_action_loop" width="104" height="104" aria-hidden="true"></canvas>' : '') +
               (!canCast && cd > 0
                 ? `  <div class="battle-skill-cd-badge">${tex.renderSpriteDigitsHtml(cd, 'ui_skill_nm', 18)}</div>`
                 : '') +
@@ -5079,6 +5086,7 @@
           strip.appendChild(card);
         }
         body.appendChild(strip);
+        this.hudEffects?.attachDiscLoops(strip);
         return;
       }
 

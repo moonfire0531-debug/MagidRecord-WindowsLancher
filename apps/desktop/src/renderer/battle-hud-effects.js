@@ -17,6 +17,9 @@
     mp: 'ef_qb_mpup',
     alignment: 'z_mark',
     arrow: 'connect_arrow',
+    magiaButton: 'ui_button_magia',
+    skillButton: 'ui_button_disk',
+    skillIcon: 'ui_skill_ct',
   };
 
   class BattleHudEffects {
@@ -34,6 +37,7 @@
       this.artCaptions = new Map();
       this.active = new Map();
       this.discLoops = new Map();
+      this.orbs = new Map();
       this.digits = [];
       this.chargeDigits = [];
       this.comboPortraits = new WeakMap();
@@ -50,8 +54,21 @@
             const sources = key === 'command' ? [packaged, localized]
               : ['combo', 'skill'].includes(key) ? [localized, packaged] : [packaged];
             for (const path of sources) {
-              const asset = await this.renderer.loadSceneAsset(path);
+              let asset = await this.renderer.loadSceneAsset(path);
               if (!asset?.imagesByAtlas.size) continue;
+              if (key === 'magiaButton') {
+                // Android resolves this name through the shared HUD atlas.
+                // Its DISK rim is gold, unlike the silver export preview.
+                const name = 'magia_b_back.png';
+                const image = await this.renderer._loadImageCached(root.MagiaBattleUiTextures.uiSpriteUrl(name));
+                const frames = new Map(asset.armature.frames);
+                const frame = frames.get(name)?.frame;
+                if (image && frame && image.naturalWidth === frame.w && image.naturalHeight === frame.h) {
+                  frames.set(name, { atlasKey: name, frame: { ...frame, x: 0, y: 0 } });
+                  const imagesByAtlas = new Map(asset.imagesByAtlas).set(name, image);
+                  asset = { ...asset, imagesByAtlas, armature: { ...asset.armature, frames } };
+                }
+              }
               await Promise.all(Object.values(asset.particles || {}).map(async (p) => {
                 const url = p.textureDataUrl || p.textureUrl;
                 if (url) p.img = await this.renderer._loadImageCached(url);
@@ -74,6 +91,44 @@
       return this.ready;
     }
 
+    // The buttons remain DOM hit targets. Only their visible layers come
+    // from the armatures, including the short flip into and out of DISK.
+    setOrb(button, key, state) {
+      const asset = this.assets.get(key);
+      if (!asset?.armature.movements.has(state)) return;
+      let orb = this.orbs.get(button);
+      if (orb?.state === state) return;
+      if (!orb) {
+        const canvas = document.createElement('canvas');
+        canvas.className = 'battle-orb-scene';
+        canvas.setAttribute('aria-hidden', 'true');
+        canvas.width = 200;
+        canvas.height = 216;
+        const instance = new root.MagiaArmatureCore.ArmatureInstance(asset.armature, {
+          movement: state, loop: true, onlyTrackedBones: true,
+        });
+        button.appendChild(canvas);
+        orb = { asset, instance, canvas, ctx: canvas.getContext('2d') };
+        this.orbs.set(button, orb);
+      }
+      let transition;
+      if (orb.state && state === 'return') transition = key === 'skillButton' ? 'to_skill' : 'to_magia';
+      else if (orb.state === 'return') transition = 'to_disk';
+      orb.state = state;
+      orb.instance.play(transition || state, { loop: !transition });
+      this._paintOrb(orb, 0);
+    }
+
+    _paintOrb({ instance, asset, canvas, ctx, state }, dt) {
+      instance.advance(dt);
+      if (instance.finished) instance.play(state, { loop: true });
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.save();
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      this.renderer.drawScenePose(ctx, instance.evaluatePose(), asset);
+      ctx.restore();
+    }
+
     // Keep an anchor on each card. Share the pose for identical discs and
     // retain phase on a redraw of the hand.
     attachDiscLoops(row) {
@@ -82,10 +137,11 @@
         let group = this.discLoops.get(clip);
         if (!group) {
           const arrow = clip === 'action';
-          const asset = this.assets.get(arrow ? 'arrow' : 'alignment');
+          const skill = clip === 'skill_action_loop';
+          const asset = this.assets.get(arrow ? 'arrow' : skill ? 'skillIcon' : 'alignment');
           if (!asset?.armature.movements.has(clip)) continue;
           const instance = new root.MagiaArmatureCore.ArmatureInstance(asset.armature, {
-            movement: clip, onlyTrackedBones: true, loop: true, scale: arrow ? 1 : .3,
+            movement: clip, onlyTrackedBones: true, loop: true, scale: arrow ? 1 : skill ? .9 : .3,
           });
           group = { asset, instance, arrow, anchors: new Set() };
           this.discLoops.set(clip, group);
@@ -95,6 +151,11 @@
     }
 
     tickDiscLoops(dt) {
+      for (const [button, orb] of this.orbs) {
+        if (!button.classList.contains('hidden') && orb.instance.currentMovement?.durationFrames > 1) {
+          this._paintOrb(orb, dt);
+        }
+      }
       for (const [clip, group] of this.discLoops) {
         let pose, field;
         for (const anchor of group.anchors) {
@@ -234,6 +295,11 @@
     }
 
     clear(resetCharge = false) {
+      if (resetCharge) {
+        for (const orb of this.orbs.values()) orb.canvas.remove();
+        this.orbs.clear();
+        this.discLoops.clear();
+      }
       // Cancelling a disc must not hide a Charge carried over from the last turn.
       const charge = !resetCharge && this.active.get('charge');
       this.active.clear();

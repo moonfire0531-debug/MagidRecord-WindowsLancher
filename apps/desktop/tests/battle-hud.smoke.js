@@ -33,16 +33,28 @@
   const centers = discs.map((el) => Math.round((center(el)[0] - stageRect.x) * 1024 / stageRect.width));
   check(centers.length === 5 && centers.every((x, i) => Math.abs(x - (224 + i * 144)) <= 3),
     'disc row moved: ' + centers.join(','));
-  for (const scene of ['command', 'skill', 'combo', 'mp', 'battle', 'alignment', 'arrow', 'cutin', 'connect', 'charge']) {
+  for (const scene of ['command', 'skill', 'combo', 'mp', 'battle', 'alignment', 'arrow', 'cutin', 'connect',
+    'charge', 'magiaButton', 'skillButton', 'skillIcon']) {
     check(bs.hudEffects.assets.has(scene), 'unavailable scene ' + scene);
   }
+  const skillButton = query('#battleSkillDrawerBtn');
+  const orb = bs.hudEffects.orbs.get(skillButton);
+  const magia = bs.hudEffects.assets.get('magiaButton');
+  check(magia.imagesByAtlas.get('magia_b_back.png')?.naturalWidth === 130, 'wrong DISK rim');
+  check(orb?.canvas.isConnected && bs.hudEffects.orbs.size === 2, 'missing deck button armatures');
+  click('#battleSkillDrawerBtn');
+  check(orb.state === 'return' && orb.instance.movementName === 'to_skill', 'skill button transition');
+  key('Escape');
+  check(orb.instance.movementName === 'to_disk' && !bs.skillDrawerOpen, 'return to deck transition');
+  await wait(80);
   check(bs.armatureRenderer.markerAsset?.armature.movements.has('connect_marker_03'), 'missing grid markers');
   const enemy = query('.battle-sd-unit-hud.side-enemy .battle-sd-hitbox');
-  press(discs[0], 'pointerdown');
-  press(discs[0], 'pointercancel');
+  const firstDisc = query('#battleDiscRow .battle-disc-card');
+  press(firstDisc, 'pointerdown');
+  press(firstDisc, 'pointercancel');
   press(enemy, 'pointerup');
   check(!bs.discGesture && !bs.getDiagnostics().selectedCount, 'cancelled disc was selected');
-  press(discs[0], 'pointerdown');
+  press(firstDisc, 'pointerdown');
   press(enemy, 'pointerup');
   check(bs.getDiagnostics().selectedCount === 1 && !bs.discGesture, 'normal disc release over the field');
   check(bs.hudEffects.active.get('command')?.clip.endsWith('1'), 'missing first disc bonus');

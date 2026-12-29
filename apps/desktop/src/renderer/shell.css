@@ -4064,17 +4064,17 @@ body.battle-active #desktopBar .controls input {
 .mode-sd .battle-orb-btn { bottom: -7px; }
 .mode-sd .battle-orb-magia { left: 15px; width: 130px; height: 160px; }
 .mode-sd .battle-orb-skill { right: 3px; width: 150px; height: 160px; }
-.mode-sd .battle-orb-skill.is-ready {
-  background: center / contain no-repeat url("/_battle/api/ui-sprite?frame=skill_b01.png");
+.battle-orb-scene, .battle-skill-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: none;
+  pointer-events: none;
 }
-.mode-sd .battle-orb-skill.is-ready img {
-  animation: battleSkillGlow 1.1s ease-in-out infinite alternate;
-}
-
-@keyframes battleSkillGlow {
-  from { opacity: .05; }
-  to { opacity: .58; }
-}
+.mode-sd .battle-orb-btn:has(.battle-orb-scene) > img,
+.mode-card .battle-orb-scene { display: none; }
+.battle-skill-pulse { mix-blend-mode: plus-lighter; }
 
 /* Both strips share the original 144px pitch and the y=503 baseline. */
 .battle-stage-layer.mode-sd .battle-disc-row, .battle-magia-strip {
