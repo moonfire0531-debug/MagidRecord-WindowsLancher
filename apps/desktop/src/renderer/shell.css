@@ -5001,66 +5001,66 @@ body.battle-active #desktopBar .controls input {
   margin: 0;
 }
 
-/* Official Continue Modal (`qb_continue.plist`) */
+/* Quest defeat keeps the ink animation behind the native continue card. */
+.battle-modal-backdrop:has(.battle-continue-official) { background: transparent; }
 .battle-modal-card.battle-continue-official {
-  width: 680px;
-  min-height: 348px;
-}
-
-.battle-continue-stone-bar {
-  position: relative;
-  width: 100%;
-  height: 34px;
-}
-
-.battle-continue-stone-bar img {
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-}
-
-.battle-continue-stone-bar span {
-  position: absolute;
-  top: 7px;
-  font-size: 13px;
-  font-weight: 800;
-  color: #5b3a2e;
-}
-.battle-continue-stone-bar .st-total { left: 120px; }
-.battle-continue-stone-bar .st-paid { left: 326px; }
-.battle-continue-stone-bar .st-free { left: 500px; }
-
-.battle-continue-card {
-  position: relative;
-  width: 280px;
-  height: 98px;
-  margin: 0 auto;
-}
-
-.battle-continue-card img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.battle-continue-card-txt {
-  position: absolute;
-  left: 112px;
-  right: 16px;
-  top: 22px;
-  font-size: 13px;
-  font-weight: 800;
-  color: #5a3242;
-  line-height: 1.45;
+  width: 864px;
+  height: 456px;
+  padding: 28px 0 0;
   text-align: center;
+  font-family: "MagiaStageRound", "Microsoft YaHei UI", sans-serif;
 }
-
+.battle-continue-official .battle-popup-header-title { font-size: 22px; }
+.battle-continue-prompt,
 .battle-continue-note {
-  text-align: center;
-  font-size: 13px;
-  color: #553b42;
+  position: absolute;
+  left: 0;
+  width: 100%;
 }
-.battle-continue-note.warn { color: #d6324d; font-weight: 800; }
+.battle-continue-prompt {
+  top: 125px;
+  font-size: 24px;
+  line-height: 24px;
+  color: #ff3333;
+}
+.battle-continue-note {
+  top: 219px;
+  font-size: 16px;
+  line-height: 16px;
+}
+.battle-continue-stone-bar {
+  position: absolute;
+  top: 272px;
+  left: 68px;
+  width: 728px;
+  height: 40px;
+  color: #686868;
+  font-size: 16px;
+}
+.battle-continue-stone-bar > span {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 50px 12px 50px;
+  align-items: center;
+}
+.battle-continue-stone-bar .st-total { left: 113px; }
+.battle-continue-stone-bar .st-paid { left: 341px; }
+.battle-continue-stone-bar .st-free { left: 574px; }
+.battle-continue-stone-bar .changed { color: #ff5098; }
+.battle-continue-official .battle-modal-actions {
+  position: absolute;
+  bottom: 27px;
+  left: 0;
+  width: 100%;
+  margin: 0;
+  justify-content: center;
+  gap: 28px;
+}
+.battle-continue-official .battle-pause-img-btn { width: 202px; height: 70px; }
+#battleContinueGiveUpBtn:active img { content: url("/_battle/api/ui-sprite?frame=qb_continue_03_02.png"); }
+#battleContinueConfirmBtn:active:not(:disabled) img { content: url("/_battle/api/ui-sprite?frame=qb_continue_02_02.png"); }
 
 /* Official Field Art Modal (`field_art_window.png`) */
 .battle-field-art-modal {

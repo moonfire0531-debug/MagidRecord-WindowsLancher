@@ -104,6 +104,9 @@
     return { name, cls: condition.kind === 1 ? 'bad' : 'buff' };
   }
 
+  // native-continue.js accepts five common free stones for this protocol.
+  const CONTINUE_COST = 5;
+
   // Exact SeNumberTable mapping for battle presentation spec §6.3 SE indices
   const BATTLE_SE_BY_INDEX = {
     46: '2001', // wave / title banner
@@ -113,6 +116,7 @@
     56: '2014', // Treasure drop
     57: '2015', // Boss warning
     58: '2016', // Battle clear
+    59: '2017', // Game over
     68: '3003', // Girl active skill
     69: '3004', // Connect start
     70: '3005', // Magia cut-in
@@ -6764,6 +6768,38 @@
       await this._sleep(portrait ? Math.max(duration - 2800, 1800 + typing) : duration || 850);
     }
 
+    async _playGameOver(isArena) {
+      this.battleClock?.setRapidScale(1);
+      this.rootEl.classList.add('is-battle-result');
+      this.els.selectedQueue.classList.add('hidden');
+      if (isArena) this.hudEffects?.stop('charge');
+      const duration = this._playHud('defeat', isArena ? 'arena_lose' : 'game_over');
+      if (!duration) this._showBanner('GAME OVER', 'combo-CHARGE', 1100);
+      this._playSeSafe(BATTLE_SE_BY_INDEX[59]);
+      await this._sleep((duration || 700) + 650);
+    }
+
+    _restoreContinuedParty() {
+      this.hudEffects?.stop('defeat');
+      this.rootEl.classList.remove('is-playing-turn', 'is-battle-result');
+      this.battleClock?.setRapidScale(this.speedLevel);
+      this.isSettling = false;
+      this._syncShadowsFromLiveModel();
+      for (const unit of this.engine.model.playerCamp.getLivingBodies()) {
+        const av = this.armatureRenderer?.getAvatar(unit.uniqueId);
+        if (!av) continue;
+        // The dead clip may have finished (and hidden the avatar) long
+        // before the player replied. A new idle clip alone won't unhide it.
+        av.dead = false;
+        av.vanished = false;
+        this._restoreAvatarIdle(unit.uniqueId);
+        this.vfxPlayer?.playNamedVfx('ef_art2002', av.worldX, -av.worldY - 45, 'front', av.align);
+      }
+      this._persistStartSave();
+      this._renderAll();
+      this._playTurnCue();
+    }
+
     async _handleBattleFinished(seq) {
       if (!this.engine || this.isSettling || seq !== this.sessionSeq) return;
       const api = getBattleApi();
@@ -6789,30 +6825,22 @@
         return;
       }
 
-      // Paid Continue flow: strictly obey offline-core two-phase form protocol!
-      if (
-        st.result === 'FAILED' &&
-        st.failedType === api.FailedType.GAMEOVER &&
-        this.engine.model.continuable === true &&
-        this.mode === 'quest'
-      ) {
+      this.isSettling = true;
+      const canContinue = st.result === 'FAILED' && st.failedType === api.FailedType.GAMEOVER &&
+        this.engine.model.continuable === true && this.mode === 'quest';
+      if (canContinue) {
+        await this._playGameOver(false);
+        if (seq !== this.sessionSeq) return;
         const continued = await this._runPaidContinueFlow(seq);
         if (seq !== this.sessionSeq) return;
         if (continued) {
-          this.rootEl.classList.remove('is-playing-turn');
-          this._syncShadowsFromLiveModel();
-          if (this.armatureRenderer) {
-            for (const av of this.armatureRenderer.avatars.values()) this._restoreAvatarIdle(av.uniqueId);
-          }
-          this._persistStartSave();
-          this._renderAll();
+          this._restoreContinuedParty();
           if (this.autoEnabled) void this._runAutoLoop();
           return;
         }
       }
 
-      // Final Settlement
-      this.isSettling = true;
+      // Final settlement. A declined continue already has the loss frame up.
       this.autoEnabled = false;
       const payload = this.engine.getResultPayload();
       const isRetire = payload.failedType === 'RETIRE';
@@ -6825,10 +6853,11 @@
       this._writeSendSave(payload);
       if (payload.result === 'SUCCESSFUL') {
         await this._playBattleClear(seq, isArena);
-      } else {
+      } else if (isRetire || canContinue) {
         if (isRetire) this._showBanner('RETIRE', 'combo-CHARGE', 450);
-        else this._showBanner('GAME OVER', 'combo-CHARGE', 650);
         await this._sleep(260);
+      } else {
+        await this._playGameOver(isArena);
       }
       if (seq !== this.sessionSeq) return;
 
@@ -6867,43 +6896,56 @@
       this._navigateGameHash(targetUrl);
     }
 
+    _continueQuote(reply) {
+      const body = reply?.body;
+      const rows = Array.isArray(body?.userItemList) ? body.userItemList : [];
+      const balance = (id) => {
+        const item = rows.find((r) => r?.itemId === id && (!r.environmentId || r.environmentId === 'COMMON'));
+        return Number.isSafeInteger(item?.quantity) && item.quantity >= 0 ? item.quantity : 0;
+      };
+      const paid = balance('MONEY');
+      const free = balance('PRESENTED_MONEY');
+      const valid = reply?.status === 200 && body?.resultCode === 'success' && Array.isArray(body.userItemList);
+      // The current offline contract can only debit the common free balance.
+      return { paid, free, valid, canAfford: valid && free >= CONTINUE_COST };
+    }
+
+    _continueBalances({ paid, free, canAfford }) {
+      const tex = getUiTex();
+      const cost = canAfford ? CONTINUE_COST : 0;
+      const pair = (key, value, delta) => {
+        const arrow = tex.uiSpriteUrl(delta ? 'arrow_pink.png' : 'arrow_gray.png');
+        return `<span class="st-${key}"><span>${value}</span>` +
+          `<img src="${arrow}" alt="变为" draggable="false" />` +
+          `<span${delta ? ' class="changed"' : ''}>${value - delta}</span></span>`;
+      };
+      return '<div class="battle-continue-stone-bar">' +
+        `<img src="${tex.uiSpriteUrl('magiastone_info.png')}" alt="" draggable="false" />` +
+        pair('total', paid + free, cost) + pair('paid', paid, 0) + pair('free', free, cost) + '</div>';
+    }
+
     async _runPaidContinueFlow(seq) {
       // Phase 1: Quote balance via raw form string "COMMAND_TYPE=1" (NOT JSON!)
       const quoteReply = dispatchOfflineSync('POST', '/magica/api/money/process', 'COMMAND_TYPE=1');
-      const quoteBody = quoteReply && quoteReply.body ? quoteReply.body : null;
-      let freeStones = 0;
-      if (quoteBody && Array.isArray(quoteBody.userItemList)) {
-        const row = quoteBody.userItemList.find(
-          (r) => r && r.itemId === 'PRESENTED_MONEY' && (!r.environmentId || r.environmentId === 'COMMON')
-        );
-        if (row && typeof row.quantity === 'number') freeStones = row.quantity;
-      }
-      const canAfford = quoteReply && quoteReply.status === 200 && freeStones >= 5;
-
+      const quote = this._continueQuote(quoteReply);
+      const { canAfford } = quote;
+      const note = canAfford
+        ? '确定后将立即购买道具并消耗魔法石。<br/>魔法石优先消耗免费部分，确定后无法取消。'
+        : quote.valid ? '免费魔法石不足，无法续关。' : '未能取得魔法石余额，无法续关。';
       const tex = getUiTex();
       this.continueModalOpen = true;
       this.diagnostics.continueModalOpen = true;
 
       const choice = await new Promise((resolve) => {
         this.els.modalBackdrop.innerHTML =
-          '<div class="battle-modal-card battle-popup-official battle-continue-official">' +
-          '  <div class="battle-popup-content">' +
-          '    <div class="battle-popup-header-title">续关确认</div>' +
-          '    <div class="battle-continue-stone-bar">' +
-          `      <img src="${tex.uiSpriteUrl('magiastone_info.png')}" alt="" draggable="false" />` +
-          `      <span class="st-total">${freeStones}</span><span class="st-paid">0</span><span class="st-free">${freeStones}</span>` +
-          '    </div>' +
-          '    <div class="battle-continue-card">' +
-          `      <img src="${tex.uiSpriteUrl('qb_continue_01.png')}" alt="" draggable="false" />` +
-          '      <div class="battle-continue-card-txt">消耗 5 魔法石<br/>全员满血复活</div>' +
-          '    </div>' +
-          (canAfford
-            ? '    <div class="battle-continue-note">续关后全员满血复活，并保留当前敌方进度继续战斗。</div>'
-            : '    <div class="battle-continue-note warn">免费魔法石不足，无法续关。</div>') +
-          '    <div class="battle-modal-actions">' +
-          `      <button id="battleContinueGiveUpBtn" type="button" class="battle-pause-img-btn wide"><img src="${tex.uiSpriteUrl('qb_continue_03_01.png')}" alt="退出" draggable="false" /></button>` +
-          `      <button id="battleContinueConfirmBtn" type="button" class="battle-pause-img-btn wide ${canAfford ? '' : 'is-disabled'}" ${canAfford ? '' : 'disabled'}><img src="${tex.uiSpriteUrl(canAfford ? 'qb_continue_02_01.png' : 'qb_continue_02_03.png')}" alt="回复" draggable="false" /></button>` +
-          '    </div>' +
+          '<div class="battle-modal-card battle-popup-official battle-continue-official" role="dialog" aria-modal="true" aria-labelledby="battleContinueTitle">' +
+          '  <div class="battle-popup-header-title" id="battleContinueTitle">回到战斗确认</div>' +
+          `  <div class="battle-continue-prompt">消耗${CONTINUE_COST}个魔法石，<br/>要全部回复魔法少女的HP吗？</div>` +
+          `  <div class="battle-continue-note">${note}</div>` +
+          this._continueBalances(quote) +
+          '  <div class="battle-modal-actions">' +
+          `    <button id="battleContinueGiveUpBtn" class="battle-pause-img-btn"><img src="${tex.uiSpriteUrl('qb_continue_03_01.png')}" alt="退出" draggable="false" /></button>` +
+          `    <button id="battleContinueConfirmBtn" class="battle-pause-img-btn" ${canAfford ? '' : 'disabled'}><img src="${tex.uiSpriteUrl(canAfford ? 'qb_continue_02_01.png' : 'qb_continue_02_03.png')}" alt="回复" draggable="false" /></button>` +
           '  </div>' +
           '</div>';
         this.els.modalBackdrop.classList.remove('hidden');
@@ -6915,12 +6957,13 @@
         }
       });
 
+      if (seq !== this.sessionSeq) return false;
       this.continueModalOpen = false;
       this.diagnostics.continueModalOpen = false;
       this.els.modalBackdrop.classList.add('hidden');
       this.els.modalBackdrop.innerHTML = '';
 
-      if (!choice || seq !== this.sessionSeq) return false;
+      if (!choice) return false;
 
       // Phase 2: Charge via raw form string "COMMAND_TYPE=2&ITEM_TYPE=3&ITEM_NUMBER=1"
       const chargeReply = dispatchOfflineSync(
@@ -6936,10 +6979,10 @@
 
       // Sync updated stone balance to #/QuestBackground
       await this._waitForQuestBackground(1500);
+      if (seq !== this.sessionSeq) return false;
       this._emitGameCallback('nativeCallback', true, chargeBody);
       this.engine.applyPaidContinue();
-      this._showBanner('CONTINUE · FULL REVIVE!', 'combo-ACCELE', 700);
-      this._playSeSafe('1006');
+      this._playSeSafe(BATTLE_SE_BY_INDEX[78]);
       return true;
     }
 

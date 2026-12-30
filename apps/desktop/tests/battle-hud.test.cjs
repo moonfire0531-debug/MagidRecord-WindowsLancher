@@ -512,6 +512,61 @@ test('ticket flush spends only remaining damage and preserves a surviving unit',
   assert.equal(stage.shadowByUid.get(3).isDead, false);
 });
 
+test('continue previews only a valid free-stone debit, even if the paid balance covers it', () => {
+  const { stage } = loadBattleHud();
+  const quote = (free, status = 200) => stage._continueQuote({ status, body: {
+    resultCode: 'success', userItemList: [
+      { itemId: 'PRESENTED_MONEY', environmentId: 'OTHER', quantity: 50 },
+      { itemId: 'MONEY', quantity: 8 },
+      { itemId: 'PRESENTED_MONEY', environmentId: 'COMMON', quantity: free },
+    ],
+  } });
+  const enough = quote(5);
+  assert.equal(enough.canAfford, true);
+  const html = stage._continueBalances(enough);
+  assert.match(html, /st-total"><span>13<.*?class="changed">8</);
+  assert.match(html, /st-free"><span>5<.*?class="changed">0</);
+  assert.equal(quote(4).canAfford, false);
+  assert.doesNotMatch(stage._continueBalances(quote(4)), /changed|arrow_pink/);
+  assert.equal(quote(25, 500).canAfford, false);
+  assert.equal(quote(NaN).canAfford, false);
+  assert.equal(stage._continueQuote(null).canAfford, false);
+});
+
+test('the loss overlay stops before a restored party becomes playable, including fully faded avatars', async () => {
+  const { stage } = loadBattleHud();
+  const { BattleClock } = require('@magia/stage-live2d');
+  const events = [];
+  const avatar = { dead: true, vanished: true };
+  const classList = { add() {}, remove() {} };
+  Object.assign(stage, {
+    active: true, isSettling: true, speedLevel: 3,
+    battleClock: new BattleClock(), els: { selectedQueue: { classList } }, rootEl: { classList },
+    engine: { model: { playerCamp: { getLivingBodies: () => [{ uniqueId: 1 }] } } },
+    armatureRenderer: { getAvatar: (id) => id === 1 && avatar },
+    hudEffects: { stop(key) { events.push('stop ' + key); } },
+    _playHud(key, clip) { events.push(clip); return 1200; },
+    _playSeSafe() {}, _sleep: async () => {}, _syncShadowsFromLiveModel() {},
+    _restoreAvatarIdle(uid) {
+      assert.equal(uid, 1);
+      assert.equal(avatar.dead || avatar.vanished, false);
+      events.push('idle');
+    },
+    _persistStartSave() { events.push('persist'); },
+    _renderAll() {}, _playTurnCue() { events.push('turn'); },
+  });
+  stage.battleClock.setRapidScale(3);
+  await stage._playGameOver(false);
+  assert.equal(stage.battleClock.rapidScale, 1);
+  assert.ok(!stage._canChooseAction());
+  stage._restoreContinuedParty();
+  assert.equal(stage.battleClock.rapidScale, 3);
+  assert.ok(stage._canChooseAction());
+  assert.deepEqual(events, ['game_over', 'stop defeat', 'idle', 'persist', 'turn']);
+  await stage._playGameOver(true);
+  assert.deepEqual(events.slice(-2), ['stop charge', 'arena_lose']);
+});
+
 test('victory shows the finisher and pairs the translated line with its assigned voice at normal speed', async () => {
   const { stage } = loadBattleHud();
   const finisher = { uniqueId: 8, charId: 1502, raw: { endMessageId: 45, endMessage: 'line' } };

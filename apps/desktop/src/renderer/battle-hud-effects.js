@@ -16,6 +16,7 @@
     skill: 'ef_skill_01',
     battle: 'battle_start_clear',
     winner: 'battle_clear_char',
+    defeat: 'game_over',
     mp: 'ef_qb_mpup',
     alignment: 'z_mark',
     arrow: 'connect_arrow',
@@ -358,8 +359,8 @@
             fx.clip = fx.options.stay;
             fx.instance.play(fx.clip, { loop: true });
             this._draw(fx, dt);
-          } else if (fx.key === 'winner') {
-            // The portrait stays in its last pose while the line is revealed.
+          } else if (fx.key === 'winner' || fx.key === 'defeat') {
+            // Keep the last pose behind the win line or continue dialog.
             this._draw(fx, dt);
           } else if (fx.key === 'charge' && fx.options.phase === 'in') {
             this._playCharge(fx.options.count, 'stay');
