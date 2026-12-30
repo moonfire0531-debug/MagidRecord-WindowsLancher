@@ -15,6 +15,7 @@
     special: 'ef_mini_m_cutin',
     skill: 'ef_skill_01',
     battle: 'battle_start_clear',
+    winner: 'battle_clear_char',
     mp: 'ef_qb_mpup',
     alignment: 'z_mark',
     arrow: 'connect_arrow',
@@ -31,7 +32,11 @@
       const light = canvas.cloneNode(false);
       light.removeAttribute('id');
       light.classList.add('battle-hud-light');
-      canvas.before(light);
+      // The black background of battle_start_clear must darken the field
+      // before its additive rays are drawn, never the rays themselves.
+      this.shade = canvas.ownerDocument.createElement('div');
+      this.shade.className = 'battle-hud-effects battle-hud-shade';
+      canvas.before(this.shade, light);
       this.light = light.getContext('2d');
       this.renderer = renderer;
       this.assets = new Map();
@@ -314,6 +319,7 @@
       // Cancelling a disc must not hide a Charge carried over from the last turn.
       const charge = !resetCharge && this.active.get('charge');
       this.active.clear();
+      if (this.shade) this.shade.style.opacity = '0';
       if (charge) {
         this.active.set('charge', charge);
         this._paint(0);
@@ -328,6 +334,7 @@
     }
 
     _paint(dt) {
+      if (this.shade && this.shade.style.opacity !== '0') this.shade.style.opacity = '0';
       this.ctx.clearRect(0, 0, 1024, 576);
       this.light.clearRect(0, 0, 1024, 576);
       for (const [channel, fx] of this.active) {
@@ -347,7 +354,14 @@
         if (fx.delay > 0) continue;
         fx.instance.advance(dt - wait);
         if (fx.instance.finished) {
-          if (fx.key === 'charge' && fx.options.phase === 'in') {
+          if (fx.key === 'battle' && fx.options.stay) {
+            fx.clip = fx.options.stay;
+            fx.instance.play(fx.clip, { loop: true });
+            this._draw(fx, dt);
+          } else if (fx.key === 'winner') {
+            // The portrait stays in its last pose while the line is revealed.
+            this._draw(fx, dt);
+          } else if (fx.key === 'charge' && fx.options.phase === 'in') {
             this._playCharge(fx.options.count, 'stay');
             const stay = this.active.get(channel);
             if (stay !== fx) this._draw(stay);
@@ -357,6 +371,59 @@
       }
     }
 
+
+    _drawWinner(pose, fx) {
+      const ctx = this.ctx;
+      const card = fx.options.card;
+      for (const item of pose.drawList) {
+        if (item.boneName === 'chara_main' || item.boneName === 'chara_ef') {
+          ctx.save();
+          if (item.additive) ctx.globalCompositeOperation = 'lighter';
+          this._drawSlot(item, card.art, false);
+          ctx.restore();
+        } else if (item.boneName === 'fukidashi_bg' && card.message) {
+          this.renderer.drawScenePose(ctx, { drawList: [item] }, fx.asset);
+        }
+      }
+      const name = pose.drawList.find((s) => s.boneName === 'name_tx');
+      const bubble = pose.drawList.find((s) => s.boneName === 'fukidashi_bg');
+      if (!name || !bubble || !card.message) return;
+      ctx.fillStyle = 'white';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.globalAlpha = bubble.alpha;
+      ctx.font = 'bold 16px "Microsoft YaHei UI", sans-serif';
+      ctx.fillText(card.name, name.world.tx, -name.world.ty, 270);
+      // The native bubble starts typing after three seconds at 20ms per glyph.
+      const count = Math.max(0, Math.floor((fx.elapsed - 3) * 50));
+      if (!count) return;
+      ctx.fillStyle = '#5b5b5b';
+      ctx.font = '24px "MagiaStageRound", "Microsoft YaHei UI", sans-serif';
+      if (!fx.lines) {
+        fx.lines = [];
+        for (const part of card.message.split('\n')) {
+          let row = [];
+          for (const glyph of part) {
+            if (row.length && ctx.measureText(row.join('') + glyph).width > 410) {
+              fx.lines.push(row);
+              row = [];
+            }
+            row.push(glyph);
+          }
+          fx.lines.push(row);
+        }
+      }
+      let remaining = count;
+      const step = Math.min(25, 96 / fx.lines.length);
+      if (step < 24) ctx.font = Math.floor(step) + 'px "MagiaStageRound", "Microsoft YaHei UI", sans-serif';
+      let y = -bubble.world.ty + 13 - (fx.lines.length - 1) * step / 2;
+      for (const row of fx.lines) {
+        ctx.fillText(row.slice(0, remaining).join(''), bubble.world.tx - 195, y, 410);
+        remaining -= row.length;
+        if (remaining <= 0) break;
+        y += step;
+      }
+    }
 
     _drawName(card, x, y, left) {
       const ctx = this.ctx;
@@ -511,6 +578,11 @@
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(fieldScale, fieldScale);
+      if (key === 'winner') {
+        this._drawWinner(pose, fx);
+        ctx.restore();
+        return;
+      }
       this._updateParticles(fx, pose.particleSlots, dt);
       // Both kinds of cut-in place live character art between emitter bones.
       const split = key === 'special' ? 'card_image' : key === 'cutin' ? 'chara_main' : null;
@@ -531,6 +603,10 @@
       const items = options.digits ? this._numberSprites(pose.drawList, options.digits) : pose.drawList;
       for (const item of items) {
         const name = item.displayName;
+        if (key === 'battle' && item.boneName === 'bg_bl') {
+          this.shade.style.opacity = String(item.alpha);
+          continue;
+        }
         if (key === 'charge' && item.boneName.startsWith('qb_nm_0')) continue;
         if (clip.startsWith('chain_') && /^(ch_charo_|ui_cmd_disc)/.test(item.boneName)) continue;
         if (key === 'cutin') {

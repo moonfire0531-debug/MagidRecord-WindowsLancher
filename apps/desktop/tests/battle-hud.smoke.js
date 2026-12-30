@@ -33,7 +33,7 @@
   const centers = discs.map((el) => Math.round((center(el)[0] - stageRect.x) * 1024 / stageRect.width));
   check(centers.length === 5 && centers.every((x, i) => Math.abs(x - (224 + i * 144)) <= 3),
     'disc row moved: ' + centers.join(','));
-  for (const scene of ['command', 'skill', 'combo', 'mp', 'battle', 'alignment', 'arrow', 'cutin', 'connect',
+  for (const scene of ['command', 'skill', 'combo', 'mp', 'battle', 'winner', 'alignment', 'arrow', 'cutin', 'connect',
     'charge', 'treasure', 'magiaButton', 'skillButton', 'skillIcon']) {
     check(bs.hudEffects.assets.has(scene), 'unavailable scene ' + scene);
   }

@@ -2905,7 +2905,10 @@ body.battle-active #desktopBar .controls input {
   pointer-events: none;
   z-index: 21;
 }
+.battle-hud-shade { background: #000; opacity: 0; }
 .battle-hud-light { mix-blend-mode: screen; }
+.battle-stage-layer.is-battle-result .battle-hud-effects { z-index: 23; }
+.battle-stage-layer.is-battle-result .battle-top-bar button { pointer-events: none; }
 .battle-stage-layer.mode-card .battle-hud-effects { display: none; }
 
 .battle-chest-drop {

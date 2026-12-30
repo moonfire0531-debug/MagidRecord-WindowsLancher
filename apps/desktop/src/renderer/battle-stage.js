@@ -112,6 +112,7 @@
     54: '2011', // Charge release
     56: '2014', // Treasure drop
     57: '2015', // Boss warning
+    58: '2016', // Battle clear
     68: '3003', // Girl active skill
     69: '3004', // Connect start
     70: '3005', // Magia cut-in
@@ -1641,6 +1642,11 @@
           if (cand !== lastNum) break;
         }
       }
+      return this._playUnitVoiceNumber(unit, chosen);
+    }
+
+    _playUnitVoiceNumber(unit, chosen) {
+      if (!unit?.charId || !this.mediaRuntime?.playVoice || !Number.isInteger(chosen) || chosen < 1) return null;
       this.lastVoiceNumByUid.set(unit.uniqueId, chosen);
 
       const rawPrefix = unit.voicePrefix || (unit.raw && unit.raw.voicePrefix) || '00';
@@ -1930,6 +1936,7 @@
       const kind = isDoppel ? 'd' : 'm';
       const ar = ticket.actionResult;
       const unit = ar && ar.actorUniqueId > 0 ? this._findUnitByUniqueId(ar.actorUniqueId) : null;
+      if (unit?.side === api.CampSide.PLAYER) this._lastAttackPlayerUid = unit.uniqueId;
       const side = unit && unit.side === getBattleApi().CampSide.ENEMY ? 'l' : 'r';
       const skillName = ticket.artUnitName || (isDoppel ? 'Doppel' : 'Magia');
 
@@ -3527,7 +3534,7 @@
       this._hideActionCutin();
       if (this.rootEl) {
         this.rootEl.classList.remove('modal-only-mode', 'is-connect-dragging', 'is-playing-turn', 'is-confirming-picks',
-          'is-start-banner', 'is-entering-wave', 'is-casting-skill', 'is-skill-intro');
+          'is-start-banner', 'is-entering-wave', 'is-casting-skill', 'is-skill-intro', 'is-battle-result');
       }
       this.mirrorState = null;
       this.autoEnabled = false;
@@ -5223,6 +5230,7 @@
     }
 
     toggleAuto() {
+      if (this.isSettling) return;
       this.setAuto(!this.autoEnabled);
     }
 
@@ -5244,6 +5252,7 @@
     }
 
     cycleSpeed() {
+      if (this.isSettling) return;
       this.setSpeed(this.speedLevel >= this._speedLimit() ? 1 : this.speedLevel + 1);
       // Applying a quest's cap on entry must not overwrite the user's choice.
       this.preferredSpeed = this.speedLevel;
@@ -6711,6 +6720,50 @@
     // Battle Finish, Paid Continue (/magica/api/money/process), and Settlement
     // =========================================================================
 
+    async _playBattleClear(seq, isArena) {
+      const allies = this.engine.model.playerCamp.getLivingBodies();
+      const speaker = allies.find((u) => u.uniqueId === this._lastAttackPlayerUid) ||
+        allies.find((u) => u.leader) || allies[0];
+      const field = this.stageMode === 'sd' && this.armatureRenderer;
+      // QbScenePlayGame::onWin resets rapid mode for the pose and cut-in
+      // only. The HUD and the player's next battle retain their selection.
+      this.battleClock?.setRapidScale(1);
+      this.rootEl.classList.add('is-battle-result');
+      this.els.selectedQueue.classList.add('hidden');
+      if (field) {
+        field.moveCamera(258, 20, 1.5, .2, false);
+        for (const unit of allies) {
+          const avatar = field.getAvatar(unit.uniqueId);
+          if (avatar?.asset.armature.movements.has('reaction')) {
+            field.playClip(avatar.id, 'reaction', { loop: false });
+          }
+        }
+        await this._sleep(1000);
+        if (seq !== this.sessionSeq) return;
+      }
+      const base = isArena ? 'battle_a_win' : 'battle_clear';
+      const duration = this._playHud('battle', base + '_in', { stay: base + '_stay' });
+      this._playSeSafe(BATTLE_SE_BY_INDEX[58]);
+      if (!duration) this._showBanner('BATTLE CLEAR!', 'victory-clear', 850);
+      const message = this._t(speaker?.raw?.endMessage || '').replace(/@|\\n/g, '\n').trim();
+      const portrait = duration && speaker && this._playHud('winner', 'action', {
+        card: { ...this._cutinCard(speaker, true), message },
+      });
+      // The offline battle payload pairs a line with one specific voice.
+      // Never reroll that number when presenting it or resuming a fight.
+      if (portrait) {
+        await this._sleep(2800);
+        if (seq !== this.sessionSeq) return;
+      }
+      if (speaker) {
+        const id = Number(speaker.raw?.endMessageId);
+        if (id > 0) this._playUnitVoiceNumber(speaker, id);
+        else if (!message) this._playUnitVoiceType(speaker, 2);
+      }
+      const typing = Array.from(message).length * 20;
+      await this._sleep(portrait ? Math.max(duration - 2800, 1800 + typing) : duration || 850);
+    }
+
     async _handleBattleFinished(seq) {
       if (!this.engine || this.isSettling || seq !== this.sessionSeq) return;
       const api = getBattleApi();
@@ -6770,26 +6823,13 @@
       // A window close during the end animation must recover the result,
       // even before the offline result/send callback is dispatched.
       this._writeSendSave(payload);
-      let resultDuration = 0;
       if (payload.result === 'SUCCESSFUL') {
-        resultDuration = this._playHud('battle', isArena ? 'battle_a_win_in' : 'battle_clear_in');
-        if (!resultDuration) this._showBanner('BATTLE CLEAR!', 'victory-clear', 850);
-        this._playSeSafe('1006');
-        const livingAllies = this.engine.model.playerCamp.getLivingBodies();
-        const winSpeaker =
-          livingAllies.find((u) => u.uniqueId === this._lastAttackPlayerUid) ||
-          livingAllies.find((u) => u.leader) ||
-          livingAllies[0] ||
-          null;
-        if (winSpeaker) {
-          this._playUnitVoiceType(winSpeaker, 14);
-        }
-      } else if (isRetire) {
-        this._showBanner('RETIRE', 'combo-CHARGE', 450);
+        await this._playBattleClear(seq, isArena);
       } else {
-        this._showBanner('GAME OVER', 'combo-CHARGE', 650);
+        if (isRetire) this._showBanner('RETIRE', 'combo-CHARGE', 450);
+        else this._showBanner('GAME OVER', 'combo-CHARGE', 650);
+        await this._sleep(260);
       }
-      await this._sleep(resultDuration || 260);
       if (seq !== this.sessionSeq) return;
 
       // 2. Dispatch POST /magica/api/quest/native/result/send

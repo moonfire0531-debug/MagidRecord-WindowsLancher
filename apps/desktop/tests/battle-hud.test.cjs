@@ -512,6 +512,52 @@ test('ticket flush spends only remaining damage and preserves a surviving unit',
   assert.equal(stage.shadowByUid.get(3).isDead, false);
 });
 
+test('victory shows the finisher and pairs the translated line with its assigned voice at normal speed', async () => {
+  const { stage } = loadBattleHud();
+  const finisher = { uniqueId: 8, charId: 1502, raw: { endMessageId: 45, endMessage: 'line' } };
+  const leader = { uniqueId: 1, leader: true, raw: {} };
+  const events = [];
+  const avatar = { id: 8, asset: { armature: { movements: new Map([['reaction', {}]]) } } };
+  const classList = { add() {} };
+  Object.assign(stage, {
+    engine: { model: { playerCamp: { getLivingBodies: () => [leader, finisher] } } },
+    rootEl: { classList }, els: { selectedQueue: { classList } },
+    battleClock: { setRapidScale(x) { events.push(['rapid', x]); } },
+    armatureRenderer: {
+      moveCamera() {}, getAvatar(uid) { return uid === 8 ? avatar : null; },
+      playClip(id, clip) { events.push([clip, id]); },
+    },
+    _cutinCard: (u) => ({ name: u.charId }),
+    _playHud(key, clip, { stay, card }) {
+      events.push(card ? [clip, card.name, card.message] : [clip, stay]);
+      return 3183;
+    },
+    _playSeSafe(key) { events.push(['se', key]); },
+    mediaRuntime: { playVoice(key) { events.push(['voice', key]); } },
+    lastVoiceNumByUid: new Map(), stageMode: 'sd', _lastAttackPlayerUid: 8,
+    _sleep: async (ms) => { events.push(['sleep', ms]); },
+    isSettling: true, speedLevel: 3, preferredSpeed: 3, sessionSeq: 5,
+    i18nExact: { line: '一@二' },
+  });
+  await stage._playBattleClear(5, false);
+  assert.deepEqual(events, [
+    ['rapid', 1], ['reaction', 8], ['sleep', 1000], ['battle_clear_in', 'battle_clear_stay'],
+    ['se', '2016'], ['action', 1502, '一\n二'], ['sleep', 2800],
+    ['voice', 'vo_char_1502_00_45'], ['sleep', 1860],
+  ]);
+  stage.toggleAuto();
+  stage.cycleSpeed();
+  assert.equal(stage.speedLevel, 3);
+  assert.equal(stage.preferredSpeed, 3);
+  assert.ok(!stage.autoEnabled);
+
+  events.length = 0;
+  stage._sleep = async (ms) => { if (ms === 2800) stage.sessionSeq++; };
+  await stage._playBattleClear(5, true);
+  assert.ok(events.some(([clip]) => clip === 'battle_a_win_in'));
+  assert.ok(events.every(([key]) => key !== 'voice'), 'stale settlement must not interrupt the next battle');
+});
+
 test('treasure comes only from assigned enemy drops and retains the highest rarity', () => {
   const { stage } = loadBattleHud();
   const enemy = { side: require('@magia/battle-engine').CampSide.ENEMY, raw: {} };

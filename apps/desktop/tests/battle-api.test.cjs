@@ -426,7 +426,11 @@ test('M5.2 /_battle/api/skill-armature, /_battle/api/skill-movie & /_battle/api/
       'chara_combo', 'sp_accele_combo', 'sp_blast_combo', 'sp_charge_combo',
     ]],
     ['resource/image_native/scene/quest', 'ef_skill_01', ['action']],
-    ['package/quest', 'battle_start_clear', ['battle_start', 'battle_clear_in', 'battle_a_win_in']],
+    ['package/quest', 'treasure_box', ['treasure_00', 'treasure_01', 'treasure_02']],
+    ['package/quest', 'battle_clear_char', ['action']],
+    ['package/quest', 'battle_start_clear', [
+      'battle_start', 'battle_clear_in', 'battle_clear_stay', 'battle_a_win_in', 'battle_a_win_stay',
+    ]],
     ['package/quest', 'ef_qb_mpup', ['ef_qb_mpup01']],
   ];
   for (const [base, key, clips] of hudScenes) {
