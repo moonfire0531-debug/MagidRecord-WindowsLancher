@@ -110,6 +110,7 @@
     52: '2008', // Combo trigger
     53: '2010', // Charge +1
     54: '2011', // Charge release
+    56: '2014', // Treasure drop
     57: '2015', // Boss warning
     68: '3003', // Girl active skill
     69: '3004', // Connect start
@@ -5898,6 +5899,8 @@
       this.chestRarity = Math.max(this.chestRarity, rarity);
       this.chestDropCount += 1;
       this._renderTreasure();
+      this._playSeSafe(BATTLE_SE_BY_INDEX[56]);
+      if (this.stageMode === 'sd' && this.hudEffects?.playTreasure(deadUniqueId, rarity)) return;
       const center = this._getUnitCenterLogical(deadUniqueId);
       if (!center || !this.els || !this.els.popupsLayer) return;
       const el = document.createElement('div');
@@ -5905,8 +5908,6 @@
       el.style.left = `${center.x.toFixed(1)}px`;
       el.style.top = `${center.y.toFixed(1)}px`;
       el.innerHTML = `<img src="${getUiTex().uiSpriteUrl(`lb_box0${3 - rarity}.png`)}" alt="宝箱" draggable="false" />`;
-      el.style.setProperty('--chest-x', (754 - center.x) + 'px');
-      el.style.setProperty('--chest-y', (24 - center.y) + 'px');
       this.els.popupsLayer.appendChild(el);
       this._playTimedEffect(el, 1000);
     }
@@ -6924,6 +6925,8 @@
         stageMode: this.stageMode,
         skipMagiaInAuto: this.skipMagiaInAuto,
         waveIndex: st ? st.waveIndex : this.diagnostics.waveIndex,
+        chestCount: this.chestDropCount,
+        chestRarity: this.chestRarity,
         totalWaves: st ? st.totalWaves : this.diagnostics.totalWaves,
         totalTurn: st ? st.totalTurn : this.diagnostics.totalTurn,
         battleFinished: st ? st.battleFinished : false,

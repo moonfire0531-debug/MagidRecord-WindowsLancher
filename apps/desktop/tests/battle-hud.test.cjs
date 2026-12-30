@@ -517,6 +517,11 @@ test('treasure comes only from assigned enemy drops and retains the highest rari
   const enemy = { side: require('@magia/battle-engine').CampSide.ENEMY, raw: {} };
   stage._findUnitByUniqueId = () => enemy;
   stage.engine = { model: { isArena: () => false } };
+  const drops = [];
+  const sounds = [];
+  stage.stageMode = 'sd';
+  stage.hudEffects = { playTreasure(uid, rarity) { drops.push([uid, rarity]); return true; } };
+  stage._playSeSafe = (key) => sounds.push(key);
   stage.chestDropCount = stage.chestRarity = 0;
   stage._getUnitCenterLogical = () => null;
   stage._renderTreasure = () => {};
@@ -534,6 +539,23 @@ test('treasure comes only from assigned enemy drops and retains the highest rari
   stage.engine.model.isArena = () => true;
   stage._presentDefeat(12);
   assert.equal(stage.chestDropCount, 2);
+  assert.deepEqual(drops, [[10, 1], [11, 0]]);
+  assert.deepEqual(sounds, ['2014', '2014']);
+});
+
+test('simultaneous drops follow the field but retain their own defeat coordinates', () => {
+  const window = { MagiaArmatureCore: { ArmatureInstance: class {} } };
+  vm.runInNewContext(fs.readFileSync(path.join(rendererDir, 'battle-hud-effects.js'), 'utf8'), { window });
+  const fx = Object.create(window.BattleHudEffects.prototype);
+  const av = { worldX: -152, worldY: 167 };
+  const movements = { get: () => ({ durationFrames: 91, speedScale: 1 }) };
+  Object.assign(fx, { renderer: { getAvatar: () => av }, active: new Map(),
+    assets: new Map([['treasure', { armature: { movements } }]]) });
+  assert.ok(fx.playTreasure(5, 2));
+  av.worldX = -435;
+  assert.ok(fx.playTreasure(6, 0));
+  assert.deepEqual([...fx.active.values()].map(({ clip, options: o }) => [clip, o.x, o.y]),
+    [['treasure_02', -152, 166], ['treasure_00', -435, 166]]);
 });
 
 test('native skill panels keep each side separate and deduplicate procs by their source', () => {

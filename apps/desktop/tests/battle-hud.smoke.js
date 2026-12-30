@@ -34,7 +34,7 @@
   check(centers.length === 5 && centers.every((x, i) => Math.abs(x - (224 + i * 144)) <= 3),
     'disc row moved: ' + centers.join(','));
   for (const scene of ['command', 'skill', 'combo', 'mp', 'battle', 'alignment', 'arrow', 'cutin', 'connect',
-    'charge', 'magiaButton', 'skillButton', 'skillIcon']) {
+    'charge', 'treasure', 'magiaButton', 'skillButton', 'skillIcon']) {
     check(bs.hudEffects.assets.has(scene), 'unavailable scene ' + scene);
   }
   const skillButton = query('#battleSkillDrawerBtn');

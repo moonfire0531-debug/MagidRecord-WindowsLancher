@@ -10,6 +10,7 @@
     connect: 'ef_qb_connect',
     charge: 'ef_qb_charge',
     number: 'qb_number',
+    treasure: 'treasure_box',
     cutin: 'ef_qb_cutin',
     special: 'ef_mini_m_cutin',
     skill: 'ef_skill_01',
@@ -229,6 +230,16 @@
       }
       this.active.set(Symbol(), { key: 'caption', elapsed, options: { uid }, asset });
       return true;
+    }
+
+    playTreasure(uid, rarity) {
+      const av = this.renderer.getAvatar(uid);
+      if (!av) return false;
+      // Keep the drop at the defeated avatar's feet, even when the next
+      // wave has replaced that avatar or a cut-in moves the camera.
+      return !!this.play('treasure', 'treasure_0' + rarity, {
+        channel: Symbol(), x: av.worldX, y: av.worldY - 1,
+      });
     }
 
     playNumber(uid, value, prefix, kind, offsetY = 0) {
@@ -489,9 +500,10 @@
         x += (options.flight.x - x) * t;
         y += (options.flight.y - y) * t - 320 * t * (1 - t);
       }
-      const fieldScale = key === 'number'
+      const field = key === 'number' || key === 'treasure';
+      const fieldScale = field
         ? this.renderer.camera.scale * root.MagiaArmatureCore.FIELD_UNIT_SCALE : 1;
-      if (key === 'number') {
+      if (field) {
         const point = this.renderer.worldToScreen(x, y);
         x = point.x;
         y = point.y;

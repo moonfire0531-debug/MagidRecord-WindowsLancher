@@ -2915,14 +2915,15 @@ body.battle-active #desktopBar .controls input {
   margin: -48px 0 0 -53px;
   pointer-events: none;
   filter: drop-shadow(0 3px 5px #0009);
-  animation: battleChestCollect 1s ease-in both;
+  animation: battleChestDrop 1s ease-in both;
 }
-@keyframes battleChestCollect {
+@keyframes battleChestDrop {
   0% { transform: scale(.2); opacity: .1; }
   22% { transform: translateY(-44px) scale(1); opacity: 1; }
   40% { transform: translateY(18px) scale(.9); }
   52% { transform: translateY(12px) scale(.95); opacity: 1; }
-  100% { transform: translate(var(--chest-x), var(--chest-y)) scale(.3); opacity: .35; }
+  82% { transform: translateY(12px) scale(1); opacity: 1; }
+  100% { transform: translateY(12px) scale(1); opacity: 0; }
 }
 
 .battle-float-text:is(.buff-up, .debuff-down) {
